@@ -45,7 +45,7 @@ Not built yet:
 
 | Model | Firmware | Status | Notes |
 |---|---|---|---|
-| GL-X3000 (Spitz AX) | 4.8.5 | Developed on | Unit tests pass on the router. Install and live switching: results pending |
+| GL-X3000 (Spitz AX) | 4.8.5 | Tested | Installed and run on the router; a limit-triggered switch completed in 30 s |
 | GL-X3000 (Spitz AX) | other 4.8.x | Should work | Same release line, not tested |
 | GL-XE3000 (Puli AX) | 4.8.x | Should work | Same firmware line and base system as the GL-X3000, not tested |
 | GL-X2000, GL-X300B, GL-XE300, GL-X750, GL-E750V2 | 4.3 to 4.7 | Unknown | Different modem and base system |

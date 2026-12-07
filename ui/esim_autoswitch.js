@@ -1516,7 +1516,7 @@ module.exports = (function () {
         return vm.apply(H.reqAdd(u), "add:" + k, { focus: "esa-add-" + k, done: function () {
           if (!vm.liveOf(k)) return;
           vm.say(vm.tr("added", { name: vm.nameOf(k) }));
-          vm.focusRef(H.rowRefs(k).actions);
+          vm.focusAfter(H.rowRefs(k).actions);
         } });
       },
       // Escape and the dialog's own close: a dialog whose request is in flight stays, so its refusal has a place.
@@ -1562,19 +1562,15 @@ module.exports = (function () {
       // The row actions menu (GlDropdown). Opening moves focus to its first item; closing returns it to the trigger
       // unless the person already moved focus elsewhere (a click outside).
       refEl: function (name) { var r = (this.$refs || {})[name]; return r ? r.$el || r : null; },
-      // Focus to a control after the next render (it may only exist then).
-      focusRef: function (ref) {
-        var vm = this;
-        vm.$nextTick(function () { var el = vm.refEl(ref); if (el && el.focus) el.focus(); });
-      },
-      // After a refusal: focus back on the control, unless the person already moved it elsewhere. A loading button is
-      // natively disabled, which drops its focus.
-      focusAfter: function (ref) {
+      // After the next render, focus to ref (else fallback) only when focus was lost: on the body, on an element that
+      // went away, or on a button that became disabled (a loading button is natively disabled). Focus the person
+      // moved elsewhere stays there, so a re-poll never moves it.
+      focusAfter: function (ref, fallback) {
         var vm = this;
         vm.$nextTick(function () {
           var a = typeof document !== "undefined" ? document.activeElement : null;
           var lost = !a || a === document.body || !a.isConnected || a.disabled === true;
-          var el = vm.refEl(ref);
+          var el = vm.refEl(ref) || (fallback ? vm.refEl(fallback) : null);
           if (lost && el && el.focus && !el.disabled) el.focus();
         });
       },
@@ -1630,24 +1626,26 @@ module.exports = (function () {
         ev.preventDefault();
         list[next].focus();
       },
-      // Change order: a working order, local to the page until Done. Polls do not reorder it (H.view).
+      // Change order: a working order, local to the page until Done. Polls do not reorder it (H.view). Done takes the
+      // place of the pressed button, so focus goes there.
       startOrder: function () {
         if (this.saving || !this.canEdit) return;
         this.work = H.order(this.status);
         this.ordering = true;
         this.menuFor = null;
+        this.focusAfter("esa-order");
       },
       // Leaves the mode; changed: the set of profiles changed on the router, said with the router's own words.
       leaveOrder: function (changed) {
         this.ordering = false;
         this.work = null;
-        if (changed) { this.$message.warning(this.tr("list_changed")); this.focusRef("esa-order"); }
+        if (changed) this.$message.warning(this.tr("list_changed"));
+        this.focusAfter("esa-order", "esa-h-profiles");
       },
       // Cancel (and Escape): nothing is sent.
       cancelOrder: function () {
         if (!this.ordering || this.saving) return;
         this.leaveOrder();
-        this.focusRef("esa-order");
       },
       // Done: the order goes once when it changed. A refusal keeps the mode, unless it says the list changed.
       doneOrder: function () {
@@ -1656,7 +1654,7 @@ module.exports = (function () {
         var req = H.reqOrder(vm.status, vm.work);
         if (!req) { vm.cancelOrder(); return; }
         return vm.apply(req, "order", { focus: "esa-order",
-          done: function () { vm.leaveOrder(); vm.say(vm.tr("order_saved")); vm.focusRef("esa-order"); },
+          done: function () { vm.leaveOrder(); vm.say(vm.tr("order_saved")); },
           refused: function (r) {
             if (!H.listChanged(r)) return false;
             if (vm.ordering) vm.leaveOrder(true);

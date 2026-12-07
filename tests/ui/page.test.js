@@ -1887,7 +1887,7 @@ test("B1 order: Cancel sends nothing; polls keep the working order; Done sends i
   v.cancelOrder();
   assert.strictEqual(v.ordering, false);
   assert.deepStrictEqual(v.view().order, [A, B, C]);
-  assert.deepStrictEqual([v.calls, log], [[], ["order"]]);
+  assert.deepStrictEqual([v.calls, log], [[], ["order", "order"]], "Done takes focus on entry; Change order on Cancel");
   v.startOrder();
   v.moveRow(C, "up");
   v.moveRow(C, "up");
@@ -1905,7 +1905,7 @@ test("B1 order: Cancel sends nothing; polls keep the working order; Done sends i
   assert.deepStrictEqual(sets(v), [{ partial: true, order: [C, A, B] }]);
   assert.strictEqual(v.ordering, false);
   assert.strictEqual(v.announce, "Order saved.");
-  assert.deepStrictEqual(log, ["order", "order"]);
+  assert.deepStrictEqual(log, ["order", "order", "order", "order"]);
   const x = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["the config could not be saved"] }) } });
   x.startOrder();
   x.moveRow(B, "up");
@@ -1929,7 +1929,7 @@ test("B1 order: when the set of profiles changes on the router, the mode ends wi
   v.accept(status({ profiles: status().profiles.slice(0, 2) }));
   assert.strictEqual(v.ordering, false);
   assert.deepStrictEqual(v.messages, [["warning", LIST_CHANGED]]);
-  assert.deepStrictEqual(log, ["order"]);
+  assert.deepStrictEqual(log, ["order", "order"]);
   const w = deferred(), poll = deferred();
   const x = ready({ replies: { set_config: () => w.p, get_status: () => poll.p } });
   x.startOrder();
@@ -1957,4 +1957,65 @@ test("B1 header: no Save, no Discard, no unsaved hint; the master switch left, N
   const inDialogs = new Set(find(find(tree, (n) => n.tag === "el-dialog"), (n) => n.tag === "gl-button"));
   assert.strictEqual(find(tree, (n) => n.tag === "gl-button" && text(n) === "Save" && !inDialogs.has(n)).length, 0, "Save only in the Edit dialog");
   assert.doesNotMatch(EN.esim_autoswitch.stale + EN.esim_autoswitch.usage_note, /Save/);
+});
+
+// ---- B4: accessibility of the auto-save flows ----
+test("B4: names hold in every in-flight state; a switch that applies says nothing; a refusal is said once, never by a live block", async () => {
+  const adding = ready({ saving: true, pending: "add:" + D });
+  const ordering = ready();
+  ordering.startOrder();
+  Object.assign(ordering, { saving: true, pending: "order" });
+  const removing = ready();
+  removing.openRemove(B);
+  Object.assign(removing, { saving: true, pending: "remove" });
+  const editing = ready();
+  editing.openEdit(A);
+  Object.assign(editing, { saving: true, pending: "edit" });
+  for (const [state, v] of Object.entries({ adding, ordering, removing, editing })) {
+    const tree = render(v);
+    for (const n of controls(tree)) assert.ok(nameOf(n, tree), state + ": no name on " + n.tag + " " + JSON.stringify(n.data.attrs || {}));
+  }
+  for (const act of [(v) => v.setMaster(false), (v) => v.setEnabled(C, true)]) {
+    const v = ready({ replies: okReplies() });
+    await act(v);
+    assert.deepStrictEqual([v.announce, v.messages], ["", []], "the switch's state is the feedback, not 'Saved'");
+  }
+  const r = readyWith(seedStatus({ leave_seed: false }), { replies: okReplies({ get_status: () => Promise.resolve(seedStatus({ leave_seed: true })) }) });
+  await r.setRecovery(true);
+  assert.deepStrictEqual(r.messages, []);
+  assert.doesNotMatch(r.announce, /Saved/);
+  for (const act of [(v) => v.setMaster(false), (v) => v.add({ iccid: D }), (v) => { v.startOrder(); v.moveRow(B, "up"); return v.doneOrder(); },
+    (v) => { v.openRemove(B); return v.confirmRemove(); }, (v) => { v.openEdit(A); v.form.total_gb = "60"; return v.saveEdit(); }]) {
+    const v = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["nope"] }) } });
+    await act(v);
+    assert.deepStrictEqual(v.messages, [["error", "Not saved. nope"]]);
+    assert.strictEqual(find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /nope/.test(text(n))).length, 0);
+    assert.doesNotMatch(v.announce, /nope/);
+  }
+});
+
+test("B4: focus never jumps after a re-poll or a switch that applies; it moves only from a control that went away", async () => {
+  const log = [], refs = {};
+  for (const k of [A, B, C]) for (const [n, ref] of Object.entries(H.rowRefs(k))) refs[ref] = fakeEl(n + " " + k, log);
+  Object.assign(refs, { "esa-master": fakeEl("master", log), "esa-order": fakeEl("order", log), "esa-h-profiles": fakeEl("heading", log) });
+  const v = ready({ replies: okReplies() });
+  v.$refs = refs;
+  v.accept(status({ profiles: [2, 0, 1].map((i) => status().profiles[i]), enabled: false }));
+  await v.setEnabled(C, true);
+  await v.setMaster(false);
+  assert.deepStrictEqual(log, []);
+  global.document = { body: {}, activeElement: { isConnected: true, disabled: false } };
+  try {
+    v.startOrder();
+    v.accept(status({ profiles: status().profiles.slice(0, 2) }));
+    assert.strictEqual(v.ordering, false);
+    assert.deepStrictEqual(log, [], "focus the person moved elsewhere stays there");
+    v.startOrder();
+    document.activeElement = document.body;
+    delete v.$refs["esa-order"];
+    v.accept(status({ profiles: status().profiles.slice(0, 1) }));
+    assert.deepStrictEqual(log, ["heading"], "from a move button that went away to the profiles heading");
+  } finally {
+    delete global.document;
+  }
 });

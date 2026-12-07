@@ -511,7 +511,9 @@ module.exports = (function () {
     W + ".esa-move{display:flex;flex-direction:column;gap:4px;flex:none}",
     W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",
-    W + ".esa-move-btn:hover,.esa-move-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    // Focus rings use :focus-visible only: keyboard focus shows a ring, a mouse click (and focus the page sets after one) does not.
+    W + ".esa-move-btn:hover,.esa-move-btn:focus-visible{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-move-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-move-btn:disabled{color:var(--icon-disabled);border-color:var(--icon-disabled);background:none;cursor:not-allowed}",
     W + ".esa-move-btn.is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
     W + ".esa-h{font:inherit;color:inherit;margin:0;padding:0;letter-spacing:inherit;text-transform:inherit}",
@@ -521,11 +523,13 @@ module.exports = (function () {
       "color:var(--icon)}",
     W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:0;border-radius:5px;background:none;color:var(--text-weak);cursor:pointer;font:inherit}",
-    W + ".esa-more-btn:hover,.esa-more-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-more-btn:hover,.esa-more-btn:focus-visible{background:var(--icon-active);color:var(--icon-hover)}",
     W + ".esa-more-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
     // The dropdown's popper is appended to <body>, outside the wrapper.
-    ".gl-dropdown-wrapper .esa-menuitem:focus{outline:2px solid var(--primary);outline-offset:2px}",
+    ".gl-dropdown-wrapper .esa-menuitem:focus{outline:0}" +
+      ".gl-dropdown-wrapper .esa-menuitem:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
+    W + ".esa-h:focus:not(:focus-visible){outline:0}",
     W + ".esa-pos{width:28px;height:28px;box-sizing:border-box;border-radius:50%;border:1px solid var(--icon);" +
       "color:var(--text-weak);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex:none}",
     W + ".esa-name{display:block;max-width:220px;font-weight:700;color:var(--text-regular);font-size:15px;overflow:hidden;" +

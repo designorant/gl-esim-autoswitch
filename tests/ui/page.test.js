@@ -973,3 +973,15 @@ test("L1: Change order shows only with two or more rows; each state is a dot and
   assert.deepStrictEqual(find(tree, (n) => n.data.staticClass === "esa-sig").map((n) => n.data.class), ["is-success"]);
   assert.match(SOURCE, /\.esa-state\.is-success\{color:" \+ INK\("success"\)/);
 });
+
+test("focus rings: the page's own CSS styles keyboard focus with :focus-visible, never a ring on bare :focus", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  const rules = css.match(/[^"{}]*:focus[^{"]*\{[^}]*\}/g) || [];
+  assert.ok(rules.length >= 4);
+  for (const r of rules) {
+    const bare = /:focus(?![-\w(])/.test(r.split("{")[0]);
+    if (bare) assert.match(r, /\{outline:0\}$/, "bare :focus may only remove the ring: " + r);
+  }
+  for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + ":focus-visible\\{outline:2px solid"));
+  assert.match(css, /\.esa-menuitem:focus-visible\{outline:2px solid/);
+});

@@ -1543,3 +1543,21 @@ test("G7 signal: the focusable last-signal element has role img and a name that 
   assert.strictEqual(sig[0].data.attrs.role, "img");
   assert.strictEqual(sig[0].data.attrs["aria-label"], "Last signal: Good, LTE · " + hm(1799999960) + ". Signal strength (RSRP): -97 dBm");
 });
+
+test("G3 review: a switch leaving the setup profile is spoken as switching, then the profile in use; master off means recovery off", () => {
+  let ms = 1000000;
+  const v = vm({ loading: false });
+  v.clock = () => ms;
+  v.accept(status());
+  const counting = seedStatus({ switch_at: 1800000300, target_name: "Travel EU" });
+  v.accept(counting);
+  v.accept(Object.assign({}, counting, { switch: { from: SEED, to: A, started_at: 1800000300 } }));
+  assert.strictEqual(v.announce, "Switching profile…");
+  v.accept(status());
+  assert.strictEqual(v.announce, "Now using Travel EU.");
+  const off = headNow(readyWith(seedStatus({ switch_at: 1800000300, target_name: "Travel EU" }, { enabled: false })));
+  assert.match(off, /Automatic recovery is off\./);
+  assert.doesNotMatch(off, /Switching to|Waiting/);
+  assert.match(headNow(readyWith(seedStatus({ leave_seed: false, recovery_used: true }))), /Automatic recovery is off\./,
+    "off wins over a used attempt: no Rearm while recovery is off");
+});

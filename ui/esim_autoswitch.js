@@ -446,12 +446,12 @@ module.exports = (function () {
   };
 
   // The setup-profile part of the header while the card is on its setup profile (active_kind "seed"), or null.
-  // phase: off (leave_seed is off), stuck (the one attempt is used; Rearm), countdown (switch_at present) or waiting.
+  // phase: off (leave_seed or switching is off: the daemon acts only with both, seed.lua), stuck (the one attempt is used; Rearm), countdown (switch_at present) or waiting.
   // lines: { key, values, tone } under the main line; rearm: the attempt to rearm (stuck only).
   H.seedView = function (s, sinceS) {
     if (s.active_kind !== "seed") return null;
     var sd = s.seed || {}, out = { phase: "waiting", lines: [], rearm: null };
-    if (sd.leave_seed !== true) {
+    if (sd.leave_seed !== true || s.enabled !== true) {
       out.phase = "off";
       out.lines.push({ key: "seed_recovery_off", tone: "plain" });
     } else if (sd.recovery_used === true) {
@@ -598,9 +598,11 @@ module.exports = (function () {
     if (!prev || !next) return null;
     if (next.stale !== prev.stale) return next.stale ? { key: "stale" } : { key: "announce_back" };
     if (next.phase && next.phase !== prev.phase) return next.say;
-    if (prev.phase && !next.phase && next.active) return { key: "announce_switched", values: { name: next.name } };
     if (next.active && prev.active && next.active !== prev.active) return { key: "announce_switched", values: { name: next.name } };
     if (next.fresh !== prev.fresh) return next.fresh === "ok" ? { key: "announce_back" } : { key: next.fresh };
+    // Back on a managed profile (the same ICCID read again, or the card readable again): say which one is in use.
+    // Last, so a switch starting from the setup profile is spoken as "Switching profile…", not as a profile in use.
+    if (prev.phase && !next.phase && next.active) return { key: "announce_switched", values: { name: next.name } };
     return null;
   };
 

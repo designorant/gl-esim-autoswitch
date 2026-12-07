@@ -338,6 +338,14 @@ module.exports = (function () {
     };
   };
 
+  // "Using X · roaming in Spain" (the serving network's country when the status names it, else "· roaming"), or
+  // "Using X · at home".
+  H.usingLine = function (name, roaming, country) {
+    if (!roaming) return { key: "now_using_home", values: { name: name } };
+    if (country && country.name) return { key: "now_using_roaming_in", values: { name: name, country: country.name } };
+    return { key: "now_using_roaming", values: { name: name } };
+  };
+
   // The header's view model: what runs now, in one line.
   H.headerView = function (s, d, ageS) {
     var names = {};
@@ -347,7 +355,7 @@ module.exports = (function () {
     var now;
     if (s.switch && s.switch.to) now = { key: "now_switching", values: { to: nameOf(s.switch.to) } };
     else if (s.active_iccid && names[s.active_iccid] && s.profiles.some(function (p) { return p.iccid === s.active_iccid; }))
-      now = { key: s.roaming ? "now_using_roaming" : "now_using_home", values: { name: nameOf(s.active_iccid) } };
+      now = H.usingLine(nameOf(s.active_iccid), s.roaming, s.network_country);
     else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
     else now = { key: "now_none" };
     return { enabled: d.enabled, now: now, fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };

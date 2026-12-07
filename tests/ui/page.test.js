@@ -442,7 +442,7 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const c of ["ord", "name", "state", "use", "reset", "sig", "on", "act"]) used.add("col_" + c);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
-    "now_using_home", "now_using_roaming", "saved", "usage_saved", "home_note_learned", "home_note_config",
+    "now_using_home", "now_using_roaming", "now_using_roaming_in", "saved", "usage_saved", "home_note_learned", "home_note_config",
     "home_note_unknown"]) used.add(k);
   for (const k of used) lookup("esim_autoswitch." + k, {});
   const unused = Object.keys(EN.esim_autoswitch).filter((k) => !used.has(k));
@@ -1036,4 +1036,22 @@ test("P1 home: the Edit dialog shows the home network read-only and no save payl
   d.edits[A] = { home_mcc: "234", total_gb: "1" };
   assert.deepStrictEqual(H.toParams(d).profiles[0], { iccid: A, total_gb: 1 });
   assert.deepStrictEqual(H.homeView(undefined), { known: false, name: null, mcc: "", note: "home_note_unknown" });
+});
+
+test("P2 header: the state line names the serving network's country when roaming, and falls back without one", () => {
+  const ES = { iso: "ES", name: "Spain" };
+  const head = (over) => {
+    const v = vm({ loading: false });
+    v.accept(status(over));
+    return text(find(render(v), (n) => n.data.staticClass === "esa-head-now"));
+  };
+  assert.match(head({ roaming: true, network_mcc: "214", network_country: ES }), /Using Travel EU · roaming in Spain/);
+  assert.match(head({ roaming: false, network_mcc: "234", network_country: { iso: "GB", name: "United Kingdom" } }),
+    /Using Travel EU · at home/);
+  assert.doesNotMatch(head({ roaming: false, network_country: ES }), /Spain/);
+  const plain = head({ roaming: true, network_mcc: "999" });
+  assert.match(plain, /Using Travel EU · roaming(?! in)/);
+  assert.deepStrictEqual(H.usingLine("X", true, { iso: "ES" }), { key: "now_using_roaming", values: { name: "X" } });
+  assert.deepStrictEqual(H.usingLine("X", true, ES), { key: "now_using_roaming_in", values: { name: "X", country: "Spain" } });
+  assert.deepStrictEqual(H.usingLine("X", false, ES), { key: "now_using_home", values: { name: "X" } });
 });

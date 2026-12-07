@@ -264,7 +264,8 @@ The daemon runs one tick every `tick_s` seconds.
 Applications > eSIM Auto Switch, in the router's admin panel (firmware 4.8.5). After an install, reload the
 browser tab once to see the menu entry. The page shows:
 
-- An **Automatic switching** switch (`main.enabled`), what the router uses now, how fresh the router's state is
+- An **Automatic switching** switch (`main.enabled`), what the router uses now ("Using EE · roaming in Spain",
+  naming the serving network's country when the status has it, or "· at home"), how fresh the router's state is
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
   pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
   "Unsaved changes" note.

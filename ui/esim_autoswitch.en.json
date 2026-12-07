@@ -14,6 +14,7 @@
         "now": "Now",
         "now_using_home": "Using {name} · at home",
         "now_using_roaming": "Using {name} · roaming",
+        "now_using_roaming_in": "Using {name} · roaming in {country}",
         "now_using_unmanaged": "Using {name}, which is not in the list below",
         "now_switching": "Switching to {to}…",
         "now_none": "No profile in use yet",

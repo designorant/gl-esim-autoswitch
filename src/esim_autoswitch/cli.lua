@@ -116,12 +116,18 @@ function commands.status(p, a, args)
   local paths = daemon.paths(cfg)
   local state = a.store.load({ paths.live, paths.flash })
   local live = a.store.load({ paths.live })
-  local names = card.namer(cfg, card.known(live, p.now(), cfg.tick_s))
+  local list = card.known(live, p.now(), cfg.tick_s)
+  local names = card.namer(cfg, list)
   state = state and card.strip(state)
   if state and not card.running(live, p.now(), cfg.tick_s) then
     state.network_mcc = nil -- a stopped daemon's last network is stale
   end
-  masked(p, view.status(cfg, state, p.now(), p.date, unreadable, names))
+  local lines = view.status(cfg, state, p.now(), p.date, unreadable, names)
+  local kind, row = card.kind(cfg, list and { profiles = list } or nil)
+  if kind == "seed" then
+    lines[#lines + 1] = view.seed_line(cfg, state, row.name, p.date, names)
+  end
+  masked(p, lines)
   for _, e in ipairs(errors) do
     p.print(view.mask("Config error: " .. e))
   end

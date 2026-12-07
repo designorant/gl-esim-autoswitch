@@ -1,6 +1,6 @@
 -- Checks the admin page's input before anything is written. Pure: reads only its arguments.
--- config(params) -> {enabled, profiles = {{iccid, <option> = string}...}} | nil, errors
---   params: {enabled = bool, profiles = {{iccid, name, enabled, total_gb, roaming_gb, next_reset, repeat,
+-- config(params) -> {enabled, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...}} | nil, errors
+--   params: {enabled = bool, leave_seed = bool or 1/0 (optional: absent keeps the stored value), profiles = {{iccid, name, enabled, total_gb, roaming_gb, next_reset, repeat,
 --   home_mcc}...}} in priority order; profiles must be a JSON array. Only iccid is required. A sent option comes
 --   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
 --   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
@@ -118,6 +118,14 @@ function M.config(params)
   if type(params.enabled) ~= "boolean" then
     errors[#errors + 1] = "enabled must be true or false"
   end
+  local leave = params.leave_seed
+  if leave == true or leave == 1 then
+    leave = "1"
+  elseif leave == false or leave == 0 then
+    leave = "0"
+  elseif leave ~= nil then
+    errors[#errors + 1] = "leave_seed must be true or false (or 1 or 0)"
+  end
   local list = params.profiles
   if not M.is_list(list) then
     list = nil
@@ -140,7 +148,7 @@ function M.config(params)
   if #errors > 0 then
     return nil, errors
   end
-  return { enabled = params.enabled, profiles = profiles }
+  return { enabled = params.enabled, leave_seed = leave, profiles = profiles }
 end
 
 function M.usage(params)

@@ -39,7 +39,7 @@ function M.dropped(current, new)
 end
 
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
--- plan: {main = <section name>, enabled, raw = {main, profiles} (the result, for config.validate), first (the
+-- plan: {main = <section name>, enabled, leave_seed (nil: not sent), raw = {main, profiles} (the result, for config.validate), first (the
 -- position of the first profile section), rows = {{section | nil, stored = options, sent}}}.
 function M.plan(all, req)
   local mains = uciconf.of_type(all, "main")
@@ -62,6 +62,7 @@ function M.plan(all, req)
   end
   local main = uciconf.options(mains[1].section)
   main.enabled = req.enabled and "1" or "0"
+  main.leave_seed = req.leave_seed or main.leave_seed
   local rows, merged = {}, {}
   for i, rp in ipairs(req.profiles) do
     local old = by[rp.iccid]
@@ -81,12 +82,17 @@ function M.plan(all, req)
     count = count + 1
   end
   return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = main.enabled,
+    stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
     raw = { main = main, profiles = merged }, rows = rows, first = secs[1] and secs[1].index or count }
 end
 
 -- Applies a plan through the cursor and commits. -> true | false (the caller reverts).
 local function write(cursor, plan)
   if plan.enabled ~= plan.stored_enabled and not cursor:set(PKG, plan.main, "enabled", plan.enabled) then
+    return false
+  end
+  if plan.leave_seed and plan.leave_seed ~= plan.stored_leave_seed
+    and not cursor:set(PKG, plan.main, "leave_seed", plan.leave_seed) then
     return false
   end
   local order = {}

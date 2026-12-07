@@ -18,6 +18,7 @@ local event_text = require("esim_autoswitch.event_text")
 local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
 local countries = require("esim_autoswitch.countries")
+local seed = require("esim_autoswitch.seed")
 
 local M = {}
 
@@ -44,6 +45,16 @@ local function switch_of(s)
     return nil
   end
   return { from = sw.from, to = sw.to, started_at = sw.started_at }
+end
+
+-- The setup-profile rule (seed.lua) for the page. switch_at: when the rule would fire, only while its timer runs,
+-- the latch is clear and a target exists. The target goes out as its name and the last 4 digits of its ICCID.
+local function seed_of(cfg, s, list)
+  local sd = s.seed
+  local target = sd.dead_since ~= nil and sd.target or nil
+  return { leave_seed = cfg.leave_seed == true, dead_since = sd.dead_since, recovery_used = sd.recovery_used ~= nil,
+    switch_at = (target and sd.recovery_used == nil) and sd.dead_since + seed.minutes(cfg) * 60 or nil,
+    target_iccid_tail = target and target:sub(-4) or nil, target_name = target and card.namer(cfg, list)(target) or nil }
 end
 
 function M.get_status(p)
@@ -79,7 +90,8 @@ function M.get_status(p)
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
-    active_kind = kind, active_label = active_row and active_row.name or nil, unconfigured = card.unconfigured(cfg, list),
+    active_kind = kind, active_label = active_row and active_row.name or nil, seed = seed_of(cfg, s, list),
+    unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),

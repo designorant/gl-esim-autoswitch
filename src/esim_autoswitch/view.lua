@@ -6,6 +6,7 @@ local util = require("esim_autoswitch.util")
 local event_text = require("esim_autoswitch.event_text")
 local policy = require("esim_autoswitch.policy")
 local countries = require("esim_autoswitch.countries")
+local seed = require("esim_autoswitch.seed")
 
 local M = {}
 
@@ -74,6 +75,25 @@ local function row(p, e, state, now, name)
     .. pad(country((policy.home(p, e))), 16) .. "  " .. pad(used_of(e.total, p.total_bytes), 20) .. "  "
     .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
+end
+
+-- seed_line(cfg, state, label, date, name_of) -> the status line while the card is on an unconfigured setup profile
+-- (card.kind "seed"; label: its card name or nil). state as status() takes it.
+function M.seed_line(cfg, state, label, date, name_of)
+  local sd = type(state) == "table" and type(state.seed) == "table" and state.seed or {}
+  local head = "Setup profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
+  if sd.recovery_used ~= nil then
+    return head .. "one recovery attempt used; run `esim-autoswitchd rearm` to allow another."
+  elseif not (cfg.enabled and cfg.leave_seed) then
+    return head .. "left alone (leave_seed is 0 or switching is off)."
+  elseif type(sd.dead_since) == "number" and sd.target then
+    local at = sd.dead_since + seed.minutes(cfg) * 60
+    return head .. "no connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(sd.target)
+      .. " at " .. when(date, at) .. "."
+  elseif type(sd.dead_since) == "number" then
+    return head .. "no connection since " .. when(date, sd.dead_since) .. "; no eligible profile to switch to."
+  end
+  return head .. "waiting for a continuous loss of connection."
 end
 
 -- status(cfg, state, now, date, unreadable, name_of) -> lines. state may be nil (nothing saved yet). The header shows

@@ -1,7 +1,8 @@
 -- One event in plain words, for people: the CLI's `log` and the admin page. Pure: reads only its arguments.
 -- text(e, name_of) -> string, masked (util.mask: no run of 12 or more digits). name_of(iccid) -> the profile's name
 -- (card.namer). Covers every kind the daemon logs: switch_start, switch_done, switch_failed, switch_abandoned,
--- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm. Any other kind reads as "<kind> event".
+-- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm, seed_cancel. Any other
+-- kind reads as "<kind> event".
 
 local util = require("esim_autoswitch.util")
 
@@ -72,6 +73,9 @@ local function texts(e, n)
       .. "."
   elseif k == "rearm" then
     return "Setup-profile recovery rearmed."
+  elseif k == "seed_cancel" then
+    return "Setup-profile recovery was turned off before the switch to " .. n(e.iccid)
+      .. ": not switched."
   elseif k == "switch_start" then
     local why = e.reason == "outage" and ("no service: " .. (M.CAUSES[e.cause] or str(e.cause, "unknown cause")))
       or M.REASONS[e.reason] or str(e.reason, "no reason given")

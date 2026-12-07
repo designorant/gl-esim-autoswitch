@@ -7,9 +7,13 @@
 --   save(c, where) -> ok    saves c.state to "flash" or "live" (the live copy carries the card list).
 --   persist(c) -> ok        flash, then the live copy (kept at least as new as flash while a long enable blocks).
 --   act(c, a, persisted) -> persisted'   runs one action; persisted: a flash save succeeded earlier in this tick.
+--     A setup-profile enable (a.seed_attempt) first reads the settings again (uciconf.load, not the tick's copy):
+--     when switching or leave_seed is now off, or the settings do not read, the enable is not sent, the attempt
+--     is undone (seed.unsent: the latch is not used up), a seed_cancel event is logged and the state is saved.
 
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
+local config = require("esim_autoswitch.config")
 
 local M = {}
 
@@ -17,6 +21,15 @@ M.ERROR_EVERY = 600
 
 -- The request files an action deletes once the tick's state is on flash.
 local DONE = { adjust_done = "adjust", rearm_done = "rearm" }
+
+-- Whether the setup-profile rule is on in the settings as they are now. Unreadable settings count as off.
+local function seed_still_on(uciconf)
+  local ok, raw, err = pcall(uciconf.load)
+  if not ok or err ~= nil or type(raw) ~= "table" then
+    return false
+  end
+  return seed.on((config.validate(raw)))
+end
 
 function M.new(deps, paths)
   local dry = deps.dry_run == true
@@ -81,7 +94,11 @@ function M.new(deps, paths)
         obj.emit(c, a.event)
       end
     elseif a.type == "enable" then
-      if persisted and not dry then
+      if persisted and not dry and a.seed_attempt ~= nil and not seed_still_on(deps.uciconf) then
+        c.state = seed.unsent(c.state, a.seed_attempt)
+        obj.emit(c, { at = obj.now(), kind = "seed_cancel", iccid = a.iccid })
+        obj.persist(c)
+      elseif persisted and not dry then
         c.enable_result = deps.esim.enable(a.iccid)
       else
         if dry then

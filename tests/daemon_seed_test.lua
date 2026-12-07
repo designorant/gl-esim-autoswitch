@@ -102,4 +102,29 @@ return {
       t.eq(#D.kinds(h, "rearm"), 1, "applied once")
       t.eq(h.saved[D.FLASH].seed.rearm_id, "r1")
     end,
+
+  ["turned off while the tick ran: the settings are read again before the enable, and the attempt is undone"] =
+    function(t)
+      for _, main in ipairs({ { enabled = "1", leave_seed = "0", outage_minutes = "1" },
+        { enabled = "0", leave_seed = "1", outage_minutes = "1" } }) do
+        -- The owner saves during the tick's readings: the daemon's copy (loaded before them) still says on.
+        local h = seed_harness({ over = function(hh) hh.raw = D.raw(main) end })
+        local c = run(h, 4)
+        for _, call in ipairs(h.calls) do
+          t.ok(not call:find("^enable"), call)
+        end
+        t.eq({ c.state.switch, c.state.seed.recovery_used }, { nil, nil }, "the latch is not used up")
+        t.eq(#D.kinds(h, "seed_cancel"), 1)
+        t.eq(h.calls[#h.calls - 2], "save:" .. D.FLASH, "the undone attempt is saved")
+        t.eq(h.saved[D.FLASH].seed.recovery_used, nil)
+      end
+    end,
+
+  ["unreadable settings at the enable count as off"] = function(t)
+    local h = seed_harness({ over = function(hh) hh.load_err = "no package" end })
+    run(h, 4)
+    for _, call in ipairs(h.calls) do
+      t.ok(not call:find("^enable"), call)
+    end
+  end,
 }

@@ -85,5 +85,7 @@ return {
       "Setup-profile recovery was not rearmed: it was for an earlier recovery attempt.")
     t.eq(text({ kind = "rearm", refused = "invalid" }),
       "Setup-profile recovery was not rearmed: the request file could not be read.")
+    t.eq(text({ kind = "seed_cancel", iccid = F.A }),
+      "Setup-profile recovery was turned off before the switch to Alpha: not switched.")
   end,
 }

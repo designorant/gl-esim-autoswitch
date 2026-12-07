@@ -1,0 +1,113 @@
+-- Small pure helpers shared by policy and engine: copies, lookups and the eSIM validity check (spec rule 14).
+
+local M = {}
+
+-- A deep copy of v. Non-table values are returned as they are.
+function M.deep_copy(v)
+  if type(v) ~= "table" then
+    return v
+  end
+  local out = {}
+  for k, x in pairs(v) do
+    out[k] = M.deep_copy(x)
+  end
+  return out
+end
+
+-- s with every run of 12 or more digits (an ICCID, an EID, any identifier) cut to "..." and its last 4 digits.
+function M.mask(s)
+  return (tostring(s):gsub("%d+", function(d)
+    if #d >= 12 then
+      return "..." .. d:sub(-4)
+    end
+    return nil
+  end))
+end
+
+-- 18-22 decimal digits, compared as a string.
+function M.valid_iccid(s)
+  return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22
+end
+
+-- A Linux interface name: 1-15 of [A-Za-z0-9._-], not "." or "..". Safe in a path and a shell word.
+function M.valid_ifname(s)
+  return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
+end
+
+-- A dotted-quad IPv4 literal: four parts 0-255, no leading zeros (some parsers read 010 as octal). Safe in a
+-- shell word.
+function M.valid_ipv4(s)
+  if type(s) ~= "string" then
+    return false
+  end
+  local parts = { s:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$") }
+  if #parts ~= 4 then
+    return false
+  end
+  for _, p in ipairs(parts) do
+    if #p > 3 or (#p > 1 and p:sub(1, 1) == "0") or tonumber(p) > 255 then
+      return false
+    end
+  end
+  return true
+end
+
+-- The configured profile with this ICCID, or nil.
+function M.find_profile(cfg, iccid)
+  for _, p in ipairs(cfg.profiles or {}) do
+    if p.iccid == iccid then
+      return p
+    end
+  end
+  return nil
+end
+
+-- The card's row {iccid, class, name} with this ICCID, or nil.
+function M.find_row(esim, iccid)
+  if type(esim) ~= "table" or type(esim.profiles) ~= "table" then
+    return nil
+  end
+  for _, row in ipairs(esim.profiles) do
+    if type(row) == "table" and row.iccid == iccid then
+      return row
+    end
+  end
+  return nil
+end
+
+-- The number of keys in t, whatever their type.
+local function key_count(t)
+  local n = 0
+  for _ in pairs(t) do
+    n = n + 1
+  end
+  return n
+end
+
+-- The active ICCID when the reading is valid, else nil. Valid: profiles is a plain list (keys exactly 1..n, so no
+-- row hides behind a gap; `#` is not used, it is unspecified on a table with holes); every row is a table with a
+-- well-formed, unique ICCID; esim.active is one of them; no other row carries active=true.
+function M.esim_active(esim)
+  if type(esim) ~= "table" or type(esim.profiles) ~= "table" or not M.valid_iccid(esim.active) then
+    return nil
+  end
+  local seen, found = {}, false
+  for i = 1, key_count(esim.profiles) do
+    local row = esim.profiles[i]
+    if type(row) ~= "table" or not M.valid_iccid(row.iccid) or seen[row.iccid] then
+      return nil
+    end
+    seen[row.iccid] = true
+    if row.iccid == esim.active then
+      found = true
+    elseif row.active == true then
+      return nil
+    end
+  end
+  if not found then
+    return nil
+  end
+  return esim.active
+end
+
+return M

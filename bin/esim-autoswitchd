@@ -1,0 +1,87 @@
+#!/usr/bin/lua
+-- esim-autoswitchd: wires the router's real I/O into the CLI (src/esim_autoswitch/cli.lua). No logic here.
+-- Modules install to /usr/lib/lua/esim_autoswitch/ and load from Lua's default path.
+
+local json = require("cjson.safe")
+-- Empty tables encode as [] (switch_times, profiles), as the router's own RPC loader configures cjson. The state
+-- code treats an empty [] and {} alike, and cjson decodes both to an empty table. Guarded: not every cjson build
+-- has the option.
+if type(json.encode_empty_table_as_object) == "function" then
+  json.encode_empty_table_as_object(false)
+end
+
+local exec = require("esim_autoswitch.io.exec")
+local nixfile = require("esim_autoswitch.io.nixfile")
+local cli = require("esim_autoswitch.cli")
+
+local LOCK = "/var/lock/esim_autoswitch.lock"
+
+local function read_file(path)
+  local f = io.open(path, "rb")
+  if not f then
+    return nil
+  end
+  local data = f:read("*a")
+  f:close()
+  return data or ""
+end
+
+-- Plain io, for a router without nixio. With nixio, nixfile.write_file (synced) replaces it below.
+local function plain_write_file(path, data)
+  local f, err = io.open(path, "wb")
+  if not f then
+    return false, err
+  end
+  local ok, werr = f:write(data)
+  local closed = f:close()
+  if not ok or not closed then
+    return false, werr or "close failed"
+  end
+  return true
+end
+
+local has_nixio, nixio = pcall(require, "nixio")
+-- Kept for the life of the process: it holds the open lock file.
+local nix = has_nixio and nixfile.new({ nixio = nixio }) or nil
+
+-- The single-instance lock. Without nixio there is none, so the locking commands (run, once, flush) refuse to
+-- start: cli.lua prints "esim-autoswitchd: nixio is required" and exits 1. Read-only commands never call this.
+local function acquire_lock()
+  if nix == nil then
+    return false, "nixio is required"
+  end
+  return nix.lock(LOCK)
+end
+
+local function sleep(seconds)
+  if has_nixio and nixio.nanosleep then
+    local s = math.floor(seconds)
+    nixio.nanosleep(s, math.floor((seconds - s) * 1e9))
+  else
+    os.execute(string.format("sleep %.0f", math.max(1, math.floor(seconds + 0.5))))
+  end
+end
+
+local prims = {
+  run = exec.new({ popen = io.popen }).run,
+  read_file = read_file,
+  write_file = nix and nix.write_file or plain_write_file,
+  rename = os.rename,
+  remove = os.remove,
+  json = json,
+  now = os.time,
+  date = os.date,
+  new_cursor = function()
+    return require("uci").cursor()
+  end,
+  sleep = sleep,
+  acquire_lock = acquire_lock,
+  warn = function(line)
+    io.stderr:write(line, "\n")
+  end,
+  print = function(line)
+    io.stdout:write(line, "\n")
+  end,
+}
+
+os.exit(cli.main(arg, prims))

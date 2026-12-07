@@ -7,8 +7,9 @@ does not switch between eSIM profiles on one physical eSIM card. This project
 adds that: a total limit per profile, a roaming cap inside it, a reset date per
 profile, and a page in the admin UI.
 
-**Status: not built yet.** The repository holds the verified groundwork below.
-This is a community project and is not affiliated with GL.iNet.
+**Status: the daemon is built; the admin page is not built yet.** Developed
+against a GL-X3000 on firmware 4.8.5. The unit tests pass on that router's Lua
+5.1.5. This is a community project and is not affiliated with GL.iNet.
 
 ## Requirements
 
@@ -36,14 +37,267 @@ names.
 This is a design mockup, not a screenshot of working software. The carriers,
 plans, usage figures and dates are sample data.
 
-## Planned features
+## Features
+
+Built (the daemon, configured in UCI):
 
 - Usage counted per eSIM profile (by ICCID), in total and while roaming.
 - A total limit, a roaming cap inside it, and a reset date for each profile.
   Resets repeat monthly or every 30 days.
-- Automatic switch to the next profile in order when a limit is reached.
-- Roaming detected from the modem's registration state, with a manual override.
+- Automatic switch to the next profile in order when a limit is reached, or
+  after a set time without service.
+- Roaming detected from the modem's registration state and serving network,
+  with a manual override.
+
+Not built yet:
+
 - A native admin panel page under Applications, next to eSIM Management.
+
+## Requirements
+
+- A GL.iNet router with an eSIM card and the stock eSIM service.
+- The firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox
+  `timeout`, and `curl`. Firmware 4.8.5 has all of them.
+- On your computer: `sh`, `tar` and `ssh` with key access to the router as root.
+
+## Compatibility
+
+| Model | Firmware | Status | Notes |
+|---|---|---|---|
+| GL-X3000 (Spitz AX) | 4.8.5 | Tested | Installed and run on the router; a limit-triggered switch completed in 30 s |
+| GL-X3000 (Spitz AX) | other 4.8.x | Should work | Same release line, not tested |
+| GL-XE3000 (Puli AX) | 4.8.x | Should work | Same firmware line and base system as the GL-X3000, not tested |
+| GL-X2000, GL-X300B, GL-XE300, GL-X750, GL-E750V2 | 4.3 to 4.7 | Unknown | Different modem and base system |
+| GL-E5800 (Mudi 7) | any | Not supported | Built-in eSIM; it does not take the physical eSIM card |
+| Any model | 4.10 or later | Unknown | GL.iNet moved eSIM management in 4.10; not tested |
+
+Legend: "Tested" means it was run on the device. "Should work" means the same firmware line, not confirmed. "Unknown" means nobody has tried it.
+
+If you run it on another model or firmware, please open an issue with the result.
+
+## Install
+
+```sh
+scripts/install.sh root@<router>
+```
+
+The script copies the files over one SSH session, enables and starts the
+service, and prints `esim-autoswitchd status`. On an upgrade it unpacks the new
+modules beside the old ones (`/usr/lib/lua/esim_autoswitch.new`) and checks
+them before it stops the service and swaps them in. If anything fails before
+the swap, the old installation keeps running untouched. The swap moves the
+modules, the launcher and the init script together: if any move fails, all
+three old ones are put back and the service restarts. `scripts/install.sh --dry-run
+root@<router>` prints what it would install and connects to nothing.
+
+It installs:
+
+| Path | What |
+| --- | --- |
+| `/usr/lib/lua/esim_autoswitch/` | The Lua modules |
+| `/usr/sbin/esim-autoswitchd` | The daemon and its commands |
+| `/etc/init.d/esim_autoswitch` | The procd service |
+| `/etc/config/esim_autoswitch` | The config, only when it does not exist |
+| `/lib/upgrade/keep.d/esim_autoswitch` | Keeps the config and state through a firmware upgrade |
+
+The default config has `option enabled '0'`: the daemon counts usage but never
+switches. To set it up:
+
+1. On the router, run `esim-autoswitchd discover`. It prints a `config profile`
+   section for each profile on the card. The output holds full ICCIDs: keep it
+   private.
+2. Paste the sections into `/etc/config/esim_autoswitch` in priority order and
+   fill in the limits and reset dates.
+3. Set `option enabled '1'` in the `main` section.
+
+The daemon rereads the config within one tick of a change, and every 10 ticks
+in any case. No restart is needed. If the config cannot be read (a syntax
+error, no `main` section), the daemon keeps the config it has and logs one
+`error` event; with no config at all it runs on the defaults with switching off.
+
+## Configuration
+
+`/etc/config/esim_autoswitch` has one `main` section and one `profile` section
+per eSIM profile. A bad value falls back to its default, and the daemon logs
+the error when the file changes (see `esim-autoswitchd log`). UCI does not
+store an empty option, so an option set to `''` reads as its default.
+
+`main` options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `1` (`0` in the shipped file) | `1` switches profiles. `0` counts usage only. |
+| `tick_s` | `30` | Seconds between ticks, 10-300. |
+| `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
+| `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
+| `probe` | `1` | `1` pings out of the cellular interface each tick to check that data passes. `0` turns the probe off. |
+| `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. A bad list falls back to the default. |
+| `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
+| `switch_timeout_s` | `180` | Seconds a switch may take before it counts as failed, 30-900. |
+| `max_switches_per_hour` | `6` | Most switches in any hour, 1-60. |
+| `flush_minutes` | `10` | Save usage to flash at least this often, 1-1440 minutes. |
+| `flush_mb` | `50` | Also save after this many MB of new traffic. `0` turns this off. |
+| `location` | `auto` | `auto` detects roaming. `home` or `roaming` forces it. |
+| `ifname` | `rmnet_mhi0` | The cellular interface whose byte counters are read. |
+| `slot` | `1` | The SIM slot that holds the eSIM, for the stock cap check. |
+| `bus` | `0001:01:00.0` | The modem bus, as `gl_modem -B` takes it. |
+| `stock_section` | `modem_0001_traffic_limit` | The `glmodem` section of the stock data cap. |
+| `clock_flag` | `/tmp/modem-ntp-valid` | A file that exists once the clock is set. Resets wait for it. `none` turns the check off. |
+| `state_dir` | `/etc/esim_autoswitch` | Saved state, event log and `adjust.json`, on flash. |
+| `run_dir` | `/tmp/esim_autoswitch` | Live state and the stop file, in RAM. |
+
+If you change `state_dir` or `run_dir`, change the same paths in
+`/etc/init.d/esim_autoswitch`.
+
+`profile` options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `iccid` | required | The profile's ICCID, 18-22 digits. A profile with a bad or repeated ICCID is dropped. |
+| `name` | the ICCID | A label for `status`. |
+| `enabled` | `1` | `0` keeps the profile out of switching. Its usage is still counted. |
+| `total_gb` | empty | Total limit in GB (10^9 bytes). Empty means no limit. A bad value disables the profile. |
+| `roaming_gb` | empty | Roaming cap in GB, inside the total limit. Empty means no separate cap. Above `total_gb` it is cut to `total_gb`. |
+| `home_mcc` | empty | The profile's home country code (3 digits), for roaming detection. |
+| `next_reset` | empty | The next reset date, `YYYY-MM-DD`, at local midnight. Empty means no reset. |
+| `repeat` | `none` | `monthly`, `30d` or `none`. |
+
+## How it decides
+
+The daemon runs one tick every `tick_s` seconds.
+
+- **The card is the truth.** Each tick reads the active profile from the eSIM
+  service. A profile you switch to by hand, in the stock UI or anywhere else,
+  is the active profile from then on.
+- **Counting.** The daemon reads the cellular interface's byte counters and
+  books each tick's bytes to the profile that was active at the previous tick.
+  Bytes count as roaming when the profile was roaming at the start of the tick.
+- **When it leaves.** The daemon leaves the active profile for four reasons
+  only: it has run out (below), it is disabled in the config, it is gone from
+  the card, or it is out of service now (below) and another profile can take
+  over. Nothing else moves it, a cooldown included.
+- **Priority.** Then it picks the first eligible profile from the top of the
+  config. It never switches back to an earlier profile on its own, so a profile
+  chosen by hand is kept until it runs out.
+- **Limits.** A profile runs out when its total use reaches `total_gb` less the
+  margin (`margin_pct`, default 5%). While roaming it also runs out when its
+  roaming use reaches `roaming_gb` less the margin. A profile that has used its
+  roaming cap is still usable at home.
+- **Roaming.** One rule judges the active profile and every candidate.
+  `location home` or `roaming` forces the answer. Otherwise, when the profile
+  has a `home_mcc` and the serving network's MCC is known, the profile roams
+  when they differ, whatever the registration says. Otherwise the registration
+  decides (status 5 is roaming); for a candidate that is the best prediction.
+  After a switch, or a profile you chose by hand, the old profile's roaming
+  state is dropped: until the new profile is registered, its bytes count as
+  not roaming and no roaming cap applies.
+- **Eligible** means: enabled, on the card, not the seed profile, not run out,
+  and not in cooldown.
+- **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
+  outage on it or a failed switch to it. A cooldown only keeps a profile from
+  being picked as a target. It ends early when the profile is active and has
+  service, or when you switch to it by hand.
+- **No service.** The active profile is out when it has no registration, no
+  IPv4 address, or no reply to the data probe. Out for `outage_minutes`, and
+  still out on that tick, makes the daemon switch to the first eligible
+  profile and puts the profile it leaves in cooldown. With none eligible it
+  stays, raises `exhausted`, and switches as soon as a profile becomes eligible
+  while the active one is still out. The `switch_start` event names
+  the cause: `no_registration`, `no_address` or `no_data`. No registration
+  means both the LTE and the 5G query answered "not registered". A reading it
+  cannot make sense of, including one query unanswered or a probe that could
+  not run, neither starts nor stops the outage timer.
+- **Missing interface.** When `ifname` has no byte counters (the interface
+  does not exist), the daemon raises the `no_interface` alert and treats the
+  address as unknown, not as an outage. While `no_interface` or `stock_cap` is
+  on, an outage does not fail over: the timer runs, and the daemon fails over
+  once the alert clears if the profile is still out.
+- **Data probe.** A profile whose allowance the carrier has cut still looks
+  connected: it stays registered and keeps its address, but no reply comes
+  back. So each tick, while the interface has an address, the daemon sends one
+  ping (`ping -c 1 -W 3`) out of the cellular interface to the first of
+  `probe_hosts`, and tries the next host only when the first gives no reply.
+  That is under 200 bytes a tick, about 0.5 MB a day at the default `tick_s`.
+  No reply from any host counts as no data. `probe 0` turns the probe off; the
+  outage rule then uses registration and address alone.
+- **Switching.** The daemon saves its state to flash, then asks the eSIM
+  service to enable the target. If the target is not active within
+  `switch_timeout_s`, the switch has failed and the target goes into cooldown.
+  If the state cannot be saved, the daemon does not switch.
+- **Restarts.** The first tick after a start only reads the byte counters; it
+  books nothing, so the time the daemon was down is never charged to a
+  profile. A switch the restart interrupted is settled on the first good eSIM
+  reading: the target active completes it; any other profile drops it (logged
+  as `switch_abandoned`, no cooldown) and the daemon decides again at once.
+- **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
+  Past that the daemon raises the `fuse` alert and stays where it is.
+- **All profiles used up.** The daemon stays on the active profile, keeps
+  counting and raises the `exhausted` alert. It switches again when a profile
+  becomes eligible: after a reset, a config change or the end of a cooldown.
+- **Resets.** On a profile's `next_reset` date the daemon sets its usage to zero,
+  ends its cooldown and moves the date on: by 30 days, or to the same day next
+  month (cut to the month's last day). `none` resets once. Resets wait until the
+  clock is set (`clock_flag`). The moved date is kept in the state; a new
+  `next_reset` in the config replaces it.
+- **Profiles not in the config.** An active profile that is not in the config is
+  counted under its ICCID, never switched away from, and raises the `unmanaged`
+  alert.
+- **Odd readings.** On a tick whose eSIM reading is missing or inconsistent the
+  daemon only counts bytes. It switches on a later tick.
+
+## Accuracy and limits
+
+- The router's count differs from the carrier's. The router counts the bytes
+  on its cellular interface; the carrier bills by its own rules. Keep a margin.
+- A power cut can lose up to `flush_minutes` (10 minutes) or `flush_mb` (50 MB)
+  of counting, whichever comes first. A clean stop or reboot loses no saved count: on
+  stop the service runs `esim-autoswitchd flush`, which copies the live state to
+  flash when it is newer. If the daemon has not exited after 30 s, the copy is
+  skipped and logged to the system log (`logread -e esim_autoswitch`). Flash
+  writes are synced before they replace the old file.
+- A switch made outside the daemon can book up to one tick of traffic (30 s by
+  default) to the wrong profile.
+- Turn the stock per-SIM data cap off in the router's cellular settings. The
+  stock counter adds every eSIM profile on the slot into one total, so its cap
+  acts on the combined use of all profiles, not on the active one. The daemon
+  raises the `stock_cap` alert while it is on.
+- The daemon counts only while it runs. After a restart it counts from its
+  first tick: traffic while it was stopped, and in the last tick before the
+  stop, is not counted.
+- After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
+- `state_dir` and `run_dir` are also set in the init script; change both together.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
+| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line. Runs of 12 or more digits in names, ICCIDs and messages show as their last 4 digits; byte counts show as GB with two decimals. |
+| `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
+| `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
+| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
+
+`esim-autoswitchd run` (the default with no command), `once` without
+`--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
+only one of them runs at a time. Without `nixio` they refuse to start
+(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`
+and `once --dry-run` still work. `once` runs a real tick: stop the service
+first (`/etc/init.d/esim_autoswitch stop`).
+
+Exit codes: `0` done; `1` an error (`discover` got no answer, `flush` could not
+write, the lock file would not open, `nixio` is missing); `2` a bad command or argument; `3`
+another copy holds the lock (the message is `esim-autoswitchd: already
+running`).
+
+## Uninstall
+
+```sh
+scripts/uninstall.sh root@<router>
+```
+
+This stops and disables the service and removes its files. It keeps
+`/etc/config/esim_autoswitch` and `/etc/esim_autoswitch` (usage state and event
+log). Add `--purge` to remove those too.
 
 ## What the firmware provides
 
@@ -52,7 +306,7 @@ Verified on a GL-X3000 (Spitz AX), firmware 4.8.5, Quectel RM520N-GL modem.
 | Need | What exists |
 | --- | --- |
 | List and switch profiles | A local eSIM service on `127.0.0.1:3456`, proxied by nginx at `/sdk/v1`. It takes a JSON POST: `{"txId":"1","method":"status","env":1}` or `{"txId":"2","method":"enable","iccid":"<iccid>"}`. Other methods: `disable`, `nick`, `delete`, `install`, `progress`, `log`. |
-| Byte counters | `gl_modem -B <bus> AT AT+QGDCNT?` (LTE) and `AT+QGDNRCNT?` (5G). The stock script `/usr/bin/traffic_statistics` polls them every 10 seconds and keeps one total per SIM slot. |
+| Byte counters | The cellular interface's counters, `/sys/class/net/rmnet_mhi0/statistics/{rx,tx}_bytes`; the daemon reads these. The modem also has `gl_modem -B <bus> AT AT+QGDCNT?` (LTE) and `AT+QGDNRCNT?` (5G). The stock script `/usr/bin/traffic_statistics` polls those every 10 seconds and keeps one total per SIM slot. |
 | Roaming state | `AT+CEREG?` and `AT+C5GREG?` report status `1` (home) or `5` (roaming). `AT+QNWINFO` reports the serving network's MCC and MNC. |
 | Native UI pages | A Vue 2 bundle at `/www/views/gl-sdk4-ui-<name>.common.js.gz` plus a menu entry at `/usr/share/oui/menu.d/<name>.json`. Pages use GL.iNet's `gl-*` components and Element UI. |
 
@@ -69,14 +323,13 @@ link returns without a reboot or a manual Connect.
 Two findings shape the design:
 
 - The modem's byte counters do not reset on a switch, and the stock counter adds
-  every profile to the slot total. The daemon must attribute bytes to the
-  profile that was active when they were counted.
+  every profile to the slot total. The daemon attributes bytes to the profile
+  that was active when they were counted.
 - The eSIM service returns empty replies for a few seconds during a switch. The
-  daemon must retry.
+  daemon waits and reads again on the next tick.
 
 ## Known limits
 
-- The router's count will differ from the carrier's. Each limit needs a margin.
 - GL.iNet has no official SDK for admin panel pages. The page pattern is
   unofficial and a firmware update can break it.
 - Firmware 4.10 redesigns the cellular pages. It is untested.

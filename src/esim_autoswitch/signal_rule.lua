@@ -9,7 +9,9 @@
 --   The daemon's per-run memory, after a tick's observation: the last valid active ICCID, and whether the current
 --   activation still needs a reading that shows service. A new activation (the active ICCID changed, or the run
 --   started) is due; a reading that shows service on the active profile clears it. An unreadable signal (nil), or a
---   NOSERVICE one (the modem has not settled), keeps it due, so a stored old reading cannot hide it.
+--   NOSERVICE one (the modem has not settled), keeps it due, so a stored old reading cannot hide it. A valid card
+--   reading with no active profile clears prev_active (the profile's return is a first tick); an unreadable or
+--   ambiguous one (no reading, two active rows) keeps it.
 -- M.keep(stored, new) -> bool: true when the engine stores `new` over `stored` (the profile's stored signal | nil).
 --   A reading that shows service always replaces, whatever its RAT: rsrp is set for LTE only, so NR5G-SA is a real
 --   reading with rsrp nil. NOSERVICE (right after a switch) never replaces a stored reading that shows service;
@@ -38,6 +40,10 @@ end
 function M.track(prev_active, due, esim, signal)
   local active = util.esim_active(esim)
   if active == nil then
+    local rows = util.active_rows(esim)
+    if rows and #rows == 0 then
+      return nil, due
+    end
     return prev_active, due
   end
   due = due == true or active ~= prev_active

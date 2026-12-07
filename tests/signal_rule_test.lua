@@ -71,6 +71,19 @@ return {
     t.eq({ prev, due }, { A, true }, "no card reading")
   end,
 
+  ["track: a valid card reading with no active profile clears prev_active; an unreadable one keeps it"] = function(t)
+    local none = { profiles = { { iccid = A }, { iccid = B } } }
+    local prev, due = rule.track(A, false, none, nil)
+    t.eq({ prev, due }, { nil, false }, "valid, zero active")
+    prev, due = rule.track(A, false, { active = A }, nil)
+    t.eq({ prev, due }, { A, false }, "malformed reading: unreadable")
+    prev, due = rule.track(A, false, nil, nil)
+    t.eq({ prev, due }, { A, false }, "no reading")
+    local two = { profiles = { { iccid = A, active = true }, { iccid = B, active = true } } }
+    prev, due = rule.track(A, false, two, nil)
+    t.eq({ prev, due }, { A, false }, "two active rows: not a confirmed zero")
+  end,
+
   ["keep: an NR5G-SA reading (rsrp nil) replaces a stored LTE reading"] = function(t)
     t.eq(rule.keep(LTE, NR), true)
   end,

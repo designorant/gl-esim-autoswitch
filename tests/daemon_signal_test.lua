@@ -86,4 +86,29 @@ return {
     t.eq(c.signal_due, true)
     t.eq(h.builds[2].want_signal(A), true)
   end,
+
+  ["a valid card reading with no active profile makes the profile's return a first tick"] = function(t)
+    local esims = { EF.esim(A), { profiles = { { iccid = A }, { iccid = B } } }, EF.esim(A) }
+    local h = D.harness({ state = with_signal(A, { rat = "LTE", rsrp = -100, at = EF.T0 - 60 }), build = function(hh, n)
+      return EF.obs({ now = hh.clock, esim = esims[n], signal = n == 1 and { rat = "LTE", rsrp = -90 } or nil })
+    end })
+    local c = h.d.start()
+    for _ = 1, 3 do
+      c = h.d.step(c)
+    end
+    t.eq(h.builds[3].want_signal(A), true, "A returned after a confirmed zero-active tick")
+  end,
+
+  ["an unreadable card tick keeps the previous active profile"] = function(t)
+    local esims = { EF.esim(A), EF.NONE, EF.esim(A) }
+    local h = D.harness({ state = with_signal(A, { rat = "LTE", rsrp = -100, at = EF.T0 - 60 }), build = function(hh, n)
+      return EF.obs({ now = hh.clock, esim = esims[n], signal = n == 1 and { rat = "LTE", rsrp = -90 } or nil })
+    end })
+    local c = h.d.start()
+    for _ = 1, 3 do
+      c = h.d.step(c)
+    end
+    t.eq(c.prev_active, A)
+    t.eq(h.builds[3].want_signal(A), false, "same profile, service stored, activation settled")
+  end,
 }

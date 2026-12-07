@@ -1477,10 +1477,11 @@ test("G3 live region: entering the setup profile, its recovery state and unknown
 // ---- G4: the recovery switch ----
 
 test("G4: a named stock gl-switch under the master switch, with its help tied by aria-describedby; absent without seed", () => {
-  const v = readyWith(status({ seed: { leave_seed: false, recovery_used: false } }));
+  // Flipped by the M7 ruling: the recovery switch shows only on the setup profile, in that state's block (was: always,
+  // under the master switch in the left column). Its name, value, tab stop and help are unchanged.
+  const v = readyWith(seedStatus({ leave_seed: false }));
   const tree = render(v);
-  const left = find(tree, (n) => n.data.staticClass === "esa-head-left")[0];
-  const sws = find(left, (n) => n.tag === "gl-switch");
+  const sws = find(find(tree, (n) => n.data.staticClass === "esa-head")[0], (n) => n.tag === "gl-switch");
   assert.deepStrictEqual(sws.map((n) => n.data.attrs["aria-label"]), ["Automatic switching", "Leave the setup profile automatically"]);
   const sw = sws[1];
   assert.strictEqual(sw.data.attrs.value, false);
@@ -1492,7 +1493,7 @@ test("G4: a named stock gl-switch under the master switch, with its help tied by
 });
 
 test("G4: the switch is part of the draft and Save sends leave_seed; Discard puts it back; locked while saving", async () => {
-  const s = status({ seed: { leave_seed: false, recovery_used: false } });
+  const s = seedStatus({ leave_seed: false }); // M7: the switch shows on the setup profile only
   let resolve;
   const v = readyWith(s, { replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(s) } });
   const sw = () => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the setup profile automatically")[0];
@@ -1515,10 +1516,11 @@ test("G4: the switch is part of the draft and Save sends leave_seed; Discard put
 test("K3 minutes: the help and the waiting line use seed.outage_minutes; 1 is singular; a missing value keeps the old wording", () => {
   const help = (v) => text(find(render(v), (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help"));
   const tail = " with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.";
-  assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: 15 } }))), "After 15 minutes" + tail);
-  assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: 1 } }))), "After 1 minute" + tail);
+  // M7: the help shows with the switch, on the setup profile only.
+  assert.strictEqual(help(readyWith(seedStatus({ leave_seed: false, outage_minutes: 15 }))), "After 15 minutes" + tail);
+  assert.strictEqual(help(readyWith(seedStatus({ leave_seed: false, outage_minutes: 1 }))), "After 1 minute" + tail);
   for (const bad of [undefined, null, "10", 0, NaN]) {
-    assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: bad } }))),
+    assert.strictEqual(help(readyWith(seedStatus({ leave_seed: false, outage_minutes: bad }))),
       "After 10 minutes" + tail, "fallback for " + String(bad));
   }
   assert.match(headNow(readyWith(seedStatus({ outage_minutes: 15 }))), /Waiting for 15 minutes without a mobile connection before switching\./);
@@ -1901,4 +1903,58 @@ test("M5b: while a switch is pending, Now says 'Switching to <target>…' for ev
     assert.match(now, /Switching to Backup…/, s.active_kind);
     assert.doesNotMatch(now, /Using|at home|setup profile \(/, s.active_kind);
   }
+});
+
+const LEAVE = "Leave the setup profile automatically";
+const head = (tree) => find(tree, (n) => n.data.staticClass === "esa-head")[0];
+const kidsOf = (n) => (n.children || []).filter(Boolean);
+
+test("M5c: header card: switches left; Now over the actions in one right column; stacks switches, Now, actions when narrow", () => {
+  const v = ready();
+  v.move(C, -1);
+  const hd = head(render(v));
+  assert.deepStrictEqual(kidsOf(hd).map((n) => n.data.staticClass), ["esa-head-left", "esa-head-right"]);
+  assert.deepStrictEqual(kidsOf(kidsOf(hd)[1]).map((n) => n.data.staticClass), ["esa-head-now", "esa-save"]);
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  const rule = (sel) => (new RegExp('W \\+ "' + sel.replace(/[.]/g, "\\.") + '\\{([^}]*)\\}').exec(css) || [])[1] || "";
+  // The left column grows and keeps at least half the card, so its help lines stay long; the right column has its own
+  // width and wraps below as a whole when both do not fit.
+  assert.match(rule(".esa-head-left"), /flex:999 1 0/);
+  assert.match(rule(".esa-head-left"), /min-width:min\(100%,50%\)|min-width:50%/);
+  assert.match(rule(".esa-head-right"), /flex:1 1 320px/);
+  assert.match(rule(".esa-head-right"), /flex-direction:column/);
+  assert.match(rule(".esa-save"), /justify-content:flex-end/);
+  const narrow = /@media screen and \(max-width:768px\)\{(.*?)"\s*,\s*\n?\s*"@media screen and \(max-width:480px\)/s.exec(SOURCE)[1];
+  assert.match(narrow, /\.esa-head-left\{flex:1 1 100%/);
+  assert.match(narrow, /\.esa-head-right\{flex:1 1 100%/);
+  assert.match(narrow, /\.esa-head-now\{[^}]*border-top/);
+});
+
+test("M7: the recovery switch shows only on the setup profile, inside its block under the status lines; the left column holds only the master switch", () => {
+  const seed = { leave_seed: false, recovery_used: false };
+  for (const s of [status({ seed }), status({ seed, active_kind: "unmanaged", active_iccid: SEED }),
+    status({ seed, active_kind: "none", active_iccid: undefined }), status({ seed, active_kind: "unknown" })]) {
+    const tree = render(readyWith(s));
+    assert.strictEqual(find(tree, (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === LEAVE).length, 0, s.active_kind);
+    assert.deepStrictEqual(find(find(tree, (n) => n.data.staticClass === "esa-head-left")[0], (n) => n.tag === "gl-switch")
+      .map((n) => n.data.attrs["aria-label"]), ["Automatic switching"]);
+  }
+  const tree = render(readyWith(seedStatus({ leave_seed: false })));
+  const now = find(tree, (n) => n.data.staticClass === "esa-head-now")[0];
+  const sw = find(now, (n) => n.tag === "gl-switch");
+  assert.deepStrictEqual(sw.map((n) => n.data.attrs["aria-label"]), [LEAVE]);
+  assert.strictEqual(sw[0].data.attrs["aria-describedby"], "esa-leave-help");
+  const order = [];
+  walk(now, (n) => { if (n.data.staticClass === "esa-seed-line") order.push("line"); if (n.tag === "gl-switch") order.push("switch"); });
+  assert.deepStrictEqual(order, ["line", "switch"], "under the status lines");
+  assert.deepStrictEqual(find(find(tree, (n) => n.data.staticClass === "esa-head-left")[0], (n) => n.tag === "gl-switch").length, 1);
+});
+
+test("M7: keyboard order on the setup profile is master switch, recovery switch, Rearm, Save", () => {
+  const v = readyWith(seedStatus({ recovery_used: true, attempt_id: "1765087405.1" }));
+  v.draft.leaveSeed = false;
+  const names = controls(head(render(v))).map((n) => nameOf(n, render(v)));
+  assert.deepStrictEqual(names, ["Automatic switching", LEAVE, "Rearm", "Discard", "Save"]);
+  const plain = readyWith(seedStatus({}));
+  assert.deepStrictEqual(controls(head(render(plain))).map((n) => nameOf(n, render(plain))), ["Automatic switching", LEAVE, "Save"]);
 });

@@ -731,11 +731,17 @@ module.exports = (function () {
     W + ".esa-tips>*{margin-bottom:10px}",
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
-    W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:4px 0}",
-    W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:1 1 240px;min-width:0}",
+    // Header: the left column grows and keeps at least half the card, so help lines stay long; the right column (Now over
+    // the Save group, aligned right) is 320 px or more and wraps below as a whole when both do not fit. On the setup
+    // profile the right column takes the full width: its block holds the recovery switch and Rearm.
+    W + ".esa-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding:4px 0}",
+    W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:999 1 0;min-width:50%}",
+    W + ".esa-head-right{display:flex;flex-direction:column;gap:16px;flex:1 1 320px;min-width:0}",
+    W + ".esa-head.is-seed .esa-head-right{flex-basis:100%}",
+    W + ".esa-seed-switch{margin-top:12px}",
     W + ".esa-head-switch{display:flex;align-items:center;gap:16px;min-width:0}",
     W + ".esa-head-switch .gl-switch{flex:none}",
-    W + ".esa-head-now{flex:0 1 auto;min-width:200px}",
+    W + ".esa-head-now{min-width:0}",
     W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
     W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
@@ -902,9 +908,9 @@ module.exports = (function () {
     "@container esa-profiles (max-width:760px){" + STACK + "}",
     "@media screen and (max-width:768px){" + STACK +
 
-      W + ".esa-head-left{flex:1 1 100%}" +
-      W + ".esa-head-now{flex:1 1 100%;min-width:0;padding-top:12px;border-top:1px solid var(--divider)}" +
-      W + ".esa-save{flex:1 1 100%;justify-content:flex-end}" +
+      W + ".esa-head-left{flex:1 1 100%;min-width:0}" +
+      W + ".esa-head-right{flex:1 1 100%}" +
+      W + ".esa-head-now{padding-top:12px;border-top:1px solid var(--divider)}" +
       W + ".esa-log>li{grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 0}" +
       W + ".esa-plain-list>li{padding:12px 0;flex-wrap:wrap}" + "}",
     "@media screen and (max-width:480px){" +
@@ -955,37 +961,41 @@ module.exports = (function () {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
+  // The header card: the master switch on the left; on the right, "Now" over the Save group. The recovery switch is a
+  // rare-case setting: it shows only on the setup profile, inside that state's block (render.seed).
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
-    // The recovery switch shows only when the status reports leave_seed (H.makeDraft keeps null otherwise).
-    var leave = typeof hv.leaveSeed !== "boolean" ? null : h("div", { staticClass: "esa-head-switch" }, [
-      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
-        { disabled: locked, ref: "esa-leave", describedby: "esa-leave-help" }),
-      h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
-        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
-    ]);
-    return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true), h("div", { staticClass: "esa-head" }, [
-      h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [
-        render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; },
-          { disabled: locked, ref: "esa-master" }),
-        h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
-          h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
-      ]), leave]),
-      h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
-        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed), [
-        h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone },
-          t(hv.fresh.key, hv.fresh.values))])),
-      render.saveBar(h, vm, hv)
-    ])]);
+    return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true),
+      h("div", { staticClass: "esa-head", class: { "is-seed": !!hv.seed } }, [
+        h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [
+          render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; },
+            { disabled: locked, ref: "esa-master" }),
+          h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
+            h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
+        ])]),
+        h("div", { staticClass: "esa-head-right" }, [
+          h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
+            h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed, hv), [
+            h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone }, t(hv.fresh.key, hv.fresh.values))])),
+          render.saveBar(h, vm, hv)
+        ])
+      ])]);
   };
 
-  // The setup-profile lines under "Now" (H.seedView): the recovery state, Rearm (stock gl-button) when the one attempt is
+  // The setup-profile lines under "Now" (H.seedView): the recovery state, the recovery switch (stock gl-switch, its help
+  // tied by aria-describedby; only when the status reports leave_seed), Rearm (stock gl-button) when the one attempt is
   // used, the rearm result, and one quiet line on how to switch by hand.
-  render.seed = function (h, vm, sv) {
+  render.seed = function (h, vm, sv, hv) {
     if (!sv) return [];
     var t = vm.tr, out = sv.lines.map(function (l) {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
+    if (typeof hv.leaveSeed === "boolean") out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
+      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
+        { disabled: vm.saving, ref: "esa-leave", describedby: "esa-leave-help" }),
+      h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
+        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
+    ]));
     if (sv.rearm) {
       var id = sv.rearm.attemptId, attrs = { disabled: id === null || vm.rearming || vm.saving, loading: vm.rearming };
       if (id === null) attrs["aria-describedby"] = "esa-rearm-hint";

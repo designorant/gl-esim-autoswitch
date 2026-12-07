@@ -152,6 +152,24 @@ return {
     end
   end,
 
+  ["vetoed during the due reading, on again before the next: no enable until a full new interval"] = function(t)
+    local h = seed_harness({ over = function(hh)
+      hh.raw = #hh.builds == 4 and D.raw({ enabled = "1", leave_seed = "0", outage_minutes = "1" }) or RAW
+    end })
+    local c = h.d.start()
+    local enabled_at = {}
+    for n = 1, 8 do
+      local before = #h.calls
+      c = h.d.step(c)
+      for i = before + 1, #h.calls do
+        if h.calls[i] == "enable:" .. A then
+          enabled_at[#enabled_at + 1] = n
+        end
+      end
+    end
+    t.eq(enabled_at, { 7 }, "ticks 5 and 6 restart the interval; tick 7 is 60 s after tick 5")
+  end,
+
   ["a cancelled attempt gives its fuse slot back: with a one-slot fuse, recovery works once it is on again"] =
     function(t)
       local raw = D.raw({ enabled = "1", leave_seed = "1", outage_minutes = "1", max_switches_per_hour = "1" })

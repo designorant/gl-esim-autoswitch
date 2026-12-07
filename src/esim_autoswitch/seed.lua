@@ -13,7 +13,8 @@
 --   on an unconfigured setup profile (card.kind "seed"), with
 --   switching enabled, leave_seed on and the latch (recovery_used) clear. Any other tick drops it: an unknown or
 --   live reading, a tick without a monotonic time, another kind or ICCID, a pending or interrupted switch (any tick
---   that began mid-switch), the stock_cap or no_interface alert, a blown hourly fuse or the first tick ever.
+--   that began mid-switch), the stock_cap or no_interface alert, a blown hourly fuse, the first tick ever or a
+--   vetoed tick (obs.seed_veto: turning recovery on again waits a full new interval).
 --   daemon.restarted drops it too. While it runs, state.seed.target names the first eligible profile
 --   (policy.pick_target), for the admin page. Sets ctx.seed_due when its readings span outage_minutes (10 when that
 --   is 0: never at once). Logs seed_active once per episode, whatever the settings. Raises seed_stuck while the card
@@ -108,7 +109,7 @@ end
 function M.track(ctx)
   local sd, now, mono = ctx.s.seed, ctx.obs.now, ctx.obs.mono
   local iccid = ctx.kind_row and ctx.kind_row.iccid
-  local counts = eligible(ctx) and M.dead(ctx.obs) == true
+  local counts = eligible(ctx) and not ctx.obs.seed_veto and M.dead(ctx.obs) == true
   local how = counts and link(ctx, iccid)
   if not counts then
     stop_timer(sd)

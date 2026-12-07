@@ -11,7 +11,7 @@
 -- A tick whose actions start a setup-profile switch (an enable with seed_attempt) reads the settings again
 -- (daemon_act seed_on) before its result is adopted: when the rule is now off or the settings do not read, the
 -- tick runs again on the same state and reading with obs.seed_veto set, so no attempt, fuse slot or switch_start
--- is recorded. The final check just before the enable stays (daemon_act). seed_undo: the id of an attempt that
+-- is recorded, and the timer stops (a full new interval once it is on again). The final check just before the enable stays (daemon_act). seed_undo: the id of an attempt that
 -- final check cancelled while its flash save has not yet succeeded; step saves to flash on every tick until one
 -- does.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged

@@ -68,7 +68,7 @@ function M.get_status(p)
     service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil, card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
-    active_name = s.active_iccid and card.name(s.active_iccid, util.find_profile(cfg, s.active_iccid), list) or nil, unconfigured = card.unconfigured(cfg, list),
+    active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil, unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),

@@ -2360,3 +2360,14 @@ test("V6: a router error marks an Edit field only when its profile (by the contr
   // Without knowing the request, nothing is matched: every error stays in the summary.
   assert.deepStrictEqual(H.refusal({ ok: false, errors: [capB] }, "edit"), { where: "edit", errors: [capB], fields: {} });
 });
+
+test("V7: the Remove dialog's in-use sentence follows the latest status while it is open", () => {
+  const inUse = EN.esim_autoswitch.remove_in_use;
+  const v = ready();
+  v.openRemove(B);
+  assert.doesNotMatch(removeBody(v), new RegExp(inUse.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  v.accept(status({ active_iccid: B, active_name: "Backup", active_label: "Backup" }));
+  assert.ok(removeBody(v).includes(inUse), "the daemon switched to it: the warning shows");
+  v.accept(status());
+  assert.ok(!removeBody(v).includes(inUse), "and goes when it switched away");
+});

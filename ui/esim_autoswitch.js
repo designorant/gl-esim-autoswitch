@@ -1360,10 +1360,11 @@ module.exports = (function () {
 
   // Remove from list: a stock el-dialog. Focus starts on Cancel (H.FIRST_FIELD.remove); Remove applies at once and
   // the dialog closes when the router took it; a refusal stays in the dialog.
+  // The in-use sentence comes from the latest status on every render: the daemon may switch while the dialog is open.
   render.removeDialog = function (h, vm) {
-    var t = vm.tr, dl = vm.dialog, open = !!dl && dl.kind === "remove";
+    var t = vm.tr, dl = vm.dialog, open = !!dl && dl.kind === "remove", inUse = open ? H.removeInUse(vm.status, dl.iccid) : null;
     var body = !open ? [] : [h("p", { staticClass: "esa-muted" }, t("remove_body"))]
-      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t(dl.inUse.key, dl.inUse.values))] : [],
+      .concat(inUse ? [h("p", { staticClass: "esa-muted" }, t(inUse.key, inUse.values))] : [],
         [render.refused(h, vm, "remove")]);
     return render.dialog(h, vm, "remove", open ? t("remove_title", { name: dl.name }) : t("remove"), body, [
       render.button(h, t("cancel"), vm.closeDialog, { id: "esa-remove-cancel", disabled: vm.saving }),
@@ -1838,7 +1839,7 @@ module.exports = (function () {
         if (this.saving || !this.liveOf(iccid)) return;
         this.refused = null;
         this.opener = H.rowRefs(iccid).actions;
-        this.dialog = { kind: "remove", iccid: iccid, name: this.nameOf(iccid), inUse: H.removeInUse(this.status, iccid) };
+        this.dialog = { kind: "remove", iccid: iccid, name: this.nameOf(iccid) };
       },
       confirmRemove: function () {
         var vm = this, dl = vm.dialog;

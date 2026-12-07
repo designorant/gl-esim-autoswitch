@@ -17,15 +17,24 @@ return {
     c = h.d.step(c)
     t.eq(type(h.builds[1].want_signal), "function")
     t.eq(h.builds[1].want_signal(A), true, "no previous tick")
-    t.eq(h.builds[2].want_signal(A), false, "same profile, stored rsrp")
+    t.eq(h.builds[2].want_signal(A), false, "same profile, stored reading shows service")
     t.eq(h.builds[2].want_signal(B), true, "another profile than last tick")
   end,
 
-  ["a profile whose stored signal has no rsrp is asked about on every tick"] = function(t)
+  ["a profile whose stored signal is NOSERVICE is asked about on every tick"] = function(t)
     local h = D.harness({ state = with_signal(A, { rat = "NOSERVICE", raw = {}, at = EF.T0 - 60 }) })
     local c = h.d.step(h.d.start())
     c = h.d.step(c)
     c = h.d.step(c)
     t.eq({ h.builds[2].want_signal(A), h.builds[3].want_signal(A) }, { true, true })
+  end,
+
+  ["a profile with a stored NR5G-SA reading (no rsrp) is not asked about on a later tick"] = function(t)
+    local h = D.harness({ state = with_signal(A, { rat = "NR5G-SA", raw = { -90 }, at = EF.T0 - 60 }) })
+    local c = h.d.step(h.d.start())
+    c = h.d.step(c)
+    c = h.d.step(c)
+    t.eq({ h.builds[1].want_signal(A), h.builds[2].want_signal(A), h.builds[3].want_signal(A) },
+      { true, false, false })
   end,
 }

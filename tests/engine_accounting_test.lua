@@ -137,22 +137,32 @@ return {
     t.eq(sig.at, nil)
   end,
 
-  ["a NOSERVICE reading never replaces a stored reading with an rsrp"] = function(t)
+  ["a NOSERVICE reading never replaces a stored LTE or NR5G-SA reading"] = function(t)
     local sim = F.sim()
     F.step(sim, { obs = { signal = { rsrp = -95, rat = "LTE" } } })
     F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
     t.eq(sim.state.profiles[A].signal, { rsrp = -95, rat = "LTE", at = T0 + 30 })
+    F.step(sim, { obs = { signal = { rat = "NR5G-SA", raw = { -90 } } } })
+    F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
+    t.eq(sim.state.profiles[A].signal, { rat = "NR5G-SA", raw = { -90 }, at = T0 + 90 })
   end,
 
-  ["a reading without an rsrp is stored when the profile has no reading, or only one without rsrp"] = function(t)
+  ["an NR5G-SA reading (no rsrp) replaces a stored LTE reading"] = function(t)
     local sim = F.sim()
-    F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
-    t.eq(sim.state.profiles[A].signal, { rat = "NOSERVICE", raw = {}, at = T0 + 30 })
+    F.step(sim, { obs = { signal = { rsrp = -95, rat = "LTE" } } })
     F.step(sim, { obs = { signal = { rat = "NR5G-SA", raw = { -90 } } } })
     t.eq(sim.state.profiles[A].signal, { rat = "NR5G-SA", raw = { -90 }, at = T0 + 60 })
   end,
 
-  ["a reading with an rsrp replaces a stored NOSERVICE or an older rsrp"] = function(t)
+  ["NOSERVICE is stored when the profile has no reading, or only NOSERVICE"] = function(t)
+    local sim = F.sim()
+    F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
+    t.eq(sim.state.profiles[A].signal, { rat = "NOSERVICE", raw = {}, at = T0 + 30 })
+    F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
+    t.eq(sim.state.profiles[A].signal, { rat = "NOSERVICE", raw = {}, at = T0 + 60 })
+  end,
+
+  ["a service reading replaces a stored NOSERVICE or an older reading"] = function(t)
     local sim = F.sim()
     F.step(sim, { obs = { signal = { rat = "NOSERVICE", raw = {} } } })
     F.step(sim, { obs = { signal = { rsrp = -100, rat = "LTE" } } })

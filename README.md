@@ -371,8 +371,9 @@ browser tab once to see the menu entry. The page shows:
   override ("Set in the config file"), or "not known yet" before the profile was first active. The page never
   sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
   The daemon reads the signal every 10th tick, and on any tick where the active profile just became active or has
-  no reading with an rsrp yet, so a profile shows its signal soon after it comes up. A reading without an rsrp (the
-  modem answers `NOSERVICE` right after a switch) never replaces one that has it.
+  no reading that shows service yet, so a profile shows its signal soon after it comes up. A `NOSERVICE` reading
+  (the modem answers it right after a switch) never replaces one that shows service, on any radio type (LTE,
+  NR5G-SA and the rest).
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; they move rows on the page
   only. **Done** sends the new order once and leaves the mode; if the router refuses it, the mode stays with the
   order you made. **Cancel** (or Escape) leaves the mode and sends nothing. If a profile is added or removed on

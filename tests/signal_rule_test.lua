@@ -4,6 +4,8 @@ local EF = require("engine_fixtures")
 local A, B = EF.A, EF.B
 
 local LTE = { rat = "LTE", rsrp = -100, at = 1 }
+local NR = { rat = "NR5G-SA", raw = { -90 }, at = 1 }
+local NOSERVICE = { rat = "NOSERVICE", raw = {} }
 
 return {
   ["want: no active profile never wants a reading"] = function(t)
@@ -18,32 +20,46 @@ return {
     t.eq(rule.want(nil, A, A), true, "no profiles table")
   end,
 
-  ["want: NOSERVICE or a reading without rsrp wants a new one"] = function(t)
-    t.eq(rule.want({ [A] = { signal = { rat = "NOSERVICE", raw = {} } } }, A, A), true)
-    t.eq(rule.want({ [A] = { signal = { rat = "LTE" } } }, A, A), true)
+  ["want: a stored NOSERVICE wants a new reading"] = function(t)
+    t.eq(rule.want({ [A] = { signal = NOSERVICE } }, A, A), true)
   end,
 
-  ["want: a stored rsrp on the same profile as last tick does not"] = function(t)
-    t.eq(rule.want({ [A] = { signal = LTE } }, A, A), false)
+  ["want: a stored reading that shows service does not, whatever its RAT or rsrp"] = function(t)
+    t.eq(rule.want({ [A] = { signal = LTE } }, A, A), false, "LTE")
+    t.eq(rule.want({ [A] = { signal = NR } }, A, A), false, "NR5G-SA, rsrp nil")
+    t.eq(rule.want({ [A] = { signal = { rat = "LTE" } } }, A, A), false, "LTE without rsrp")
   end,
 
-  ["want: the first tick on a profile does, even with a stored rsrp"] = function(t)
+  ["want: a stored signal with no usable rat wants a new reading"] = function(t)
+    t.eq(rule.want({ [A] = { signal = { rat = "" } } }, A, A), true, "empty rat")
+    t.eq(rule.want({ [A] = { signal = { rsrp = -90 } } }, A, A), true, "no rat")
+    t.eq(rule.want({ [A] = { signal = "LTE" } }, A, A), true, "not a table")
+  end,
+
+  ["want: the first tick on a profile does, even with a stored reading"] = function(t)
     t.eq(rule.want({ [B] = { signal = LTE } }, B, A), true, "switched from A")
     t.eq(rule.want({ [A] = { signal = LTE } }, A, nil), true, "no previous tick")
+    t.eq(rule.want({ [B] = { signal = NR } }, B, A), true, "NR5G-SA, switched from A")
   end,
 
-  ["keep: a reading without rsrp never replaces one with an rsrp"] = function(t)
-    t.eq(rule.keep(LTE, { rat = "NOSERVICE", raw = {} }), false)
-    t.eq(rule.keep(LTE, { rat = "NR5G-SA", raw = { -90 } }), false)
+  ["keep: an NR5G-SA reading (rsrp nil) replaces a stored LTE reading"] = function(t)
+    t.eq(rule.keep(LTE, NR), true)
   end,
 
-  ["keep: any reading is kept when none is stored or the stored one has no rsrp"] = function(t)
-    t.eq(rule.keep(nil, { rat = "NOSERVICE", raw = {} }), true)
-    t.eq(rule.keep({ rat = "NOSERVICE", raw = {} }, { rat = "NOSERVICE", raw = {} }), true)
+  ["keep: NOSERVICE never replaces LTE or NR5G-SA"] = function(t)
+    t.eq(rule.keep(LTE, NOSERVICE), false, "LTE")
+    t.eq(rule.keep(NR, NOSERVICE), false, "NR5G-SA")
   end,
 
-  ["keep: a reading with an rsrp always replaces"] = function(t)
-    t.eq(rule.keep(LTE, { rat = "LTE", rsrp = -120 }), true)
-    t.eq(rule.keep(nil, { rat = "LTE", rsrp = -120 }), true)
+  ["keep: NOSERVICE is stored when nothing is, or NOSERVICE is"] = function(t)
+    t.eq(rule.keep(nil, NOSERVICE), true)
+    t.eq(rule.keep(NOSERVICE, NOSERVICE), true)
+  end,
+
+  ["keep: a service reading replaces a stored NOSERVICE, none, or an older reading"] = function(t)
+    t.eq(rule.keep(NOSERVICE, LTE), true, "LTE over NOSERVICE")
+    t.eq(rule.keep(NOSERVICE, NR), true, "NR5G-SA over NOSERVICE")
+    t.eq(rule.keep(nil, NR), true, "NR5G-SA over nothing")
+    t.eq(rule.keep(LTE, { rat = "LTE", rsrp = -120 }), true, "newer LTE")
   end,
 }

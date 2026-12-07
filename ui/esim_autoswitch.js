@@ -264,6 +264,14 @@ module.exports = (function () {
     return { key: "state_ready", tone: "plain" };
   };
 
+  // The accessible names of a row's controls, as { control: { key, values } }; every layout uses these.
+  H.rowLabels = function (name, position, count) {
+    var v = { name: name };
+    return { toggle: { key: "use_profile", values: v }, edit: { key: "edit_label", values: v },
+      usage: { key: "set_usage_label", values: v }, actions: { key: "actions_label", values: v },
+      reorder: { key: "reorder", values: { name: name, n: position, count: count } } };
+  };
+
   // The view model of one profile row: everything a row layout draws, already in words and numbers.
   H.rowView = function (iccid, i, d, s) {
     var p = s.profiles.filter(function (x) { return x.iccid === iccid; })[0];
@@ -277,9 +285,11 @@ module.exports = (function () {
     var limit = function (v) { return v === "" ? null : Number(v) * 1e9; };
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
+    var name = p.name || H.last4(iccid);
     return {
       iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
-      name: p.name || H.last4(iccid), isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
+      name: name, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
+      labels: H.rowLabels(name, i + 1, d.order.length),
       enabled: f.enabled, badge: H.badge(p, isNew),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
       roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
@@ -367,6 +377,10 @@ module.exports = (function () {
     W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
     W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
       "color:var(--icon)}",
+    W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0;" +
+      "border:0;border-radius:5px;background:none;color:var(--icon);cursor:pointer;font:inherit}",
+    W + ".esa-more-btn:hover,.esa-more-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
     W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
     W + ".esa-pos{flex:0 0 28px;height:28px;border-radius:50%;background:var(--background-badge);color:var(--text-badge);" +
       "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
@@ -519,7 +533,7 @@ module.exports = (function () {
     var locked = vm.saving;
     return h("span", { staticClass: "iconfont icon-collapse", class: locked ? "esa-handle-off" : "esa-handle",
       attrs: { role: "button", tabindex: locked ? -1 : 0, "aria-disabled": locked ? "true" : "false", title: vm.tr("drag"),
-        "aria-label": vm.tr("reorder", { name: rv.name, n: rv.position, count: rv.count }) },
+        "aria-label": vm.tr(rv.labels.reorder.key, rv.labels.reorder.values) },
       on: { keydown: function (ev) {
         var by = ev.key === "ArrowUp" ? -1 : ev.key === "ArrowDown" ? 1 : 0;
         if (!by) return;
@@ -532,6 +546,9 @@ module.exports = (function () {
   render.moreMenu = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving;
     return h("GlDropdown", { staticClass: "esa-more", attrs: { disabled: locked } }, [
+      h("button", { slot: "label", staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
+        "aria-label": t(rv.labels.actions.key, rv.labels.actions.values) } },
+        [h("span", { staticClass: "iconfont icon-action", attrs: { "aria-hidden": "true" } })]),
       h("GlDropdownItem", { attrs: { disabled: rv.position === 1 }, on: { click: function () { vm.move(rv.iccid, -1); } } },
         t("move_up")),
       h("GlDropdownItem", { attrs: { disabled: rv.position === rv.count }, on: { click: function () { vm.move(rv.iccid, 1); } } },
@@ -558,12 +575,12 @@ module.exports = (function () {
         render.bar(h, vm, t("roaming_used"), rv.roaming, "roaming")]),
       h("div", { staticClass: "esa-when-box" }, [h("div", { staticClass: "esa-when" }, when), render.signal(h, vm, rv.signal)]),
       h("div", { staticClass: "esa-actions" }, [
-        render.toggle(h, rv.enabled, t("use_profile", { name: rv.name }), function (v) { vm.setEnabled(rv.iccid, v); },
-          { disabled: locked, size: "small" }),
+        render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
+          function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked, size: "small" }),
         render.button(h, t("edit"), function () { vm.openEdit(rv.iccid); }, { disabled: locked,
-          "aria-label": t("edit_label", { name: rv.name }) }),
+          "aria-label": t(rv.labels.edit.key, rv.labels.edit.values) }),
         render.button(h, t("set_usage"), function () { vm.openUsage(rv.iccid); }, { disabled: !rv.canSetUsage,
-          "aria-label": t("set_usage_label", { name: rv.name }) }),
+          "aria-label": t(rv.labels.usage.key, rv.labels.usage.values) }),
         render.moreMenu(h, vm, rv)
       ])
     ]);

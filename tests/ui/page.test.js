@@ -97,7 +97,7 @@ function ready(over) {
 }
 function render(v) { return component.render.call(v, h); }
 
-const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "gl-title", "gl-card", "gl-button",
+const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "button", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip", "GlDraggableSort",
   "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
 
@@ -458,6 +458,61 @@ test("freshness: counts up between polls, warns past 3 ticks or when stopped, sa
   assert.match(text(render(v)), /Not updating: the service may be stopped/);
   v.accept(status());
   assert.match(text(render(v)), /Updated 0 s ago/);
+});
+
+// The accessible name of a control in the stub tree: aria-label, aria-labelledby, a dialog title, its own text, or a
+// <label for> elsewhere in the same tree pointing at its id.
+const FIELDS_TAGS = new Set(["el-input", "el-select", "gl-number-input", "input", "select", "textarea"]);
+const CONTROL_TAGS = new Set(["gl-button", "gl-switch", "button", "el-dialog", ...FIELDS_TAGS]);
+const CONTROL_ROLES = new Set(["button", "switch", "menuitem", "checkbox", "progressbar", "menu", "dialog"]);
+function controls(tree) {
+  return find(tree, (n) => CONTROL_TAGS.has(n.tag) || CONTROL_ROLES.has(((n.data && n.data.attrs) || {}).role));
+}
+function nameOf(n, tree) {
+  const a = n.data.attrs || {};
+  if (a["aria-label"] || a["aria-labelledby"]) return a["aria-label"] || a["aria-labelledby"];
+  if (n.tag === "el-dialog") return a.title;
+  if (FIELDS_TAGS.has(n.tag)) {
+    const label = find(tree, (x) => x.tag === "label" && x.data.attrs && x.data.attrs.for === a.id)[0];
+    return label ? text(label).trim() : "";
+  }
+  return text(n.children).trim();
+}
+function pageStates() {
+  const clean = ready();
+  const dirty = ready();
+  dirty.move(B, -1);
+  const edit = ready();
+  edit.openEdit(A);
+  const usage = ready();
+  usage.openUsage(A);
+  const confirm = ready();
+  confirm.dialog = { kind: "confirm", names: ["Backup"] };
+  const saving = ready({ saving: true });
+  const failed = vm({ loading: false });
+  failed.accept({ ok: false, errors: ["x"] });
+  return { clean, dirty, edit, usage, confirm, saving, failed };
+}
+
+test("T2: every button, switch, field, menu item and dialog in every state has an accessible name", () => {
+  for (const [state, v] of Object.entries(pageStates())) {
+    const tree = render(v);
+    const list = controls(tree);
+    assert.ok(list.length > 0, state);
+    for (const n of list) assert.ok(nameOf(n, tree), state + ": no name on " + n.tag + " " + JSON.stringify(n.data.attrs || {}));
+  }
+});
+
+test("T2: row controls are named after their profile; the master switch after what it does", () => {
+  const tree = render(ready());
+  const names = controls(tree).map((n) => nameOf(n, tree));
+  for (const want of ["Automatic switching", "Use Travel EU for switching", "Edit Travel EU", "Set usage for Travel EU",
+    "Actions for Travel EU", "Reorder Travel EU, position 1 of 3. Use the up and down arrow keys."]) {
+    assert.ok(names.includes(want), want);
+  }
+  assert.deepStrictEqual(H.rowLabels("X", 2, 4).actions, { key: "actions_label", values: { name: "X" } });
+  assert.deepStrictEqual(H.rowView(B, 1, H.makeDraft(status()), status()).labels.reorder,
+    { key: "reorder", values: { name: "Backup", n: 2, count: 3 } });
 });
 
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {

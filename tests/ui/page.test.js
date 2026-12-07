@@ -25,7 +25,7 @@ function status(over) {
   return Object.assign({
     active_iccid: A, active_name: "Travel EU", adjust_pending: false,
     alerts: { exhausted: false, fuse: true, no_interface: false, stock_cap: true, unmanaged: false },
-    card_known: true, config_errors: [], config_unreadable: false, enabled: true,
+    active_kind: "managed", active_label: "Travel EU", card_known: true, config_errors: [], config_unreadable: false, enabled: true,
     events: [
       { at: 1799996441, from: B, kind: "switch_done", seconds: 41, text: "Switched from Backup to Travel EU in 41 s.", to: A },
       { at: 1799996400, from: B, kind: "switch_start", reason: "total", text: "Switching from Backup to Travel EU: its data limit is reached.", to: A }
@@ -445,7 +445,7 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const k of ["foot_report", "foot_source", "foot_sponsor"]) used.add(k);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
-    "now_using_home", "now_using_roaming", "now_using_roaming_in", "saved", "usage_saved", "home_note_learned", "home_note_config",
+    "now_using_home", "now_using_roaming", "now_using_roaming_in", "saved", "usage_saved", "rearmed", "home_note_learned", "home_note_config",
     "home_note_unknown"]) used.add(k);
   for (const k of used) lookup("esim_autoswitch." + k, {});
   const unused = Object.keys(EN.esim_autoswitch).filter((k) => !used.has(k));
@@ -1299,4 +1299,114 @@ test("G2: 'Of which Roaming' is capitalised exactly so in the bar, its column he
   assert.match(text(render(v)), /Of which Roaming/);
   const bars = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "progressbar").map((n) => n.data.attrs["aria-label"]);
   assert.ok(bars.includes("Of which Roaming"));
+});
+
+// ---- G3: setup-profile (seed) states in the header ----
+
+const SEED = "89000000000000000055";
+function seedStatus(seed, over) {
+  return status(Object.assign({ active_iccid: SEED, active_kind: "seed", active_label: "Setup", roaming: false,
+    unconfigured: [{ iccid: D, name: "New plan" }, { iccid: SEED, name: "Setup", is_seed: true }],
+    seed: Object.assign({ leave_seed: true, recovery_used: false }, seed) }, over || {}));
+}
+function headNow(v) { return text(find(render(v), (n) => n.data.staticClass === "esa-head-now")); }
+function readyWith(s, over) { const v = vm(Object.assign({ loading: false }, over)); v.accept(s); return v; }
+
+test("G3 seed, recovery off: the setup-profile line, 'Automatic recovery is off.' and the quiet hint", () => {
+  const s = headNow(readyWith(seedStatus({ leave_seed: false })));
+  assert.match(s, /The card is on its setup profile \(Setup\)\. No data plan is active\./);
+  assert.match(s, /Automatic recovery is off\./);
+  assert.match(s, /To switch now, enable a profile in eSIM Management\./);
+  assert.doesNotMatch(s, /Rearm|Switching to/);
+});
+
+test("G3 seed, countdown: minutes on the router's clock, counting down locally, 'shortly' under a minute, never negative", () => {
+  let ms = 5000000;
+  const v = readyWith(seedStatus({ dead_since: 1799999700, switch_at: 1800000300, target_name: "Travel EU" }), {});
+  v.clock = () => ms;
+  v.accept(seedStatus({ dead_since: 1799999700, switch_at: 1800000300, target_name: "Travel EU" }));
+  assert.match(headNow(v), /No mobile connection\. Switching to Travel EU in about 5 min\./);
+  ms += 150000; v.tick();
+  assert.match(headNow(v), /in about 3 min\./);
+  ms += 120000; v.tick();
+  assert.match(headNow(v), /Switching to Travel EU shortly\./);
+  ms += 600000; v.tick();
+  assert.match(headNow(v), /shortly\./);
+  assert.doesNotMatch(headNow(v), /-\d/);
+  assert.deepStrictEqual(H.countdown({ now: 100, seed: { switch_at: 100 + 3600 } }, 0), { key: "seed_countdown", n: 60 });
+  assert.deepStrictEqual(H.countdown({ now: 100, seed: { switch_at: 50 } }, 0), { key: "seed_countdown_soon", n: 0 });
+});
+
+test("G3 seed, waiting: no countdown before the timer runs", () => {
+  const s = headNow(readyWith(seedStatus({})));
+  assert.match(s, /Waiting for several minutes without a mobile connection before switching\./);
+  assert.match(s, /enable a profile in eSIM Management/);
+});
+
+test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt_id, shows the result, and is disabled while pending", async () => {
+  let resolve;
+  const stuck = seedStatus({ recovery_used: true, attempt_id: 7 });
+  const v = readyWith(stuck, { replies: { rearm_seed: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(stuck) } });
+  const tree = render(v);
+  const line = find(tree, (n) => n.data.staticClass === "esa-seed-line")[0];
+  assert.strictEqual(text(line), "The card went back to its setup profile after a recovery attempt. Automatic recovery is stopped.");
+  assert.strictEqual(line.data.class, "is-warning");
+  const btn = find(tree, (n) => n.tag === "gl-button" && text(n) === "Rearm")[0];
+  assert.ok(btn && !btn.data.attrs.disabled);
+  btn.data.on.click();
+  assert.strictEqual(v.rearming, true);
+  assert.strictEqual(find(render(v), (n) => n.tag === "gl-button" && text(n) === "Rearm")[0].data.attrs.disabled, true);
+  btn.data.on.click();
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(v.calls[0], ["rearm_seed", { attempt_id: 7 }]);
+  assert.strictEqual(v.calls.filter((c) => c[0] === "rearm_seed").length, 1, "a second press while pending sends nothing");
+  resolve({ ok: false, errors: ["a rearm request is already waiting; it is applied within one check"] });
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.strictEqual(v.rearming, false);
+  const alert = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not rearmed\./.test(text(n)));
+  assert.strictEqual(alert.length, 1);
+  assert.match(text(alert[0]), /already waiting/);
+  const ok = readyWith(seedStatus({ recovery_used: true }), { replies: { rearm_seed: () => Promise.resolve({ ok: true }),
+    get_status: () => Promise.resolve(stuck) } });
+  await ok.rearm(undefined);
+  assert.deepStrictEqual(ok.calls[0], ["rearm_seed", {}], "no attempt_id: the key is left out, never null");
+  assert.deepStrictEqual(ok.messages[0], ["success", "Rearmed. The service allows one more attempt within a minute."]);
+  const failed = readyWith(stuck, { replies: { rearm_seed: () => Promise.reject(new Error("net")), get_status: () => Promise.resolve(stuck) } });
+  await failed.rearm(7);
+  assert.strictEqual(failed.rearming, false);
+});
+
+test("G3 unmanaged and unknown: plain lines, no profile claims", () => {
+  const um = headNow(readyWith(status({ active_iccid: SEED, active_kind: "unmanaged", active_label: "Other" })));
+  assert.match(um, /Using Other, which is not in the list below\. It is counted but never switched away from\./);
+  const nolabel = headNow(readyWith(status({ active_iccid: SEED, active_kind: "unmanaged", active_label: undefined })));
+  assert.match(nolabel, /Using …0055, which is not in the list below/);
+  const unk = headNow(readyWith(status({ active_kind: "unknown" })));
+  assert.match(unk, /Could not read the card\./);
+  assert.doesNotMatch(unk, /Travel EU|roaming|setup profile/);
+});
+
+test("G3 words: never 'registered' or 'bearer' on the page", () => {
+  assert.doesNotMatch(JSON.stringify(EN), /registered|bearer/i);
+});
+
+test("G3 live region: entering the setup profile, its recovery state and unknown are spoken once; the countdown is not", () => {
+  let ms = 1000000;
+  const v = vm({ loading: false });
+  v.clock = () => ms;
+  v.accept(status());
+  v.accept(seedStatus({ leave_seed: false }));
+  assert.strictEqual(v.announce, "The card is on its setup profile (Setup). No data plan is active. Automatic recovery is off.");
+  v.accept(seedStatus({ switch_at: 1800000300, target_name: "Travel EU" }));
+  assert.match(v.announce, /Switching to Travel EU in about 5 min\./);
+  const before = v.announce;
+  for (let i = 0; i < 70; i++) { ms += 1000; v.tick(); }
+  assert.match(headNow(v), /in about 4 min/);
+  assert.strictEqual(v.announce, before);
+  v.accept(seedStatus({ recovery_used: true }));
+  assert.match(v.announce, /Automatic recovery is stopped\./);
+  v.accept(status({ active_kind: "unknown" }));
+  assert.match(v.announce, /Could not read the card\./);
+  v.accept(status());
+  assert.strictEqual(v.announce, "Now using Travel EU.");
 });

@@ -427,19 +427,70 @@ module.exports = (function () {
     return { key: "now_using_roaming", values: { name: name } };
   };
 
-  // The header's view model: what runs now, in one line.
-  H.headerView = function (s, d, ageS) {
+  // The active profile's card label (active_label), else "…1234".
+  H.activeLabel = function (s) { return s.active_label || H.last4(s.active_iccid); };
+
+  // Minutes left until the router's switch_at, on the router's clock (s.now plus the seconds since the reply arrived):
+  // { key: "seed_countdown", n } from one minute, "seed_countdown_soon" under it; never negative.
+  H.countdown = function (s, sinceS) {
+    var left = Number(s.seed.switch_at) - (Number(s.now) + Math.max(0, Number(sinceS) || 0));
+    if (!isFinite(left) || left < 60) return { key: "seed_countdown_soon", n: 0 };
+    return { key: "seed_countdown", n: Math.round(left / 60) };
+  };
+
+  // The setup-profile part of the header while the card is on its setup profile (active_kind "seed"), or null.
+  // phase: off (leave_seed is off), stuck (the one attempt is used; Rearm), countdown (switch_at present) or waiting.
+  // lines: { key, values, tone } under the main line; rearm: the attempt to rearm (stuck only).
+  H.seedView = function (s, sinceS) {
+    if (s.active_kind !== "seed") return null;
+    var sd = s.seed || {}, out = { phase: "waiting", lines: [], rearm: null };
+    if (sd.leave_seed !== true) {
+      out.phase = "off";
+      out.lines.push({ key: "seed_recovery_off", tone: "plain" });
+    } else if (sd.recovery_used === true) {
+      out.phase = "stuck";
+      out.lines.push({ key: "seed_stuck", tone: "warning" });
+      out.rearm = { attemptId: sd.attempt_id };
+    } else if (sd.switch_at != null) {
+      var c = H.countdown(s, sinceS);
+      out.phase = "countdown";
+      // switch_at comes only with a target, so a name or its last digits is there.
+      out.lines.push({ key: c.key, values: { name: sd.target_name || "…" + (sd.target_iccid_tail || ""), n: c.n }, tone: "plain" });
+    } else out.lines.push({ key: "seed_waiting", tone: "plain" });
+    return out;
+  };
+
+  // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
+  // active_kind decides: seed and unknown have their own lines; unmanaged a plain one; managed, none (and a status
+  // without active_kind) name the profile in use.
+  H.headerView = function (s, d, ageS, sinceS) {
     var names = {};
     s.profiles.forEach(function (p) { names[p.iccid] = p.name; });
     (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = u.name; });
     var nameOf = function (k) { return names[k] || H.last4(k); };
-    var now;
+    var now, kind = s.active_kind;
     if (s.switch && s.switch.to) now = { key: "now_switching", values: { to: nameOf(s.switch.to) } };
+    else if (kind === "seed") now = { key: "now_seed", values: { name: H.activeLabel(s) } };
+    else if (kind === "unknown") now = { key: "now_unknown" };
+    else if (kind === "unmanaged") now = { key: "now_using_unmanaged", values: { name: H.activeLabel(s) } };
     else if (s.active_iccid && names[s.active_iccid] && s.profiles.some(function (p) { return p.iccid === s.active_iccid; }))
       now = H.usingLine(nameOf(s.active_iccid), s.roaming, s.network_country);
     else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
     else now = { key: "now_none" };
-    return { enabled: d.enabled, now: now, fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
+    return { enabled: d.enabled, leaveSeed: d.leaveSeed, now: now, seed: s.switch ? null : H.seedView(s, sinceS),
+      fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
+  };
+
+  // The page-level phase of the active profile, for the live region: a setup-profile phase, unmanaged or unknown;
+  // null for a managed profile. The main line and the line under it are spoken when the phase changes.
+  H.phase = function (s, sinceS) {
+    if (!s || s.switch) return null;
+    var sv = H.seedView(s, sinceS);
+    if (sv) return { phase: "seed_" + sv.phase, say: { key: "now_seed", values: { name: H.activeLabel(s) }, also: sv.lines[0] } };
+    if (s.active_kind === "unknown") return { phase: "unknown", say: { key: "now_unknown" } };
+    if (s.active_kind === "unmanaged") return { phase: "unmanaged",
+      say: { key: "now_using_unmanaged", values: { name: H.activeLabel(s) } } };
+    return null;
   };
 
   // The age of the router's state copy now: get_status's state_age_s at reply time plus the seconds since the reply
@@ -520,19 +571,27 @@ module.exports = (function () {
   };
 
   // What the live region watches between replies and ticks.
-  H.watchState = function (s, ageS, loadError) {
+  // phase (present only away from a managed profile): H.phase, compared by name only, so a countdown's minutes never
+  // make it speak.
+  H.watchState = function (s, ageS, loadError, sinceS) {
     if (!s || !Array.isArray(s.profiles)) return { active: null, name: "", fresh: "ok", stale: !!loadError };
     var p = s.profiles.filter(function (x) { return x.iccid === s.active_iccid; })[0];
     var u = (s.unconfigured || []).filter(function (x) { return x.iccid === s.active_iccid; })[0];
     var f = H.freshness(s, ageS);
-    return { active: s.active_iccid || null, name: (p && p.name) || (u && u.name) || H.last4(s.active_iccid),
+    var out = { active: s.active_iccid || null, name: (p && p.name) || (u && u.name) || H.last4(s.active_iccid),
       fresh: f.tone === "plain" ? "ok" : f.key, stale: !!loadError };
+    var ph = H.phase(s, sinceS);
+    if (ph) { out.phase = ph.phase; out.say = ph.say; }
+    return out;
   };
 
-  // The one announcement for a change between two watch states, as { key, values }, or null. Nothing on first load.
+  // The one announcement for a change between two watch states, as { key, values, also? }, or null. Nothing on first
+  // load. A new phase (setup profile, its recovery state, unmanaged, unknown) is spoken before a plain switch.
   H.announcement = function (prev, next) {
     if (!prev || !next) return null;
     if (next.stale !== prev.stale) return next.stale ? { key: "stale" } : { key: "announce_back" };
+    if (next.phase && next.phase !== prev.phase) return next.say;
+    if (prev.phase && !next.phase && next.active) return { key: "announce_switched", values: { name: next.name } };
     if (next.active && prev.active && next.active !== prev.active) return { key: "announce_switched", values: { name: next.name } };
     if (next.fresh !== prev.fresh) return next.fresh === "ok" ? { key: "announce_back" } : { key: next.fresh };
     return null;
@@ -590,6 +649,12 @@ module.exports = (function () {
     W + ".esa-fresh{color:var(--text-weak);font-size:13px;margin-top:4px}",
     W + ".esa-fresh.is-warning{color:" + INK("warning") + ";font-weight:700}",
     W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
+    // The setup-profile lines under "Now": plain secondary text; the stuck line in the warning ink (4.5:1, see INK).
+    W + ".esa-seed-line{margin:4px 0 0;color:var(--text-regular);font-size:14px;line-height:1.5}",
+    W + ".esa-seed-line.is-warning{color:" + INK("warning") + ";font-weight:700}",
+    W + ".esa-seed-hint{margin:4px 0 0;color:var(--text-weak);font-size:13px;line-height:1.5}",
+    W + ".esa-rearm{margin-top:8px}" + W + ".esa-rearm .gl-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-rearm-tips{margin-top:8px}",
     W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
     // The profiles table (hand-made in the stock table look: gl-table is ElTable, whose fixed columns cannot stack).
     // No gutter of our own: gl-card's container pads 20 px, and the first and last cells drop their side padding, so the
@@ -801,11 +866,25 @@ module.exports = (function () {
           h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
       ]),
       h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
-        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
+        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed), [
         h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone },
-          t(hv.fresh.key, hv.fresh.values))]),
+          t(hv.fresh.key, hv.fresh.values))])),
       render.saveBar(h, vm, hv)
     ])]);
+  };
+
+  // The setup-profile lines under "Now" (H.seedView): the recovery state, Rearm (stock gl-button) when the one attempt is
+  // used, the rearm result, and one quiet line on how to switch by hand.
+  render.seed = function (h, vm, sv) {
+    if (!sv) return [];
+    var t = vm.tr, out = sv.lines.map(function (l) {
+      return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
+    });
+    if (sv.rearm) out.push(h("div", { staticClass: "esa-rearm" }, [render.button(h, t("rearm"), function () { vm.rearm(sv.rearm.attemptId); },
+      { disabled: vm.rearming || vm.saving, loading: vm.rearming }, { ref: "esa-rearm" })]));
+    out.push(render.refused(h, vm, "rearm"));
+    out.push(h("p", { staticClass: "esa-seed-hint" }, t("seed_hint")));
+    return out;
   };
 
   render.saveBar = function (h, vm, hv) {
@@ -1063,9 +1142,11 @@ module.exports = (function () {
     if (r.conflict) return h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } },
       [h("gl-tips", { attrs: { state: "warning", tips: vm.tr("err_conflict") } })]);
     var lines = r.errors.length ? r.errors : [""];
-    return h("div", { staticClass: where === "usage" ? "esa-dialog-tips" : "esa-tips esa-block", attrs: { role: "alert" } },
+    var lead = where === "rearm" ? vm.tr("not_rearmed") : vm.tr("not_saved");
+    var cls = where === "usage" ? "esa-dialog-tips" : where === "rearm" ? "esa-tips esa-rearm-tips" : "esa-tips esa-block";
+    return h("div", { staticClass: cls, attrs: { role: "alert" } },
       lines.map(function (e, i) {
-        return h("gl-tips", { key: "r" + i, attrs: { state: "error", tips: vm.tr("not_saved") + (e ? " " + e : "") } });
+        return h("gl-tips", { key: "r" + i, attrs: { state: "error", tips: lead + (e ? " " + e : "") } });
       }));
   };
 
@@ -1166,7 +1247,7 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false,
+        announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false, rearming: false,
         colsOpen: false };
     },
     watch: {
@@ -1210,11 +1291,13 @@ module.exports = (function () {
       say: function (text) { this.announce = text === this.announce ? text + "\u00a0" : text; },
       // Announces a switch, the freshness warning coming or going, and the router not answering (or answering again).
       notice: function () {
-        var next = H.watchState(this.status, this.ageS(), this.loadError), a = H.announcement(this.watched, next);
+        var next = H.watchState(this.status, this.ageS(), this.loadError, this.sinceS()), a = H.announcement(this.watched, next);
         this.watched = next;
-        if (a) this.say(this.tr(a.key, a.values));
+        if (a) this.say(this.tr(a.key, a.values) + (a.also ? " " + this.tr(a.also.key, a.also.values) : ""));
       },
-      ageS: function () { return H.ageAt(this.status, this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0); },
+      // Seconds since the last reply arrived (the page's own clock).
+      sinceS: function () { return this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0; },
+      ageS: function () { return H.ageAt(this.status, this.sinceS()); },
       rpc: function (method, params) {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
       },
@@ -1499,12 +1582,24 @@ module.exports = (function () {
           if (lost && el && el.focus && !el.disabled) el.focus();
         });
       },
+      // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;
+      // the attempt the owner saw goes with it (never null: the stock validator refuses null).
+      rearm: function (attemptId) {
+        var vm = this;
+        if (vm.rearming) return;
+        vm.rearming = true;
+        vm.refused = null;
+        var params = attemptId != null ? { attempt_id: attemptId } : {};
+        return Promise.resolve().then(function () { return vm.rpc("rearm_seed", params); })
+          .then(function (r) { vm.report(r, "rearmed", "rearm"); }, function () { vm.report(null, "rearmed", "rearm"); })
+          .then(function () { vm.rearming = false; return vm.fetch(); });
+      },
       report: function (r, okKey, where) {
         this.refused = H.refusal(r, where);
         // The stock message has role=alert, so it is spoken once; the page's own region stays quiet.
         if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
-        this.$message.error(this.tr("not_saved") + (errs.length ? " " + errs.join("; ") : ""));
+        this.$message.error(this.tr(where === "rearm" ? "not_rearmed" : "not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       }
     },
     render: function (h) {
@@ -1516,7 +1611,7 @@ module.exports = (function () {
         kids.push(render.errorCard(h, vm));
       } else {
         kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
-          render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm), render.unmanaged(h, vm),
+          render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS(), vm.sinceS())), render.profiles(h, vm), render.unmanaged(h, vm),
           render.log(h, vm), render.footer(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm)]);
       }
       // The page's one polite live region, in every state. The "Updated N s ago" counter is never inside it.

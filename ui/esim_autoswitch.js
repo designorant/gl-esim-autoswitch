@@ -1104,6 +1104,7 @@ module.exports = (function () {
     var items = H.notManaged(s).map(function (u) {
       var name = u.name || t("unnamed");
       var btn = render.button(h, t("add"), function () { vm.add(u); }, sendAttrs(vm, "add:" + u.iccid, { type: "default",
+        disabled: (vm.saving && vm.pending !== "add:" + u.iccid) || vm.ordering,
         "aria-label": u.isSeed ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) }), { ref: "esa-add-" + u.iccid });
       return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-name-line" }, [h("span", { staticClass: "esa-strong-sm" }, name)]
         .concat(render.seedTag(h, vm, u.isSeed))), h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]), btn]);
@@ -1448,8 +1449,9 @@ module.exports = (function () {
         this.receivedAt = this.nowMs = this.clock();
         if (this.overlay && this.overlayUntil && n >= this.overlayUntil) this.overlay = null;
         if (!H.usable(s)) { this.notice(); return; }
-        // The order mode keeps its working order through polls; when the set of profiles changed, it ends.
-        if (this.ordering && !this.saving && !H.sameSet(H.order(s), this.work)) this.leaveOrder(true);
+        // The order mode keeps its working order through polls; when the set of profiles changed, it ends (Done's own
+        // follow-up excepted: Done ends the mode itself).
+        if (this.ordering && this.pending !== "order" && !H.sameSet(H.order(s), this.work)) this.leaveOrder(true);
         this.notice();
         this.checkDialog();
       },
@@ -1509,12 +1511,13 @@ module.exports = (function () {
         if (!p || this.ordering) return Promise.resolve(null);
         return this.apply(H.reqUse(p, v), "use", { focus: H.rowRefs(iccid).use });
       },
-      // Add: the row arrives with the re-poll; focus goes to its ⋯ trigger and the addition is said.
+      // Add: the row arrives with the re-poll; focus goes to its ⋯ trigger and the addition is said. Not in the order
+      // mode: a new row would change the set the working order holds.
       add: function (u) {
         var vm = this, k = u.iccid;
-        if (vm.liveOf(k)) return Promise.resolve(null);
+        if (vm.ordering || vm.liveOf(k)) return Promise.resolve(null);
         return vm.apply(H.reqAdd(u), "add:" + k, { focus: "esa-add-" + k, done: function () {
-          if (!vm.liveOf(k)) return;
+          if (!vm.liveOf(k)) { vm.focusAfter("esa-add-" + k); return; }
           vm.say(vm.tr("added", { name: vm.nameOf(k) }));
           vm.focusAfter(H.rowRefs(k).actions);
         } });
@@ -1651,6 +1654,7 @@ module.exports = (function () {
       doneOrder: function () {
         var vm = this;
         if (!vm.ordering || vm.saving) return;
+        if (!H.sameSet(H.order(vm.status), vm.work)) { vm.leaveOrder(true); return; }
         var req = H.reqOrder(vm.status, vm.work);
         if (!req) { vm.cancelOrder(); return; }
         return vm.apply(req, "order", { focus: "esa-order",

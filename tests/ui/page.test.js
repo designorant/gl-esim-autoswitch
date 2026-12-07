@@ -1942,6 +1942,22 @@ test("B1 order: when the set of profiles changes on the router, the mode ends wi
   await pending;
   assert.strictEqual(x.ordering, false);
   assert.deepStrictEqual(x.messages, [["warning", LIST_CHANGED]], "one message, not two");
+  // Done with a set that differs from the router's (a status that landed meanwhile): leaves with the wording, sends nothing.
+  const z = ready();
+  z.startOrder();
+  z.moveRow(C, "up");
+  z.status = status({ profiles: status().profiles.concat([ROW_D]), unconfigured: [] });
+  await z.doneOrder();
+  assert.deepStrictEqual([z.ordering, z.calls, z.messages], [false, [], [["warning", LIST_CHANGED]]]);
+  // The order mode takes Add out (a new row would change the set the working order holds); a switch's follow-up that
+  // shows a changed set still ends the mode.
+  const a = ready({ replies: okReplies({ get_status: () => Promise.resolve(status({ profiles: status().profiles.slice(0, 2), enabled: false })) }) });
+  a.startOrder();
+  assert.strictEqual(find(render(a), (n) => n.data.ref === "esa-add-" + D)[0].data.attrs.disabled, true);
+  await a.add({ iccid: D });
+  assert.deepStrictEqual(a.calls, []);
+  await a.setMaster(false);
+  assert.deepStrictEqual([a.ordering, a.messages], [false, [["warning", LIST_CHANGED]]]);
   const y = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: [LIST_CHANGED] }) } });
   y.startOrder();
   y.moveRow(C, "up");

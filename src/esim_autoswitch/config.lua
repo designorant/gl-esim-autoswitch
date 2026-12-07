@@ -23,7 +23,25 @@ local MAIN_NUMBERS = {
   { "flush_mb", 50, 0 }, -- 0 turns the byte trigger off
 }
 
+local function matcher(pattern)
+  return function(s)
+    return type(s) == "string" and s:match(pattern) ~= nil
+  end
+end
+local abs_path = matcher("^/[%w%._/%-]+$")
 local LOCATIONS = { auto = true, home = true, roaming = true }
+
+-- {option, default, check, error text, empty string allowed}. These values reach paths and command lines.
+local MAIN_STRINGS = {
+  { "ifname", "rmnet_mhi0", util.valid_ifname, "is not an interface name" },
+  { "bus", "0001:01:00.0", matcher("^[%x:%.]+$"), "is not a modem bus such as 0001:01:00.0" },
+  { "stock_section", "modem_0001_traffic_limit", matcher("^[%w_]+$"), "is not a UCI section name" },
+  { "clock_flag", "/tmp/modem-ntp-valid", abs_path, "is not an absolute path", true }, -- '' turns the check off
+  { "state_dir", "/etc/esim_autoswitch", abs_path, "is not an absolute path" },
+  { "run_dir", "/tmp/esim_autoswitch", abs_path, "is not an absolute path" },
+  { "location", "auto", function(s) return LOCATIONS[s] == true end, "is not auto, home or roaming" },
+}
+
 local REPEATS = { ["30d"] = true, monthly = true, none = true }
 
 local function show(v)
@@ -84,13 +102,18 @@ local function validate_main(main, errors)
     end
   end
 
-  local ifname = get(main, "ifname")
-  cfg.ifname = "rmnet_mhi0"
-  if ifname ~= nil then
-    if util.valid_ifname(ifname) then
-      cfg.ifname = ifname
-    else
-      err("ifname", ifname, "is not an interface name; using rmnet_mhi0")
+  for _, spec in ipairs(MAIN_STRINGS) do
+    local key, default, valid, what, empty_ok = spec[1], spec[2], spec[3], spec[4], spec[5]
+    local raw = get(main, key)
+    cfg[key] = default
+    if empty_ok and main[key] == "" then
+      cfg[key] = ""
+    elseif raw ~= nil then
+      if valid(raw) then
+        cfg[key] = raw
+      else
+        err(key, raw, what .. "; using " .. default)
+      end
     end
   end
 
@@ -120,16 +143,6 @@ local function validate_main(main, errors)
         local range = hi and (lo .. "-" .. hi) or (">= " .. lo)
         err(key, raw, "is not a number " .. range .. "; using " .. default)
       end
-    end
-  end
-
-  local location = get(main, "location")
-  cfg.location = "auto"
-  if location ~= nil then
-    if LOCATIONS[location] then
-      cfg.location = location
-    else
-      err("location", location, "is not auto, home or roaming; using auto")
     end
   end
 

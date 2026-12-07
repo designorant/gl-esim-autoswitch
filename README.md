@@ -31,17 +31,15 @@ The unit tests pass on that router's Lua 5.1.5, and a limit-triggered switch com
 Only the GL-X3000 on firmware 4.8.5 has been tested. Other supported models may differ in modem and interface
 names.
 
-## Design mockup
+## Screenshots
 
-![Design mockup of the eSIM Auto Switch page in the GL.iNet admin panel](docs/mockup-desktop.png)
+![The eSIM Auto Switch page in the GL.iNet admin panel](docs/admin-page.png)
 
 <p>
-  <img src="docs/mockup-phone.png" alt="Design mockup of the page on a phone" width="260">
-  <img src="docs/mockup-edit.png" alt="Design mockup of the Edit dialog" width="560">
+  <img src="docs/admin-edit.png" alt="The Edit dialog for one profile" width="560">
 </p>
 
-These are design mockups of the admin page, not screenshots of working software. The profiles, usage figures and
-dates are sample data. The page is being built to this design; real screenshots will replace the mockups.
+Sample data.
 
 ## Features
 

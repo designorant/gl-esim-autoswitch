@@ -137,6 +137,7 @@ store an empty option, so an option set to `''` reads as its default.
 | `tick_s` | `30` | Seconds between ticks, 10-300. |
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
+| `leave_seed` | `0` | `1` lets the daemon leave the card's setup profile, when it is not in the config, after `outage_minutes` (10 when `0`) with no connection: once, until you rearm it. Off by default: the daemon cannot know whether you are installing a profile over Wi-Fi while the setup profile has no connection. Turn it on if the router must recover unattended. See [The setup profile](#the-setup-profile). |
 | `probe` | `1` | `1` pings out of the cellular interface each tick to check that data passes. `0` turns the probe off. |
 | `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. A bad list falls back to the default. |
 | `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
@@ -150,7 +151,7 @@ store an empty option, so an option set to `''` reads as its default.
 | `bus` | `0001:01:00.0` | The modem bus, as `gl_modem -B` takes it. |
 | `stock_section` | `modem_0001_traffic_limit` | The `glmodem` section of the stock data cap. |
 | `clock_flag` | `/tmp/modem-ntp-valid` | A file that exists once the clock is set. Resets wait for it. `none` turns the check off. |
-| `state_dir` | `/etc/esim_autoswitch` | Saved state, event log and `adjust.json`, on flash. |
+| `state_dir` | `/etc/esim_autoswitch` | Saved state, event log, `adjust.json` and `rearm.json`, on flash. |
 | `run_dir` | `/tmp/esim_autoswitch` | Live state and the stop file, in RAM. |
 
 If you change `state_dir` or `run_dir`, change the same paths in
@@ -182,7 +183,9 @@ The daemon runs one tick every `tick_s` seconds.
 - **When it leaves.** The daemon leaves the active profile for four reasons
   only: it has run out (below), it is disabled in the config, it is gone from
   the card, or it is out of service now (below) and another profile can take
-  over. Nothing else moves it, a cooldown included.
+  over. Nothing else moves it, a cooldown included. The card's setup profile,
+  when it is not in the config, follows its own rule (see
+  [The setup profile](#the-setup-profile)).
 - **Priority.** Then it picks the first eligible profile from the top of the
   config. It never switches back to an earlier profile on its own, so a profile
   chosen by hand is kept until it runs out.
@@ -205,8 +208,9 @@ The daemon runs one tick every `tick_s` seconds.
   After a switch, or a profile you chose by hand, the old profile's roaming
   state is dropped: until the new profile is registered, its bytes count as
   not roaming and no roaming cap applies.
-- **Eligible** means: enabled, on the card, not the seed profile, not run out,
-  and not in cooldown.
+- **Eligible** means: in the config, enabled, on the card with class 1 (the
+  setup profile) or 2, not run out, and not in cooldown. A profile whose class
+  the card does not report is never a target.
 - **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
   outage on it or a failed switch to it. A cooldown only keeps a profile from
   being picked as a target. It ends early when the profile is active and has
@@ -218,7 +222,9 @@ The daemon runs one tick every `tick_s` seconds.
   stays, raises `exhausted`, and switches as soon as a profile becomes eligible
   while the active one is still out. The `switch_start` event names
   the cause: `no_registration`, `no_address` or `no_data`. No registration
-  means both the LTE and the 5G query answered "not registered". A reading it
+  means both the LTE and the 5G query answered "not registered" (status 0, 2 or
+  3); any other status, such as 4 "unknown", is a reading it cannot make sense
+  of. A reading it
   cannot make sense of, including one query unanswered or a probe that could
   not run, neither starts nor stops the outage timer.
 - **Missing interface.** When `ifname` has no byte counters (the interface
@@ -255,9 +261,40 @@ The daemon runs one tick every `tick_s` seconds.
   `next_reset` in the config replaces it.
 - **Profiles not in the config.** An active profile that is not in the config is
   counted under its ICCID, never switched away from, and raises the `unmanaged`
-  alert.
+  alert. The one exception is the card's setup profile with `leave_seed 1`
+  (below).
 - **Odd readings.** On a tick whose eSIM reading is missing or inconsistent the
   daemon only counts bytes. It switches on a later tick.
+
+### The setup profile
+
+Every card carries a built-in setup profile (class 1; the stock eSIM page may
+call it "Data used up"). It is not managed unless you add it to the config.
+
+- **Added to the config**, it is a profile like any other: a switch target,
+  with limits, order, resets and cooldown. Add it if you use its free data or
+  its top-up offer as a plan. `discover` lists it commented out, and the admin
+  page offers it with a "Setup profile" tag.
+- **Not in the config**, it is counted under its ICCID, and the daemon logs "The
+  card is on its setup profile" once each time the card lands on it. What
+  happens next is up to `leave_seed`:
+  - `leave_seed 0` (the default): the daemon leaves it alone and raises
+    `unmanaged`, as for any profile not in the config.
+  - `leave_seed 1`: the daemon times a dead connection on it: not registered,
+    or registered with neither an IPv4 nor a global IPv6 address. A failed
+    ping does not count: a setup connection may block pings while a download
+    runs. Only consecutive ticks count. An unreadable reading, a missed tick, a
+    clock jump, a restart, a pending switch, the `stock_cap` or `no_interface`
+    alert or a blown fuse starts the timer again from zero. After
+    `outage_minutes` (10 when `0`; never at once) the daemon switches to the
+    first eligible profile, through the normal switch: state saved first, fuse
+    applied, no cooldown on the setup profile. No other rule ever moves the
+    daemon off it.
+- **One attempt.** The daemon records the attempt in the same flash save as the
+  switch, before it asks for the enable. If the card comes back to the setup
+  profile, the daemon raises `seed_stuck` and stays. Only you can allow another
+  attempt: `esim-autoswitchd rearm` or the admin page's Rearm button. Nothing
+  rearms it on its own.
 
 ## Admin page
 
@@ -333,22 +370,28 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
   stop, is not counted.
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
+- Setup-profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
+  check that the card is idle at the moment of the switch: the eSIM service's
+  enable names only the target, so a profile download that starts between the
+  daemon's reading and the enable is not seen. Leave `leave_seed 0` while you
+  install profiles.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
+| `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors; one line while the card is on a setup profile that is not in the config. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, one per line in plain words, with each profile under the name the card has now. Runs of 12 or more digits show as their last 4 digits; byte counts show as GB with three decimals. |
-| `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
+| `esim-autoswitchd discover` | A config section for each class-2 profile on the card, with full ICCIDs. The card's setup profile is listed commented out: uncomment it to use it as a plan. |
+| `esim-autoswitchd rearm` | Allows one more setup-profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`) that the running service applies on its next tick and logs as `rearm`. Refused (exit 1) while the service is stopped, while a switch is pending, when no attempt has been used, or while a request waits. |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
 only one of them runs at a time. Without `nixio` they refuse to start
-(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`
-and `once --dry-run` still work. `once` runs a real tick: stop the service
+(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`,
+`rearm` and `once --dry-run` still work. `once` runs a real tick: stop the service
 first (`/etc/init.d/esim_autoswitch stop`).
 
 Exit codes: `0` done; `1` an error (`discover` got no answer, `flush` could not

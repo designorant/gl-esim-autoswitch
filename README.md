@@ -309,6 +309,17 @@ browser tab once to see the menu entry. The page shows:
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
   pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
   "Unsaved changes" note.
+- A **Leave the setup profile automatically** switch under it (`main.leave_seed`): after 10 minutes with no
+  mobile connection on the setup profile, switch to the first profile in the list, once. It is saved with
+  **Save** like the other settings.
+- While the card is on its setup profile, the header says so ("The card is on its setup profile (…). No data
+  plan is active.") and adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
+  switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
+  the countdown starts; or, after the one attempt, a warning that recovery is stopped with a **Rearm** button.
+  Rearm asks the service for one more attempt (`rearm_seed`) and shows its answer. A quiet line says how to
+  switch now: enable a profile in eSIM Management. A profile the config does not list reads "Using …, which is
+  not in the list below. It is counted but never switched away from."; a card the daemon could not read reads
+  "Could not read the card.". Screen readers hear each change of these states once.
 - Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
   found) and any config error.
 - A table of the profiles in switching order, under the name the card has now (rename it in the stock eSIM
@@ -320,26 +331,33 @@ browser tab once to see the menu entry. The page shows:
   sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
   and the new order is an unsaved change like any other.
-- The profiles on the card that the config does not list yet, each with **Add**.
+- The profiles on the card that the config does not list yet, each with **Add**. The card's setup profile
+  carries a "Setup profile" tag here and in the table once added.
 - Column headers in the stock table style, with an (i) button beside State, Usage, Resets, Last signal and Use.
   Its explanation shows on hover and on keyboard focus, Escape hides it, and screen readers get it as the
-  button's description.
+  button's description. Usage explains that "Of which Roaming" is the part used outside the home network's
+  country.
 - On a phone, or wherever the profiles card is narrower than 760 px, each table row becomes a stacked block. The
   header row is hidden there, so a "What the columns mean" list above the rows opens the same explanations.
 - The last 20 events in plain words, newest first.
-- A footer line: the project name, its licence (MIT), and links to report a problem, the source code and
-  sponsoring. They open in a new tab and carry no router data. The page shows no version: `get_status` has none.
+- A footer line under every state of the page (loading, error, normal): the project name and version
+  ("gl-esim-autoswitch 0.1.0", when `get_status` gives one), its licence (MIT), and links to report a problem,
+  the source code and sponsoring. They open in a new tab and carry no router data.
 
-Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled`, and for each
-profile its ICCID plus only the options changed in this session; every other option keeps its stored text
-exactly. The page never removes a profile: a save that leaves out a configured profile is refused (edit the
+Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled` (the router's latest
+value unless you changed it), `main.leave_seed` only when you changed it, and for each profile its ICCID plus
+only the options changed in this session; every other option keeps its stored text exactly. A setting you did
+not touch follows the router while the page is open. If a value you changed was also changed elsewhere since
+you saw it, Save (or Apply in Edit) sends nothing and says so: "Changed elsewhere since you opened this. Reload
+to see the current values." The page never removes a profile: a save that leaves out a configured profile is refused (edit the
 file to remove one). It saves nothing if the result would have any config error, including an error already
 in a `main` option. A reset date of today or earlier asks first, because the daemon then resets that counter at
 once. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes
 `adjust.json`, which the daemon applies on its next tick (one correction waits at a time) and does not wait for
 Save. When the status cannot be read, the page shows the error and no controls.
 
-The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Its backend reads
+The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Any name that holds
+a run of 12 or more digits shows only "…" and the last four. Its backend reads
 files only, so a slow eSIM service never holds up the admin panel: each tick the daemon writes the card's
 profile list into its live state copy (`/tmp/esim_autoswitch/state.json`, never flash), and the page shows the
 service as running while that copy is at most three ticks old. The page never enables, disables or deletes a
@@ -347,7 +365,7 @@ profile.
 
 How it plugs in: the panel loads `/www/views/gl-sdk4-ui-<view>.common.js` and evaluates it to a Vue 2
 component; `ui/esim_autoswitch.js` is that file, written by hand with render functions (no build step). The
-page calls the RPC object `esim_autoswitch` (`get_status`, `set_config`, `set_usage`). The page's backend
+page calls the RPC object `esim_autoswitch` (`get_status`, `set_config`, `set_usage`, `rearm_seed`). The page's backend
 follows the firmware's own access rule: a logged-in admin session, or a process on the router itself, as for
 every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
 `scripts/test-ui.sh` (needs `node`).

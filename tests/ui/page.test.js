@@ -1410,3 +1410,41 @@ test("G3 live region: entering the setup profile, its recovery state and unknown
   v.accept(status());
   assert.strictEqual(v.announce, "Now using Travel EU.");
 });
+
+// ---- G4: the recovery switch ----
+
+test("G4: a named stock gl-switch under the master switch, with its help tied by aria-describedby; absent without seed", () => {
+  const v = readyWith(status({ seed: { leave_seed: false, recovery_used: false } }));
+  const tree = render(v);
+  const left = find(tree, (n) => n.data.staticClass === "esa-head-left")[0];
+  const sws = find(left, (n) => n.tag === "gl-switch");
+  assert.deepStrictEqual(sws.map((n) => n.data.attrs["aria-label"]), ["Automatic switching", "Leave the setup profile automatically"]);
+  const sw = sws[1];
+  assert.strictEqual(sw.data.attrs.value, false);
+  assert.strictEqual(sw.data.attrs.tabindex, 0);
+  assert.strictEqual(sw.data.attrs["aria-describedby"], "esa-leave-help");
+  assert.strictEqual(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help")),
+    "After 10 minutes with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.");
+  assert.strictEqual(find(render(ready()), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the setup profile automatically").length, 0);
+});
+
+test("G4: the switch is part of the draft and Save sends leave_seed; Discard puts it back; locked while saving", async () => {
+  const s = status({ seed: { leave_seed: false, recovery_used: false } });
+  let resolve;
+  const v = readyWith(s, { replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(s) } });
+  const sw = () => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the setup profile automatically")[0];
+  sw().data.on.change(true);
+  assert.strictEqual(v.draft.leaveSeed, true);
+  assert.strictEqual(H.isDirty(v.draft), true);
+  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-save")), /Unsaved changes/);
+  v.discard();
+  assert.strictEqual(v.draft.leaveSeed, false);
+  sw().data.nativeOn.keydown({ key: " ", preventDefault() {} });
+  assert.strictEqual(v.draft.leaveSeed, true);
+  const pending = v.save();
+  assert.strictEqual(sw().data.attrs.disabled, true);
+  await new Promise((r) => setImmediate(r));
+  resolve({ ok: true });
+  await pending;
+  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: true, profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
+});

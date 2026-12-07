@@ -639,7 +639,8 @@ module.exports = (function () {
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
     W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:4px 0}",
-    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 240px;min-width:0}",
+    W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:1 1 240px;min-width:0}",
+    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;min-width:0}",
     W + ".esa-head-switch .gl-switch{flex:none}",
     W + ".esa-head-now{flex:0 1 auto;min-width:200px}",
     W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
@@ -803,7 +804,7 @@ module.exports = (function () {
     "@container esa-profiles (max-width:760px){" + STACK + "}",
     "@media screen and (max-width:768px){" + STACK +
 
-      W + ".esa-head-switch{flex:1 1 100%}" +
+      W + ".esa-head-left{flex:1 1 100%}" +
       W + ".esa-head-now{flex:1 1 100%;min-width:0;padding-top:12px;border-top:1px solid var(--divider)}" +
       W + ".esa-save{flex:1 1 100%;justify-content:flex-end}" +
       W + ".esa-log>li{grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 0}" +
@@ -831,7 +832,7 @@ module.exports = (function () {
     opts = opts || {};
     return h("gl-switch", { ref: opts.ref,
       attrs: { value: value, disabled: !!opts.disabled, size: opts.size || "medium", tabindex: opts.disabled ? -1 : 0,
-        "aria-label": label },
+        "aria-label": label, "aria-describedby": opts.describedby },
       on: { change: function (v) { onChange(v); } },
       nativeOn: { keydown: function (ev) {
         if (opts.disabled || (ev.key !== "Enter" && ev.key !== " ")) return;
@@ -858,13 +859,20 @@ module.exports = (function () {
 
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
+    // The recovery switch shows only when the status reports leave_seed (H.makeDraft keeps null otherwise).
+    var leave = typeof hv.leaveSeed !== "boolean" ? null : h("div", { staticClass: "esa-head-switch" }, [
+      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
+        { disabled: locked, ref: "esa-leave", describedby: "esa-leave-help" }),
+      h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
+        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t("leave_seed_help"))])
+    ]);
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true), h("div", { staticClass: "esa-head" }, [
-      h("div", { staticClass: "esa-head-switch" }, [
+      h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [
         render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; },
           { disabled: locked, ref: "esa-master" }),
         h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
           h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
-      ]),
+      ]), leave]),
       h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
         h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed), [
         h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone },

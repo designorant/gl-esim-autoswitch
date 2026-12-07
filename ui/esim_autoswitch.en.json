@@ -10,6 +10,8 @@
         "auto_switching": "Automatic switching",
         "auto_on": "Moves to the next profile when one runs out or loses service.",
         "auto_off": "Off: usage is still counted, but nothing switches.",
+        "leave_seed": "Leave the setup profile automatically",
+        "leave_seed_help": "After 10 minutes with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.",
         "status_title": "Status",
         "now": "Now",
         "now_using_home": "Using {name} · at home",

@@ -264,31 +264,52 @@ module.exports = (function () {
     return out;
   };
 
+  // A pending removal put back into an order: after the nearest of the rows before it that is still in the order, else
+  // first. The rows before it are r.after (nearest first) when it was removed from an edited order, else the rows
+  // before it in the router's order now (base).
+  function putBack(order, iccid, r, base) {
+    var i = base.indexOf(iccid), refs = r.after || (i < 0 ? [] : base.slice(0, i).reverse()), at = 0;
+    for (var j = 0; j < refs.length; j++) {
+      var k = order.indexOf(refs[j]);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    var out = order.slice();
+    out.splice(at, 0, iccid);
+    return out;
+  }
+  // The drafted order with every pending removal put back.
+  function fullOrder(d) {
+    var rm = d.removed || {};
+    return Object.keys(rm).reduce(function (o, k) { return putBack(o, k, rm[k], d.baseOrder); }, d.order);
+  }
+
   // A row taken off the list (pure): it leaves the order and its edits go. A configured row becomes a pending removal
-  // (info: { name, isSeed }, for the not-managed list); a row added in this draft is only un-added.
+  // (info: { name, isSeed }, for the not-managed list); a row added in this draft is only un-added. When the owner had
+  // reordered (judged with the pending removals put back), the removal keeps the rows drafted before it, nearest first
+  // (after), so Undo puts it back there.
   H.removeRow = function (d, iccid, info) {
-    var out = copy(d);
+    var out = copy(d), full = fullOrder(d);
+    var plain = d.baseOrder.concat(full.filter(function (k) { return d.baseOrder.indexOf(k) < 0; }));
     out.removed = out.removed || {};
     out.order = out.order.filter(function (k) { return k !== iccid; });
     delete out.edits[iccid];
     if (out.seen) delete out.seen[iccid];
     var a = out.added[iccid];
     delete out.added[iccid];
-    if (!(a && !a.saved)) out.removed[iccid] = { name: (info && info.name) || "", isSeed: !!(info && info.isSeed) };
+    if (a && !a.saved) return out;
+    out.removed[iccid] = { name: (info && info.name) || "", isSeed: !!(info && info.isSeed) };
+    if (!sameList(full, plain.filter(function (k) { return full.indexOf(k) >= 0; })))
+      out.removed[iccid].after = full.slice(0, full.indexOf(iccid)).reverse();
     return out;
   };
 
-  // Undo of a removal (pure): the row comes back with its stored values, at its router position (after the nearest row
-  // before it in the router's order that is still listed), so an untouched order is unchanged again.
+  // Undo of a removal (pure): the row comes back with its stored values, at its drafted position when it was removed
+  // from an edited order, else at its router position, so an untouched order is unchanged again.
   H.restoreRow = function (d, iccid) {
     if (!d.removed || !d.removed[iccid]) return d;
-    var out = copy(d), base = out.baseOrder, at = 0;
+    var out = copy(d);
+    out.order = putBack(out.order, iccid, out.removed[iccid], out.baseOrder);
     delete out.removed[iccid];
-    for (var i = base.indexOf(iccid) - 1; i >= 0; i--) {
-      var j = out.order.indexOf(base[i]);
-      if (j >= 0) { at = j + 1; break; }
-    }
-    out.order.splice(at, 0, iccid);
     return out;
   };
 

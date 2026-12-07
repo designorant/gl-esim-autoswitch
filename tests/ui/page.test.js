@@ -2011,3 +2011,61 @@ test("M8: the stock eSIM Management terms: 'Seed Profile' everywhere on the page
   assert.doesNotMatch(admin, /setup[ -]profile/i);
   assert.match(admin, /Seed Profile/);
 });
+
+// ---- Round 4 ----
+
+const ids = (d) => H.toParams(d).profiles.map((r) => r.iccid);
+
+test("Q1: Undo puts a row back at its drafted position when the order was edited (B,A,C less B; C,A,B less C)", () => {
+  const v = ready();
+  v.move(B, -1);
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  removeRow(v, B);
+  v.undoRemove(B);
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  assert.strictEqual(H.isDirty(v.draft), true, "the reorder is still an unsaved change");
+  assert.deepStrictEqual(ids(v.draft), [B, A, C]);
+  assert.ok(!("remove" in H.toParams(v.draft)));
+  const w = ready();
+  w.move(C, -1);
+  w.move(C, -1);
+  assert.deepStrictEqual(w.draft.order, [C, A, B]);
+  removeRow(w, C);
+  w.undoRemove(C);
+  assert.deepStrictEqual(w.draft.order, [C, A, B]);
+  assert.strictEqual(H.isDirty(w.draft), true);
+  assert.deepStrictEqual(ids(w.draft), [C, A, B]);
+});
+
+test("Q1: Undo with the order not edited puts the row back at the router's position, and the draft is clean", () => {
+  const v = ready();
+  removeRow(v, B);
+  v.undoRemove(B);
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  assert.strictEqual(H.isDirty(v.draft), false);
+  // The router's order moved while B waited for removal: B goes back where the router has it now.
+  const p = status().profiles;
+  const w = ready();
+  removeRow(w, B);
+  w.accept(status({ profiles: [p[2], p[1], p[0]] }));
+  assert.deepStrictEqual(w.draft.order, [C, A]);
+  w.undoRemove(B);
+  assert.deepStrictEqual(w.draft.order, [C, B, A]);
+  assert.strictEqual(H.isDirty(w.draft), false, "equal to the router state: clean");
+});
+
+test("Q1: two removals from an edited order come back to it in either Undo order", () => {
+  for (const undo of [[B, A], [A, B]]) {
+    const v = ready();
+    v.move(B, -1);
+    removeRow(v, B);
+    removeRow(v, A);
+    assert.deepStrictEqual(v.draft.order, [C]);
+    assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: C }], remove: [B, A] });
+    v.undoRemove(undo[0]);
+    v.undoRemove(undo[1]);
+    assert.deepStrictEqual(v.draft.order, [B, A, C], undo.join());
+    assert.strictEqual(H.isDirty(v.draft), true);
+    assert.deepStrictEqual(ids(v.draft), [B, A, C]);
+  }
+});

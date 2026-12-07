@@ -12,7 +12,8 @@
 -- partial (panel_input): profiles lists only the profiles to change or add. A listed stored ICCID gets the sent
 -- options; a new one goes at the end; the others and the stored order are left as they are, and the "drops a
 -- stored ICCID" refusal does not apply. order (with or without partial): the complete wanted order; it must name
--- exactly the stored ICCIDs after this request's adds and removes, else the request is refused as STALE.
+-- exactly the stored ICCIDs after this request's adds and removes, else the request is refused as STALE. The
+-- 32-profile cap refuses only a request that adds a profile and ends above 32 after its removals.
 
 local util = require("esim_autoswitch.util")
 local config = require("esim_autoswitch.config")
@@ -129,7 +130,12 @@ function M.plan(all, req)
   local seq, stale = M.sequence(req, current, removing)
   if not seq then
     return nil, stale
-  elseif #seq > input.MAX_PROFILES then -- a partial add appends to the stored list
+  end
+  local adds = 0
+  for _, e in ipairs(seq) do
+    adds = adds + (by[e.iccid] and 0 or 1)
+  end
+  if adds > 0 and #seq > input.MAX_PROFILES then -- a list already above the cap may still be edited or shrunk
     return nil, { "at most " .. input.MAX_PROFILES .. " profiles" }
   end
   local main = uciconf.options(mains[1].section)

@@ -124,4 +124,31 @@ return {
     t.eq(r, { ok = false, errors = { "at most 32 profiles" } })
     t.eq(cur.committed, nil)
   end,
+
+  ["33 stored profiles: a global edit, a patch and a removal succeed; an add that stays above 32 is refused"] =
+    function(t)
+      local function secs33()
+        local secs = { main = { [".type"] = "main", [".index"] = 0, enabled = "1" } }
+        for i = 1, 33 do
+          secs["p" .. i] = { [".type"] = "profile", [".index"] = i, iccid = string.format("8900000000000001%04d", i) }
+        end
+        return secs
+      end
+      local first, new = string.format("8900000000000001%04d", 1), "89000000000000020001"
+      local p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, enabled = false }), { ok = true }, "switching off")
+      t.eq(cur.committed.main.enabled, "0")
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, profiles = { { iccid = first, name = "One" } } }), { ok = true })
+      t.eq(cur.committed.p1.name, "One")
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, remove = { first } }), { ok = true }, "a removal")
+      t.eq(cur.committed.p1, nil)
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, remove = { first }, profiles = { { iccid = new } } }),
+        { ok = false, errors = { "at most 32 profiles" } }, "one out, one in: still 33 with an add")
+      t.eq(cur.committed, nil)
+      t.eq(panel.set_config(p, { partial = true, remove = { first, string.format("8900000000000001%04d", 2) },
+        profiles = { { iccid = new } } }), { ok = true }, "two out, one in: 32")
+    end,
 }

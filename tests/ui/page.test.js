@@ -1121,7 +1121,9 @@ test("P3 header: the column headers use the stock table's values (14px, bold, --
   const rule = /"\.esa-table th\{([^}]*)\}/.exec(SOURCE.replace(/" \+\s*"/g, ""));
   assert.ok(rule, "th rule");
   for (const d of ["font-size:14px", "font-weight:700", "color:var(--text-subtitle)", "text-transform:none",
-    "border-bottom:1px solid var(--divider)", "padding:22px 10px"]) assert.ok(rule[1].includes(d), d);
+    // Flipped by the G7 ruling (body cells take the stock 12px 0 + 5px): the header's sides follow them to the stock
+    // .cell's 5px so the text still lines up (was 22px 10px, matched to the old 10px body cells).
+    "border-bottom:1px solid var(--divider)", "padding:22px 5px"]) assert.ok(rule[1].includes(d), d);
 });
 
 test("P3 phone: stacked rows show the same explanations in the stock GlCollapse; the clipped header's buttons take no focus", () => {
@@ -1510,4 +1512,34 @@ test("G6: names carrying an ICCID never show it, in text or in any accessible la
   walk(row, (n) => { for (const val of Object.values((n.data && n.data.attrs) || {})) rowAttrs.push(String(val)); });
   for (const str of rowAttrs.concat([text(row)])) assert.doesNotMatch(str, /\d{12,}/, str);
   assert.match(text(row), /…0066/);
+});
+
+// ---- G7: footer, body cells, the last-signal element ----
+
+test("G7 footer: the version when get_status gives one; the footer shows under the loading and error states too", async () => {
+  const foot = (v) => text(find(render(v), (n) => n.data.staticClass === "esa-foot")[0]).replace(/\s+/g, " ");
+  assert.match(foot(readyWith(status({ version: "0.1.0" }))), /^gl-esim-autoswitch 0\.1\.0 · Open source \(MIT\)/);
+  assert.match(foot(ready()), /^gl-esim-autoswitch · Open source/);
+  assert.match(foot(readyWith(status({ version: "x'); alert(1)" }))), /^gl-esim-autoswitch · /, "odd version strings are not shown");
+  assert.strictEqual(H.version({ version: 1 }), null);
+  const loading = vm({ loading: true });
+  assert.match(foot(loading), /Report a problem/);
+  const failed = vm({ replies: { get_status: () => Promise.resolve({ ok: false, errors: ["internal error; see logread"] }) } });
+  await failed.fetch();
+  const tree = render(failed);
+  assert.ok(find(tree, (n) => n.data.staticClass === "esa-error-card").length);
+  assert.match(foot(failed), /Source code/);
+});
+
+test("G7 table: body cells use the stock body padding (12px 0 plus 5px inside)", () => {
+  // The wide layout's rule (the stacked layout zeroes the padding in its own rule).
+  const rule = /W \+ "\.esa-table td\{padding:([^;]*);/.exec(SOURCE);
+  assert.ok(rule && rule[1] === "12px 5px", rule && rule[1]);
+});
+
+test("G7 signal: the focusable last-signal element has role img and a name that says the word, when and the figure", () => {
+  const sig = find(render(ready()), (n) => n.data.staticClass === "esa-sig" && n.data.attrs && n.data.attrs.tabindex === 0);
+  assert.strictEqual(sig.length, 1);
+  assert.strictEqual(sig[0].data.attrs.role, "img");
+  assert.strictEqual(sig[0].data.attrs["aria-label"], "Last signal: Good, LTE · " + hm(1799999960) + ". Signal strength (RSRP): -97 dBm");
 });

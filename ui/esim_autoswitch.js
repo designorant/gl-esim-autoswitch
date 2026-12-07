@@ -672,8 +672,8 @@ module.exports = (function () {
     // Column headers in the stock table look (the Clients page's el-table, measured): th 12px 0 plus .cell 10px 5px,
     // 14px, bold (the UA th weight), var(--text-subtitle), no case change, 1px var(--divider) under the row. The stock
     // classes need an .el-table ancestor, whose overflow:hidden would clip the edge controls' focus rings, so the values
-    // are written here; the side padding stays 10px so header text lines up with the cells below.
-    W + ".esa-table th{padding:22px 10px;text-align:left;font-weight:700;font-size:14px;line-height:normal;" +
+    // are written here; the side padding is the stock .cell's 5px, as in the body cells, so header text lines up.
+    W + ".esa-table th{padding:22px 5px;text-align:left;font-weight:700;font-size:14px;line-height:normal;" +
       "color:var(--text-subtitle);text-transform:none;border-bottom:1px solid var(--divider);white-space:nowrap}",
     // The (i) beside a header: the stock icon-info glyph (as on the Clients page) in a 24 px native button.
     W + ".esa-tip{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:-4px 0 -4px 2px;" +
@@ -688,7 +688,8 @@ module.exports = (function () {
     W + ".esa-cols-btn:focus{outline:0}" + W + ".esa-cols-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-cols-list{margin:0;padding:0;list-style:none;font-size:13px;line-height:1.5;color:var(--text-weak)}",
     W + ".esa-cols-list>li{padding:4px 0}" + W + ".esa-cols-list b{color:var(--text-regular)}",
-    W + ".esa-table td{padding:15px 10px;text-align:left;vertical-align:middle;color:var(--text-regular);font-size:14px}",
+    // Body cells in the stock table's measure (td 12px 0 plus .cell 0 5px inside), so rows match stock tables.
+    W + ".esa-table td{padding:12px 5px;text-align:left;vertical-align:middle;color:var(--text-regular);font-size:14px}",
     W + ".esa-table tr>:first-child{padding-left:0}" + W + ".esa-table tr>:last-child{padding-right:0}",
     W + ".esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-row:last-child{border-bottom:0}",
@@ -947,8 +948,10 @@ module.exports = (function () {
     var tip = sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none");
     // tabindex 0 on el-tooltip: it writes its own tabindex prop onto the span (the panel's gave -1, so the figure was
     // out of the Tab order). The figure is also in hidden text: el-tooltip's popper is absent until the first show.
+    // role img with a name: the span takes focus (for the tooltip), so it needs a role; the name says it all at once.
+    var name = t("signal_label", { word: t("signal_" + sg.word), detail: detail, tip: tip });
     return h("el-tooltip", { attrs: { content: tip, placement: "top", tabindex: 0 } }, [
-      h("span", { staticClass: "esa-sig", class: "is-" + sg.tone, attrs: { tabindex: 0 } }, [
+      h("span", { staticClass: "esa-sig", class: "is-" + sg.tone, attrs: { tabindex: 0, role: "img", "aria-label": name } }, [
       bars(sg.bars), h("span", [h("span", { staticClass: "esa-sig-w" }, t("signal_" + sg.word)),
         h("span", { staticClass: "esa-sig-s" }, detail), h("span", { staticClass: "esa-sr" }, " " + tip)])])]);
   };
@@ -1109,11 +1112,18 @@ module.exports = (function () {
     { key: "foot_sponsor", href: "https://github.com/sponsors/designorant" }
   ];
 
-  // A quiet line under the last card. Links: the stock .docs-link class, opening a new tab (said in hidden text).
-  // No version: get_status does not expose one.
+  // The package version for the footer: get_status's `version` when it is a short plain string, else null.
+  H.version = function (s) {
+    var v = s && s.version;
+    return typeof v === "string" && /^[0-9A-Za-z.+_-]{1,32}$/.test(v) ? v : null;
+  };
+
+  // A quiet line under the last card, in every state (loading, error, normal). Links: the stock .docs-link class,
+  // opening a new tab (said in hidden text). The version shows when get_status gives one.
   render.footer = function (h, vm) {
     var t = vm.tr, sep = function () { return h("span", { staticClass: "esa-foot-sep", attrs: { "aria-hidden": "true" } }, "·"); };
-    var parts = [h("span", t("foot_name")), sep(), h("span", t("foot_licence"))];
+    var ver = H.version(vm.status);
+    var parts = [h("span", ver ? t("foot_name_version", { version: ver }) : t("foot_name")), sep(), h("span", t("foot_licence"))];
     H.FOOT_LINKS.forEach(function (l) {
       parts.push(sep(), h("a", { staticClass: "docs-link esa-foot-link", attrs: { href: l.href, target: "_blank",
         rel: "noopener noreferrer" } }, [t(l.key), h("span", { staticClass: "esa-sr" }, " " + t("new_tab"))]));
@@ -1633,9 +1643,9 @@ module.exports = (function () {
       var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { capitalize: false } },
         [render.heading(h, 1, t("title"), "title")])];
       if (vm.loading && !vm.status) {
-        kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty" }, t("loading"))]));
+        kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty" }, t("loading"))]), render.footer(h, vm));
       } else if (!vm.canEdit) {
-        kids.push(render.errorCard(h, vm));
+        kids.push(render.errorCard(h, vm), render.footer(h, vm));
       } else {
         kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
           render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS(), vm.sinceS())), render.profiles(h, vm), render.unmanaged(h, vm),

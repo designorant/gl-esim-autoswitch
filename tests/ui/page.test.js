@@ -1813,3 +1813,45 @@ test("M2: 'Use: off' explained: the Use column help says it keeps counting and p
   for (const n of sw) assert.strictEqual(n.data.attrs["aria-describedby"], H.tipId("on"));
   assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === H.tipId("on"))), /To take it off the list, use Remove from list\./);
 });
+
+// ---- M3: an order the owner did not edit follows the router ----
+
+test("M3 (Astra): only the master switch changed, a reorder elsewhere is adopted: no conflict, the payload has the router's order", async () => {
+  const p = status().profiles;
+  const v = ready({ replies: saveOk() });
+  v.draft.enabled = false;
+  v.accept(status({ profiles: [p[1], p[0], p[2]] }));
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+  await v.save();
+  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: false, profiles: [{ iccid: B }, { iccid: A }, { iccid: C }] }]);
+});
+
+test("M3: a field edit or a removal is not an order edit; each poll's order is the one sent", () => {
+  const p = status().profiles;
+  const v = ready();
+  v.setEnabled(C, true);
+  v.accept(status({ profiles: [p[2], p[0], p[1]] }));
+  assert.deepStrictEqual(H.toParams(v.draft).profiles.map((r) => r.iccid), [C, A, B]);
+  v.accept(status({ profiles: [p[1], p[2], p[0]] }));
+  assert.deepStrictEqual(H.toParams(v.draft).profiles, [{ iccid: B }, { iccid: C, enabled: true }, { iccid: A }]);
+  removeRow(v, A);
+  v.accept(status({ profiles: [p[0], p[2], p[1]] }));
+  assert.deepStrictEqual(v.draft.order, [C, B]);
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+});
+
+test("M3 (Sol ui:116): an added profile is appended to the router's latest order; a reorder elsewhere is no conflict", () => {
+  const p = status().profiles;
+  const v = ready();
+  v.add({ iccid: D, name: "New plan" });
+  v.accept(status({ profiles: [p[2], p[1], p[0]] }));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+  assert.deepStrictEqual(H.toParams(v.draft).profiles, [{ iccid: C }, { iccid: B }, { iccid: A }, { iccid: D, enabled: true }]);
+  // Once the owner reorders, the owner's order stays and a reorder elsewhere is a conflict (G1c).
+  v.move(D, -1);
+  assert.strictEqual(H.orderEdited(v.draft), true);
+  v.accept(status({ profiles: [p[0], p[1], p[2]] }));
+  assert.deepStrictEqual(v.draft.order, [C, B, D, A]);
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ field: "order" }]);
+});

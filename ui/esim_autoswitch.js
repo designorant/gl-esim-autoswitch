@@ -107,8 +107,9 @@ module.exports = (function () {
   };
 
   // A new status under an existing draft. A clean draft follows the router. A dirty one keeps the owner's edits; every
-  // setting the owner did not change follows the router; rows the router no longer has drop out and rows it gained are
-  // appended (set_config needs every configured ICCID).
+  // setting the owner did not change follows the router. An order the owner did not edit is the router's latest, less
+  // the removed rows, with the rows added here appended. An edited order keeps the owner's; rows the router no longer
+  // has drop out and rows it gained are appended (set_config needs every configured ICCID).
   H.rebase = function (d, s) {
     if (!H.usable(s)) return d;
     if (!d || !H.isDirty(d)) return H.makeDraft(s);
@@ -119,7 +120,8 @@ module.exports = (function () {
     Object.keys(out.added).forEach(function (k) { if (configured[k] || out.added[k].saved) delete out.added[k]; });
     Object.keys(out.removed).forEach(function (k) { if (!configured[k]) delete out.removed[k]; });
     out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
-    H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
+    if (H.orderEdited(d)) H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
+    else out.order = natural(out, H.order(s));
     Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
     GLOBALS.forEach(function (g) {
       var v = g.read(s);

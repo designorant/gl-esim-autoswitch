@@ -363,7 +363,7 @@ test("P8: inputs carry ids that their labels point at; switches and buttons have
   const tree = render(v);
   const ids = new Set(find(tree, (n) => ["el-input", "el-select", "gl-number-input"].includes(n.tag)).map((n) => n.data.attrs.id));
   const fors = find(tree, (n) => n.tag === "label").map((n) => n.data.attrs.for);
-  assert.deepStrictEqual([...ids].sort(), ["esa-mcc", "esa-repeat", "esa-reset", "esa-roaming", "esa-total"]);
+  assert.deepStrictEqual([...ids].sort(), ["esa-repeat", "esa-reset", "esa-roaming", "esa-total"]);
   for (const id of ids) assert.ok(fors.includes(id), id);
   for (const sw of find(tree, (n) => n.tag === "gl-switch")) {
     assert.ok(sw.data.attrs["aria-label"]);
@@ -397,13 +397,12 @@ test("Edit has no name field; the dialog says where names change; a closing dial
 });
 
 test("checkEdit refuses what the backend would refuse", () => {
-  const ok = { total_gb: "50", roaming_gb: "12.5", next_reset: "2027-01-06", repeat: "monthly", home_mcc: "234" };
+  const ok = { total_gb: "50", roaming_gb: "12.5", next_reset: "2027-01-06", repeat: "monthly" };
   assert.deepStrictEqual(H.checkEdit(ok), {});
   assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { roaming_gb: "60" })), { roaming_gb: "err_roaming" });
   assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { total_gb: "1e3" })), { total_gb: "err_gb" });
   assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { total_gb: "1.2345" })), { total_gb: "err_gb" });
   assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { next_reset: "2027-02-30" })), { next_reset: "err_date" });
-  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { home_mcc: "23" })), { home_mcc: "err_mcc" });
   assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { repeat: "" })), { repeat: "err_repeat" });
 });
 
@@ -443,7 +442,8 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const c of ["ord", "name", "state", "use", "reset", "sig", "on", "act"]) used.add("col_" + c);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
-    "now_using_home", "now_using_roaming", "saved", "usage_saved"]) used.add(k);
+    "now_using_home", "now_using_roaming", "saved", "usage_saved", "home_note_learned", "home_note_config",
+    "home_note_unknown"]) used.add(k);
   for (const k of used) lookup("esim_autoswitch." + k, {});
   const unused = Object.keys(EN.esim_autoswitch).filter((k) => !used.has(k));
   assert.deepStrictEqual(unused, []);
@@ -632,9 +632,6 @@ test("T3: help texts are tied to their fields; units are in the labels", () => {
   const v = ready();
   v.openEdit(A);
   let tree = render(v);
-  const mcc = find(tree, (n) => n.tag === "gl-number-input")[0];
-  assert.strictEqual(mcc.data.attrs["aria-describedby"], "esa-mcc-hint");
-  assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-mcc-hint")), /3 digits/);
   assert.match(text(find(tree, (n) => n.tag === "label" && n.data.attrs.for === "esa-total")), /\(GB\)/);
   v.closeDialog();
   v.openUsage(A);
@@ -651,7 +648,7 @@ test("T4: a field error is text under its field, tied by aria-describedby and ar
   const v = ready();
   v.openEdit(A);
   v.form.roaming_gb = "60";
-  v.form.home_mcc = "23";
+  v.form.next_reset = "2027-02-30";
   v.applyEdit();
   const tree = render(v);
   const roam = find(tree, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-roaming")[0];
@@ -659,12 +656,12 @@ test("T4: a field error is text under its field, tied by aria-describedby and ar
   assert.strictEqual(roam.data.attrs["aria-describedby"], "esa-roaming-err");
   assert.strictEqual(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-roaming-err")),
     "The roaming part cannot be more than the total.");
-  const mcc = find(tree, (n) => n.tag === "gl-number-input")[0];
-  assert.strictEqual(mcc.data.attrs["aria-describedby"], "esa-mcc-err esa-mcc-hint");
+  assert.strictEqual(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-reset")[0].data.attrs["aria-describedby"],
+    "esa-reset-err");
   assert.strictEqual(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-total")[0].data.attrs["aria-invalid"], "false");
   const summary = find(tree, (n) => n.data.attrs && n.data.attrs.role === "alert" && n.data.staticClass === "esa-dialog-tips");
   assert.strictEqual(summary.length, 1);
-  assert.match(text(summary), /roaming part.*3 digits/);
+  assert.match(text(summary), /roaming part.*real date/);
   v.closeDialog();
   v.openUsage(A);
   v.applyUsage();
@@ -989,4 +986,54 @@ test("focus rings: the page's own CSS styles keyboard focus with :focus-visible,
   assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
   assert.match(css, /\.esa-move-btn:focus-visible \.esa-move-ico\{outline:2px solid/);
   assert.match(css, /\.esa-menuitem:focus-visible\{outline:2px solid/);
+});
+
+// The status's home_mcc is the effective value (config or learned): sending it back would pin a learned code as a
+// config override. The page shows it read-only and never sends home_mcc.
+test("P1 home: the Edit dialog shows the home network read-only and no save payload has home_mcc, in every source case", () => {
+  const UK = { iso: "GB", name: "United Kingdom" };
+  const cases = [
+    { over: { home_mcc: "234", home_source: "learned", home_country: UK }, line: "Home network: United Kingdom",
+      note: "Read from the eSIM card. Data used on networks in other countries counts as roaming." },
+    { over: { home_mcc: "234", home_source: "config", home_country: UK }, line: "Home network: United Kingdom",
+      note: "Set in the config file." },
+    { over: { home_mcc: "214", home_source: "config", home_country: undefined }, line: "Home network: country code 214",
+      note: "Set in the config file." },
+    { over: { home_mcc: "999", home_source: "learned", home_country: undefined }, line: "Home network: country code 999",
+      note: "Read from the eSIM card. Data used on networks in other countries counts as roaming." },
+    { over: { home_mcc: undefined, home_source: "unknown", home_country: undefined }, line: "Home network: not known yet",
+      note: "Read from the eSIM card the first time this profile is active." }
+  ];
+  for (const c of cases) {
+    const s = status();
+    Object.assign(s.profiles[0], c.over);
+    const v = vm({ loading: false });
+    v.accept(s);
+    v.openEdit(A);
+    const dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+    assert.strictEqual(text(find(dlg, (n) => n.data.staticClass === "esa-home-line")).replace(/\s+/g, " "), c.line);
+    assert.strictEqual(text(find(dlg, (n) => n.data.staticClass === "esa-home-note")), c.note);
+    assert.strictEqual(find(dlg, (n) => n.tag === "gl-number-input" || (n.data.attrs || {}).id === "esa-mcc").length, 0);
+    assert.ok(!/\p{Regional_Indicator}/u.test(text(dlg)), "no flags");
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(v.form, "home_mcc"), false);
+    v.form.total_gb = "75";
+    v.form.home_mcc = "310"; // even a stray form value is never sent
+    v.applyEdit();
+    v.setEnabled(A, false);
+    const row = H.toParams(v.draft).profiles.find((r) => r.iccid === A);
+    assert.deepStrictEqual(row, { iccid: A, total_gb: 75, enabled: false }, JSON.stringify(c.over));
+  }
+  // An added card profile has no status row: not known yet, and its payload has no home_mcc either.
+  const v = ready();
+  v.add({ iccid: D, name: "New plan" });
+  v.openEdit(D);
+  assert.match(text(render(v)), /Home network: not known yet/);
+  v.form.total_gb = "5";
+  v.applyEdit();
+  assert.deepStrictEqual(H.toParams(v.draft).profiles.find((r) => r.iccid === D), { iccid: D, enabled: true, total_gb: 5 });
+  // toParams sends only the page's own fields, whatever a draft holds.
+  const d = H.makeDraft(status());
+  d.edits[A] = { home_mcc: "234", total_gb: "1" };
+  assert.deepStrictEqual(H.toParams(d).profiles[0], { iccid: A, total_gb: 1 });
+  assert.deepStrictEqual(H.homeView(undefined), { known: false, name: null, mcc: "", note: "home_note_unknown" });
 });

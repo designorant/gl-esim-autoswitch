@@ -3,7 +3,7 @@
 // eval()s it; the completion value of the file is the Vue 2 component. Stock bundles end the same way, with
 // `module.exports=<component>`. The runtime has no template compiler, so the page uses render functions.
 // Stock components used (registered by app.js): gl-title, gl-card, gl-button, gl-switch, gl-tips,
-// gl-number-input, gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
+// gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
 // el-input, el-select, el-option, el-tooltip. Values reach the panel's el-select wrapper only through attrs.
 // Layout: logic lives in the pure helpers H (exported as component.helpers for tests/ui, node --test). H.rowView
 // and H.headerView build view models; render.profileRow (a table row that stacks when narrow) and render.header
@@ -14,7 +14,9 @@ module.exports = (function () {
   var NS = "esim_autoswitch.";
   var POLL_MS = 10000;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  var FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat", "home_mcc", "enabled"];
+  // The fields the page edits and sends. Never home_mcc: the status gives the effective home country (config or
+  // learned), so the page shows it read-only and set_config keeps a config override because it is never sent.
+  var FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat", "enabled"];
   var GB_FIELDS = { total_gb: true, roaming_gb: true };
   var REPEATS = ["monthly", "30d", "none"];
 
@@ -90,8 +92,7 @@ module.exports = (function () {
   H.baseForm = function (p) {
     p = p || {};
     return { total_gb: H.limitInput(p.total_limit_bytes), roaming_gb: H.limitInput(p.roaming_limit_bytes),
-      next_reset: p.config_next_reset || "", repeat: p.repeat || "none", home_mcc: p.home_mcc || "",
-      enabled: p.enabled !== false };
+      next_reset: p.config_next_reset || "", repeat: p.repeat || "none", enabled: p.enabled !== false };
   };
 
   H.formFor = function (p, edits) { return Object.assign(H.baseForm(p), edits || {}); };
@@ -130,20 +131,19 @@ module.exports = (function () {
     else if (isGb(f.total_gb) && isGb(f.roaming_gb) && Number(f.roaming_gb) > Number(f.total_gb)) e.roaming_gb = "err_roaming";
     if (trim(f.next_reset) !== "" && !realDate(trim(f.next_reset))) e.next_reset = "err_date";
     if (REPEATS.indexOf(f.repeat) < 0) e.repeat = "err_repeat";
-    if (trim(f.home_mcc) !== "" && !/^\d{3}$/.test(trim(f.home_mcc))) e.home_mcc = "err_mcc";
     return e;
   };
 
   function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
 
-  // set_config's params: the order, `enabled`, and per row its ICCID plus only the fields changed here.
+  // set_config's params: the order, `enabled`, and per row its ICCID plus only the fields changed here (FIELDS only).
   H.toParams = function (d) {
     return {
       enabled: d.enabled === true,
       profiles: d.order.map(function (iccid) {
         var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
         if (a && !a.saved) row.enabled = true;
-        Object.keys(e).forEach(function (k) { row[k] = param(k, e[k]); });
+        Object.keys(e).forEach(function (k) { if (FIELDS.indexOf(k) >= 0) row[k] = param(k, e[k]); });
         return row;
       })
     };
@@ -277,6 +277,16 @@ module.exports = (function () {
     if (!b.progress) return { "aria-hidden": "true" };
     return { role: "progressbar", "aria-label": label, "aria-valuemin": b.progress.min, "aria-valuemax": b.progress.max,
       "aria-valuenow": b.progress.now, "aria-valuetext": valueText };
+  };
+
+  // The read-only home network of the Edit dialog: { known, name, mcc, note }. name is the country's name or null
+  // (then the page says "country code 234"); note is a translation key: where the value comes from.
+  H.homeView = function (p) {
+    p = p || {};
+    var mcc = /^\d{3}$/.test(String(p.home_mcc || "")) ? String(p.home_mcc) : "";
+    if (!mcc) return { known: false, name: null, mcc: "", note: "home_note_unknown" };
+    return { known: true, name: (p.home_country && p.home_country.name) || null, mcc: mcc,
+      note: p.home_source === "config" ? "home_note_config" : "home_note_learned" };
   };
 
   // A state badge: translation key, values, tone (success, warning, error, plain).
@@ -599,6 +609,11 @@ module.exports = (function () {
     W + ".esa-form .el-input__inner{height:40px;line-height:40px}",
     W + ".esa-field-err{color:" + INK("error") + ";font-size:13px;line-height:1.4;margin:4px 0 0}",
     W + ".esa-note{color:var(--text-weak);font-size:13px;line-height:1.5;padding:6px 10px}",
+    W + ".esa-home{padding:10px 10px 6px}",
+    W + ".esa-home p{margin:0}",
+    W + ".esa-home-line{color:var(--text-regular);font-size:14px;line-height:1.5}",
+    W + ".esa-home-line b{font-weight:700}",
+    W + ".esa-home-note{color:var(--text-weak);font-size:13px;line-height:1.5;margin-top:2px}",
     W + ".esa-note+.gl-tips,.esa-dialog-tips{margin:10px}",
     W + ".esa-btns{display:flex;justify-content:center;gap:12px;width:100%}",
     W + ".esa-btns .gl-btn{margin:0;min-width:124px;height:40px}",
@@ -855,7 +870,7 @@ module.exports = (function () {
       } }];
     };
     return { total_gb: rule("total_gb"), roaming_gb: rule("roaming_gb"), next_reset: rule("next_reset"),
-      repeat: rule("repeat"), home_mcc: rule("home_mcc") };
+      repeat: rule("repeat") };
   }
 
   // A refusal from the router stays on the page as a list until the next attempt, Discard or closing the dialog.
@@ -897,13 +912,9 @@ module.exports = (function () {
           h("el-select", { attrs: Object.assign({ id: "esa-repeat", value: f.repeat, placeholder: t("choose"),
             disabled: vm.saving }, H.fieldAria("esa-repeat", vm.formErrors.repeat)),
             on: { input: function (v) { vm.$set(f, "repeat", v); }, change: function (v) { vm.$set(f, "repeat", v); } } },
-            REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); }))),
-        render.formRow(h, vm, "esa-mcc", t("f_mcc"), "home_mcc",
-          h("gl-number-input", { attrs: Object.assign({ id: "esa-mcc", value: f.home_mcc, max: 999, outputType: "string",
-            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving }, H.fieldAria("esa-mcc", vm.formErrors.home_mcc, ["esa-mcc-hint"])),
-            on: { input: function (v) { vm.$set(f, "home_mcc", v == null ? "" : String(v)); } } }))
+            REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); })))
       ])]),
-      h("p", { staticClass: "esa-note", attrs: { id: "esa-mcc-hint" } }, t("mcc_hint")),
+      render.home(h, vm, H.homeView(vm.liveOf(vm.dialog.iccid))),
       h("p", { staticClass: "esa-note" }, t("name_hint")),
       render.formErrors(h, vm)
     ];
@@ -911,6 +922,14 @@ module.exports = (function () {
       render.button(h, t("cancel"), vm.closeDialog),
       render.button(h, t("apply"), vm.applyEdit, { type: "primary" })
     ]);
+  };
+
+  // The home network, read-only text (no field: the page never sends home_mcc). Hand-made: plain text in the dialog.
+  render.home = function (h, vm, hv) {
+    var t = vm.tr, line = !hv.known ? [t("home_unknown")]
+      : [t("home_line") + " ", h("b", hv.name || t("home_code", { mcc: hv.mcc }))];
+    return h("div", { staticClass: "esa-home" }, [h("p", { staticClass: "esa-home-line" }, line),
+      h("p", { staticClass: "esa-home-note" }, t(hv.note))]);
   };
 
   var USAGE_HINTS = ["esa-usage-now", "esa-usage-note"];

@@ -273,7 +273,10 @@ browser tab once to see the menu entry. The page shows:
 - A table of the profiles in switching order, under the name the card has now (rename it in the stock eSIM
   Management page; the page has no name field and never sends a name): its state, usage bars for the total
   and for roaming, the next reset, the last signal as bars and a word (the dBm figure in a tooltip), a **Use**
-  switch, and a "⋯" menu with **Edit** (limits, reset date, repeat, home country code) and **Set usage**.
+  switch, and a "⋯" menu with **Edit** (limits, reset date, repeat) and **Set usage**. Edit shows the
+  profile's home network read-only: the country the daemon learned from the card, or the config's `home_mcc`
+  override ("Set in the config file"), or "not known yet" before the profile was first active. The page never
+  sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
   and the new order is an unsaved change like any other.
 - The profiles on the card that the config does not list yet, each with **Add**.

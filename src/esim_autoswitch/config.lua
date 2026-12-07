@@ -4,11 +4,12 @@
 
 local dates = require("esim_autoswitch.dates")
 local util = require("esim_autoswitch.util")
+local parse = require("esim_autoswitch.config_parse")
 
 local M = {}
 
-local GB = 1e9
-local MAX_GB = 1e6 -- a larger limit is a typo, not a plan
+local show, get, parse_number, parse_bool = parse.show, parse.get, parse.number, parse.bool
+local limit_bytes, MAX_GB = parse.limit_bytes, parse.MAX_GB
 
 -- {option, default, min, max, clamp}. Every number must be finite and >= 0. Out of range: clamp set, the nearest
 -- bound; otherwise the default. Garbage always gets the default.
@@ -43,51 +44,6 @@ local MAIN_STRINGS = {
 }
 
 local REPEATS = { ["30d"] = true, monthly = true, none = true }
-
-local function show(v)
-  if type(v) == "string" then
-    return "'" .. v .. "'"
-  end
-  return type(v)
-end
-
--- The option's value, or nil when missing or empty.
-local function get(section, key)
-  local v = section[key]
-  if v == "" then
-    return nil
-  end
-  return v
-end
-
--- A plain non-negative decimal ("5", "0.5", ".5"). tonumber alone would also take "0x10", "1e3", " 5", "inf".
-local function parse_number(s)
-  if type(s) ~= "string" then
-    return nil
-  end
-  if not (s:match("^%d+$") or s:match("^%d*%.%d+$")) then
-    return nil
-  end
-  if s:sub(1, 1) == "." then
-    s = "0" .. s -- the router's Lua 5.1 (double int32 build) gives tonumber(".25") = nil
-  end
-  local n = tonumber(s)
-  if not n or n ~= n or n == math.huge then
-    return nil
-  end
-  return n
-end
-
--- "1" or "0". Anything else is nil.
-local function parse_bool(s)
-  if s == "1" then
-    return true
-  end
-  if s == "0" then
-    return false
-  end
-  return nil
-end
 
 local function validate_main(main, errors)
   local function err(key, value, what)
@@ -150,22 +106,6 @@ local function validate_main(main, errors)
   end
 
   return cfg
-end
-
--- A limit in GB (0-MAX_GB) as whole bytes. Missing: nil (no limit). Invalid: nil and false.
-local function limit_bytes(value)
-  if value == nil then
-    return nil, true
-  end
-  local n = parse_number(value)
-  if not n or n > MAX_GB then
-    return nil, false
-  end
-  local bytes = math.floor(n * GB + 0.5)
-  if bytes ~= bytes or bytes == math.huge then
-    return nil, false
-  end
-  return bytes, true
 end
 
 local function validate_profile(rp, where, errors)

@@ -9,6 +9,7 @@
 -- mtime or when they differ from the last ones logged.
 
 local config = require("esim_autoswitch.config")
+local util = require("esim_autoswitch.util")
 
 local M = {}
 
@@ -26,7 +27,7 @@ function M.apply(c, uciconf, note, now)
   if err ~= nil then
     c.cfg = c.cfg or config.unreadable()
     if not c.load_failed or new_mtime then
-      note({ at = now(), kind = "error", what = "config", message = tostring(err) })
+      note({ at = now(), kind = "error", what = "config", message = util.mask(err) })
     end
     c.load_failed = true
     return

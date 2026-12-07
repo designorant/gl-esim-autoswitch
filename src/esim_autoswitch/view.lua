@@ -9,15 +9,8 @@ local M = {}
 local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged" }
 local TIME = "%Y-%m-%d %H:%M:%S"
 
--- s with every ICCID-length digit run (18-22 digits) cut to "..." and its last 4 digits.
-function M.mask(s)
-  return (tostring(s):gsub("%d+", function(d)
-    if #d >= 18 and #d <= 22 then
-      return "..." .. d:sub(-4)
-    end
-    return nil
-  end))
-end
+-- s with every run of 12 or more digits cut to "..." and its last 4 digits (util.mask).
+M.mask = util.mask
 
 local function gb(bytes)
   return string.format("%.2f", (tonumber(bytes) or 0) / 1e9)
@@ -43,6 +36,18 @@ local function used_of(used, limit)
   return gb(used) .. " / " .. (limit and gb(limit) or "none")
 end
 
+-- The next scheduled reset, or "-". The engine resets only profiles with a config date; once it has taken that
+-- date over (cfg_next_reset), the state's date rules, and a spent one-time reset has none.
+local function next_reset(p, e)
+  if p.next_reset == nil then
+    return "-"
+  end
+  if e.cfg_next_reset == p.next_reset then
+    return e.next_reset or "-"
+  end
+  return p.next_reset
+end
+
 local function row(p, e, state, now)
   local flags = {}
   if state.active_iccid == p.iccid then
@@ -57,7 +62,7 @@ local function row(p, e, state, now)
   -- Masked before padding: a cut ICCID used as a name would be too short for the caller's mask.
   return pad(M.mask(p.name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
     .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
-    .. pad(e.next_reset or p.next_reset or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
+    .. pad(next_reset(p, e), 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
 -- status(cfg, state, now, date) -> lines. state may be nil (nothing saved yet). Callers mask the lines.

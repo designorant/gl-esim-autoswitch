@@ -2,6 +2,7 @@
 -- unreadable() -> cfg   the config to run on when none could be read: the defaults, switching off.
 -- validate(raw) -> cfg, errors. raw = {main = {...}, profiles = {{...}, ...}}, every value a string or missing.
 -- An empty string counts as missing. A bad value falls back as documented below and adds an error naming the option.
+-- Error messages never hold a run of 12 or more digits (util.mask): they reach the event log and the CLI.
 
 local dates = require("esim_autoswitch.dates")
 local util = require("esim_autoswitch.util")
@@ -200,6 +201,9 @@ function M.validate(raw)
     end
   end
 
+  for i, e in ipairs(errors) do
+    errors[i] = util.mask(e)
+  end
   return cfg, errors
 end
 

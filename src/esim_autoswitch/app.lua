@@ -3,6 +3,7 @@
 --     new_cursor (uci.cursor), sleep(seconds), warn(line), print(line)}
 
 local config = require("esim_autoswitch.config")
+local util = require("esim_autoswitch.util")
 local daemon = require("esim_autoswitch.daemon")
 local netdev = require("esim_autoswitch.io.netdev")
 local modem = require("esim_autoswitch.io.modem")
@@ -40,7 +41,7 @@ end
 function M.config(a)
   local raw, err = a.uciconf.load()
   if err ~= nil then
-    return config.unreadable(), { tostring(err) .. "; switching off" }
+    return config.unreadable(), { util.mask(err) .. "; switching off" }
   end
   return config.validate(raw)
 end

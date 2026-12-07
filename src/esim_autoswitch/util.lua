@@ -14,6 +14,16 @@ function M.deep_copy(v)
   return out
 end
 
+-- s with every run of 12 or more digits (an ICCID, an EID, any identifier) cut to "..." and its last 4 digits.
+function M.mask(s)
+  return (tostring(s):gsub("%d+", function(d)
+    if #d >= 12 then
+      return "..." .. d:sub(-4)
+    end
+    return nil
+  end))
+end
+
 -- 18-22 decimal digits, compared as a string.
 function M.valid_iccid(s)
   return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22

@@ -743,6 +743,62 @@ test("T5: announcements for stale and back, a switch, a drag, Discard and Save; 
   assert.match(v.announce, /^Saved\./);
 });
 
+test("T6: the stock GlDropdown is keyboard operable from outside: named trigger, menu roles, arrows, Escape, focus return", () => {
+  assert.strictEqual(H.menuIndex(2, 1, "ArrowDown"), 0);
+  assert.strictEqual(H.menuIndex(2, 0, "ArrowUp"), 1);
+  assert.strictEqual(H.menuIndex(3, 1, "Home"), 0);
+  assert.strictEqual(H.menuIndex(3, 1, "End"), 2);
+  assert.strictEqual(H.menuIndex(3, 1, "x"), -1);
+  const log = [], ticks = [];
+  const v = ready();
+  v.$nextTick = (fn) => ticks.push(fn);
+  const run = () => { while (ticks.length) ticks.shift()(); };
+  let tree = render(v);
+  const dd = find(tree, (n) => n.tag === "GlDropdown")[1];
+  const trigger = find(dd, (n) => n.tag === "button")[0];
+  assert.strictEqual(trigger.data.slot, "label");
+  assert.strictEqual(trigger.data.attrs["aria-haspopup"], "menu");
+  assert.strictEqual(trigger.data.attrs["aria-expanded"], "false");
+  assert.strictEqual(find(dd, (n) => (n.data.attrs || {}).role === "menu")[0].data.attrs["aria-label"], "Actions for Backup");
+  const items = find(dd, (n) => (n.data.attrs || {}).role === "menuitem");
+  assert.deepStrictEqual(items.map((n) => [text(n), n.data.attrs.tabindex, n.data.attrs["aria-disabled"]]),
+    [["Move up", -1, "false"], ["Move down", -1, "false"]]);
+  const calls = [];
+  let clicked = 0;
+  v.$refs = { ["esa-dd-" + B]: { doShow: () => calls.push("show"), doClose: () => calls.push("close"), $el: { contains: () => false } },
+    ["esa-mi-" + B + "-0"]: fakeEl("up", log, { click: () => clicked++ }), ["esa-mi-" + B + "-1"]: fakeEl("down", log),
+    [H.rowRefs(B).actions]: fakeEl("trigger", log), ["esa-menu-" + B]: { contains: (x) => x && (x.name === "up" || x.name === "down") } };
+  const key = (k) => ({ key: k, preventDefault() { this.prevented = true; } });
+  trigger.data.on.keydown(key("ArrowDown"));
+  assert.deepStrictEqual(calls, ["show"]);
+  find(tree, (n) => n.tag === "GlDropdown")[1].data.on.show();
+  run();
+  assert.strictEqual(v.menuFor, B);
+  assert.strictEqual(find(find(render(v), (n) => n.tag === "GlDropdown")[1], (n) => n.tag === "button")[0].data.attrs["aria-expanded"], "true");
+  assert.deepStrictEqual(log, ["up"]);
+  items[0].data.on.keydown(key("ArrowDown"));
+  items[1].data.on.keydown(key("ArrowDown"));
+  assert.deepStrictEqual(log, ["up", "down", "up"]);
+  items[0].data.on.keydown(key("Enter"));
+  assert.strictEqual(clicked, 1);
+  const esc = key("Escape");
+  items[1].data.on.keydown(esc);
+  assert.ok(esc.prevented);
+  assert.deepStrictEqual(calls, ["show", "close"]);
+  global.document = { activeElement: v.$refs["esa-mi-" + B + "-1"], body: {} };
+  dd.data.on.close();
+  run();
+  assert.strictEqual(v.menuFor, null);
+  assert.strictEqual(log[log.length - 1], "trigger");
+  global.document = { activeElement: { name: "elsewhere" }, body: {} };
+  dd.data.on.show();
+  run();
+  dd.data.on.close();
+  run();
+  delete global.document;
+  assert.notStrictEqual(log[log.length - 1], "trigger");
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

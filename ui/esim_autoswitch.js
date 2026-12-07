@@ -368,6 +368,16 @@ module.exports = (function () {
     return -1;
   };
 
+  // A menu's next item for a key, wrapping (ArrowDown, ArrowUp, Home, End), or -1 for any other key.
+  H.menuIndex = function (n, idx, key) {
+    if (n < 1) return -1;
+    if (key === "ArrowDown") return (idx + 1) % n;
+    if (key === "ArrowUp") return (idx - 1 + n) % n;
+    if (key === "Home") return 0;
+    if (key === "End") return n - 1;
+    return -1;
+  };
+
   // The refs (Vue only, never in the DOM) of the controls that open a row's dialogs; focus returns to them on close.
   H.rowRefs = function (iccid) { return { edit: "esa-edit-" + iccid, usage: "esa-usage-" + iccid, actions: "esa-more-" + iccid }; };
 
@@ -454,6 +464,8 @@ module.exports = (function () {
       "border:0;border-radius:5px;background:none;color:var(--icon);cursor:pointer;font:inherit}",
     W + ".esa-more-btn:hover,.esa-more-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
     W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
+    // The dropdown's popper is appended to <body>, outside the wrapper.
+    ".gl-dropdown-wrapper .esa-menuitem:focus{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
     W + ".esa-pos{flex:0 0 28px;height:28px;border-radius:50%;background:var(--background-badge);color:var(--text-badge);" +
       "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
@@ -617,17 +629,25 @@ module.exports = (function () {
       } } });
   };
 
-  // The pointer path without dragging (WCAG 2.2 SC 2.5.7): Move up / Move down in the stock dropdown.
+  // The pointer path without dragging (WCAG 2.2 SC 2.5.7): Move up / Move down in the stock GlDropdown, made keyboard
+  // operable from outside it: our native button is its reference (Enter/Space click it, the popover toggles), our
+  // menuitems sit inside its items (a click bubbles to the item's own handler), and the page moves focus in and out.
   render.moreMenu = function (h, vm, rv) {
-    var t = vm.tr, locked = vm.saving;
-    return h("GlDropdown", { staticClass: "esa-more", attrs: { disabled: locked } }, [
+    var t = vm.tr, locked = vm.saving, k = rv.iccid, open = vm.menuFor === k;
+    var name = t(rv.labels.actions.key, rv.labels.actions.values);
+    var items = [{ key: "move_up", by: -1, off: rv.position === 1 }, { key: "move_down", by: 1, off: rv.position === rv.count }];
+    return h("GlDropdown", { staticClass: "esa-more", ref: "esa-dd-" + k, attrs: { disabled: locked },
+      on: { show: function () { vm.menuShown(k); }, close: function () { vm.menuClosed(k); } } }, [
       h("button", { slot: "label", ref: rv.refs.actions, staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
-        "aria-label": t(rv.labels.actions.key, rv.labels.actions.values) } },
+        "aria-label": name, "aria-haspopup": "menu", "aria-expanded": open ? "true" : "false" },
+        on: { keydown: function (ev) { vm.menuTriggerKey(ev, k); } } },
         [h("span", { staticClass: "iconfont icon-action", attrs: { "aria-hidden": "true" } })]),
-      h("GlDropdownItem", { attrs: { disabled: rv.position === 1 }, on: { click: function () { vm.move(rv.iccid, -1); } } },
-        t("move_up")),
-      h("GlDropdownItem", { attrs: { disabled: rv.position === rv.count }, on: { click: function () { vm.move(rv.iccid, 1); } } },
-        t("move_down"))
+      h("div", { ref: "esa-menu-" + k, attrs: { role: "menu", "aria-label": name } }, items.map(function (it, i) {
+        return h("GlDropdownItem", { key: it.key, attrs: { disabled: it.off }, on: { click: function () { vm.move(k, it.by); } } }, [
+          h("div", { ref: "esa-mi-" + k + "-" + i, staticClass: "esa-menuitem", attrs: { role: "menuitem", tabindex: -1,
+            "aria-disabled": it.off ? "true" : "false" }, on: { keydown: function (ev) { vm.menuItemKey(ev, k, i, items.length); } } },
+            t(it.key))]);
+      }))
     ]);
   };
 
@@ -836,7 +856,7 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null, refused: null, watched: null };
+        announce: "", opener: null, refused: null, watched: null, menuFor: null };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -976,6 +996,50 @@ module.exports = (function () {
           var r = keys[i] && refs[keys[i]], el = r && (r.$el || r);
           if (el && el.focus && !el.disabled) { el.focus(); return; }
         }
+      },
+      // The row actions menu (GlDropdown). Opening moves focus to its first item; closing returns it to the trigger
+      // unless the person already moved focus elsewhere (a click outside).
+      refEl: function (name) { var r = (this.$refs || {})[name]; return r ? r.$el || r : null; },
+      menuShown: function (k) {
+        var vm = this;
+        vm.menuFor = k;
+        vm.$nextTick(function () { var el = vm.refEl("esa-mi-" + k + "-0"); if (el) el.focus(); });
+      },
+      menuClosed: function (k) {
+        var vm = this;
+        if (vm.menuFor === k) vm.menuFor = null;
+        vm.$nextTick(function () {
+          var a = typeof document !== "undefined" ? document.activeElement : null;
+          var dd = vm.refEl("esa-dd-" + k), menu = vm.refEl("esa-menu-" + k);
+          var lost = !a || a === document.body || (dd && dd.contains && dd.contains(a)) || (menu && menu.contains && menu.contains(a));
+          var btn = vm.refEl(H.rowRefs(k).actions);
+          if (lost && btn && !btn.disabled) btn.focus();
+        });
+      },
+      menuTriggerKey: function (ev, k) {
+        if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+        ev.preventDefault();
+        var dd = (this.$refs || {})["esa-dd-" + k];
+        if (dd && dd.doShow) dd.doShow();
+      },
+      menuItemKey: function (ev, k, i, n) {
+        var dd = (this.$refs || {})["esa-dd-" + k];
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          var el = this.refEl("esa-mi-" + k + "-" + i);
+          if (el && el.click) el.click();
+          return;
+        }
+        if (ev.key === "Escape" || ev.key === "Tab") {
+          ev.preventDefault();
+          if (dd && dd.doClose) dd.doClose();
+          return;
+        }
+        var next = H.menuIndex(n, i, ev.key);
+        if (next < 0) return;
+        ev.preventDefault();
+        var to = this.refEl("esa-mi-" + k + "-" + next);
+        if (to) to.focus();
       },
       // Tab and Shift+Tab stay inside the open dialog.
       dialogKey: function (ev, kind) {

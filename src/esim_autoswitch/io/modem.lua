@@ -1,8 +1,8 @@
 -- Modem readings over AT: registration (spec rule 5, 8), serving MCC (rule 8) and signal (Decisions: signal).
 -- Every command goes through `gl_modem -B <bus> AT '<command>'`. The reply is lines; the payload line starts with
 -- the command's "+XXX:" prefix. A reply without that line yields nil. The payload line is the evidence (gl_modem's
--- own exit codes are unverified), except that a run with no exit code (the shell did not finish) or one killed by a
--- signal (128 and up: the timeout's SIGKILL) is discarded: its output may be cut short.
+-- own exit codes are unverified), except that a run with no exit code (the shell did not finish) or 137 (killed by
+-- the timeout's SIGKILL) is discarded: its output may be cut short.
 -- M.new({run}) -> {registration, mcc, signal}; each takes the modem bus (cfg.bus), which must match ^[%x:.]+$.
 --   registration(bus) -> "home" | "roaming" | "none" | "limited" | nil   none and limited need both CEREG and
 --                        C5GREG answered
@@ -125,7 +125,7 @@ function M.new(deps)
       return nil
     end
     local r = run("gl_modem -B " .. exec.shquote(bus) .. " AT " .. exec.shquote(command), AT_TIMEOUT_S)
-    if type(r) ~= "table" or type(r.rc) ~= "number" or r.rc >= 128 then
+    if type(r) ~= "table" or type(r.rc) ~= "number" or r.rc == 137 then
       return nil
     end
     return M.payload(r.out, prefix)

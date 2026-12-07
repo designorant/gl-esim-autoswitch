@@ -86,6 +86,8 @@ return {
     t.eq(m.registration(BUS), nil, "no exit code: the shell did not finish")
     m = with({ cereg = { rc = 1, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
     t.eq(m.registration(BUS), "none", "an ordinary exit code is not evidence either way")
+    m = with({ cereg = { rc = 255, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), "none", "gl_modem's own codes are unverified: only the timeout's kill discards")
   end,
 
   ["registration: limited on either, with neither registered, is limited; one unanswered is unknown"] = function(t)

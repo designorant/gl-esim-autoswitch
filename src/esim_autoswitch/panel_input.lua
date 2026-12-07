@@ -7,6 +7,10 @@
 --   an absent one is left out, and the writer keeps its stored value. Only iccid is required in a profile. A sent option comes
 --   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
 --   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
+--   partial (optional boolean): profiles may be left out and lists only the profiles to change or add (the writer
+--   leaves the rest and the stored order alone). order (optional): a JSON array of distinct ICCIDs, the complete
+--   wanted order (the writer checks it names exactly the stored ICCIDs after the adds and removes). The result
+--   adds partial (true, or nil) and order (nil when not sent).
 -- usage(params) -> {iccid, total_bytes?, roaming_bytes?} | nil, errors. params: {iccid, total_gb?, roaming_gb?},
 --   at least one of the two. A counter left out is not in the result: the daemon keeps it as counted.
 -- Error texts never hold a run of 12 or more digits (util.mask): profiles are named by position.
@@ -129,8 +133,13 @@ function M.config(params)
   elseif leave ~= nil then
     errors[#errors + 1] = "leave_seed must be true or false (or 1 or 0)"
   end
+  if params.partial ~= nil and type(params.partial) ~= "boolean" then
+    errors[#errors + 1] = "partial must be true or false"
+  end
   local list = params.profiles
-  if not M.is_list(list) then
+  if list == nil and params.partial == true then
+    list = {}
+  elseif not M.is_list(list) then
     list = nil
     errors[#errors + 1] = "profiles must be a list"
   elseif #list > M.MAX_PROFILES then
@@ -149,10 +158,31 @@ function M.config(params)
     profiles[i] = out
   end
   local remove = M.removals(params.remove, seen, errors)
+  local order = M.order(params.order, errors)
   if #errors > 0 then
     return nil, errors
   end
-  return { enabled = params.enabled, leave_seed = leave, profiles = profiles, remove = remove }
+  return { enabled = params.enabled, leave_seed = leave, profiles = profiles, remove = remove,
+    partial = params.partial == true or nil, order = order }
+end
+
+-- The checked order list (distinct valid ICCIDs), or nil when none was sent.
+function M.order(list, errors)
+  if list == nil then
+    return nil
+  end
+  if not M.is_list(list) or #list > M.MAX_PROFILES then
+    errors[#errors + 1] = "order must be a list of ICCIDs"
+    return nil
+  end
+  local seen = {}
+  for i, iccid in ipairs(list) do
+    if not util.valid_iccid(iccid) or seen[iccid] then
+      errors[#errors + 1] = "order " .. i .. ": not a valid ICCID, or repeated"
+    end
+    seen[iccid] = true
+  end
+  return list
 end
 
 -- The checked remove list (an array of ICCIDs), or nil when none was sent. kept: iccid -> position in profiles.

@@ -1,0 +1,112 @@
+-- set_config with partial: true (the page's auto-save: one small request per action) and the order array.
+-- Profiles not listed, and the stored order, are untouched; a listed new ICCID goes at the end; order must name
+-- exactly the stored ICCIDs after this request's adds and removes.
+local panel = require("esim_autoswitch.panel")
+local P = require("panel_fixtures")
+local F, C = P.F, P.C
+
+local D = "89000000000000000044"
+local STALE = "The list changed on the router. Reload and try again."
+
+-- Four stored profiles A, B, C, D in that order, each with a few options.
+local function four()
+  local function sec(i, iccid, name)
+    return { [".type"] = "profile", [".index"] = i, iccid = iccid, name = name, total_gb = "10", ["repeat"] = "none" }
+  end
+  return { main = { [".type"] = "main", [".index"] = 0, enabled = "1" }, a = sec(1, F.A, "Alpha"),
+    b = sec(2, F.B, "Beta"), c = sec(3, F.C, "Gamma"), d = sec(4, D, "Delta") }
+end
+
+local function order(sections)
+  local list = {}
+  for _, s in pairs(sections) do
+    if s[".type"] == "profile" then
+      list[#list + 1] = s
+    end
+  end
+  table.sort(list, function(x, y) return x[".index"] < y[".index"] end)
+  local out = {}
+  for i, s in ipairs(list) do
+    out[i] = s.iccid
+  end
+  return out
+end
+
+local function router()
+  return P.router({}, nil, { sections = four() })
+end
+
+return {
+  ["partial: one option of one profile changes; the other three sections are byte-identical"] = function(t)
+    local p, cur = router()
+    t.eq(panel.set_config(p, { partial = true, profiles = { { iccid = F.B, total_gb = 20 } } }), { ok = true })
+    local before = four()
+    t.eq(cur.committed.b.total_gb, "20")
+    t.eq({ cur.committed.a, cur.committed.c, cur.committed.d }, { before.a, before.c, before.d })
+    t.eq(cur.committed.b.name, "Beta", "options not sent are kept")
+  end,
+
+  ["partial: a global alone, with no profiles key"] = function(t)
+    local p, cur = router()
+    t.eq(panel.set_config(p, { partial = true, enabled = false }), { ok = true })
+    t.eq(cur.committed.main.enabled, "0")
+    t.eq(order(cur.committed), { F.A, F.B, F.C, D })
+  end,
+
+  ["partial: a new ICCID is added at the end"] = function(t)
+    local p, cur = router()
+    local E = "89000000000000000055"
+    t.eq(panel.set_config(p, { partial = true, profiles = { { iccid = E, name = "Echo" } } }), { ok = true })
+    t.eq(order(cur.committed), { F.A, F.B, F.C, D, E })
+  end,
+
+  ["partial: remove one; the rest keep their order"] = function(t)
+    local p, cur = router()
+    t.eq(panel.set_config(p, { partial = true, remove = { F.B } }), { ok = true })
+    t.eq(order(cur.committed), { F.A, F.C, D })
+  end,
+
+  ["order alone reorders; nothing else changes"] = function(t)
+    local p, cur = router()
+    t.eq(panel.set_config(p, { partial = true, order = { D, F.A, F.C, F.B } }), { ok = true })
+    t.eq(order(cur.committed), { D, F.A, F.C, F.B })
+    t.eq(cur.committed.a.name, "Alpha")
+  end,
+
+  ["a stale order (missing an ICCID added elsewhere) is refused and nothing is written"] = function(t)
+    local p, cur = router()
+    local r = panel.set_config(p, { partial = true, order = { F.B, F.A, F.C } })
+    t.eq(r, { ok = false, errors = { STALE } })
+    t.eq(cur.committed, nil, "no commit")
+    local r2 = panel.set_config(p, { partial = true, profiles = { { iccid = "89000000000000000055" } },
+      order = { D, F.C, F.B, F.A } })
+    t.eq(r2, { ok = false, errors = { STALE } }, "the order must name the profile this request adds")
+  end,
+
+  ["partial with an unknown option is refused; a request that changes nothing is a successful no-op"] = function(t)
+    local p, cur = router()
+    local r = panel.set_config(p, { partial = true, profiles = { { iccid = F.A, colour = "red" } } })
+    t.eq(r.ok, false)
+    t.eq(cur.committed, nil)
+    t.eq(panel.set_config(p, { partial = true }), { ok = true })
+    t.eq(cur.committed, four(), "nothing changed")
+  end,
+
+  ["without partial, a list that drops a stored ICCID is still refused; order applies there too"] = function(t)
+    local p, cur = router()
+    local r = panel.set_config(p, { profiles = { { iccid = F.A }, { iccid = F.B }, { iccid = F.C } } })
+    t.eq(r.ok, false)
+    t.eq(cur.committed, nil)
+    local all = { { iccid = F.A }, { iccid = F.B }, { iccid = F.C }, { iccid = D } }
+    t.eq(panel.set_config(p, { profiles = all, order = { F.C, F.A, D, F.B } }), { ok = true })
+    t.eq(order(cur.committed), { F.C, F.A, D, F.B })
+    t.eq(panel.set_config(p, { profiles = all, order = { F.A } }), { ok = false, errors = { STALE } })
+  end,
+
+  ["partial and order must be the right types"] = function(t)
+    local p = router()
+    t.eq(panel.set_config(p, { partial = "yes" }).ok, false)
+    t.eq(panel.set_config(p, { partial = true, order = { "12" } }).ok, false)
+    t.eq(panel.set_config(p, { partial = true, order = { F.A, F.A, F.B, F.C, D } }).ok, false)
+  end,
+}

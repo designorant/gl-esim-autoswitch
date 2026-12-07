@@ -9,6 +9,10 @@
 -- those sections go in the same commit. A list that leaves out any other configured ICCID, or is empty while the
 -- config has profiles not removed, is refused. The daemon keeps a removed profile's usage in its state, so adding
 -- it again shows that usage.
+-- partial (panel_input): profiles lists only the profiles to change or add. A listed stored ICCID gets the sent
+-- options; a new one goes at the end; the others and the stored order are left as they are, and the "drops a
+-- stored ICCID" refusal does not apply. order (with or without partial): the complete wanted order; it must name
+-- exactly the stored ICCIDs after this request's adds and removes, else the request is refused as STALE.
 
 local util = require("esim_autoswitch.util")
 local config = require("esim_autoswitch.config")
@@ -20,8 +24,55 @@ local M = {}
 local PKG = uciconf.PACKAGE
 local KEYS = { "name", "enabled", "total_gb", "roaming_gb", "home_mcc", "next_reset", "repeat" }
 
+M.STALE = "The list changed on the router. Reload and try again."
+
 local function fail(errors)
   return { ok = false, errors = errors }
+end
+
+-- The profiles after the request, in order: {iccid, sent (the request's profile, or {} when not listed)}...
+-- current: the stored option tables in file order; removing: iccid -> true. -> list | nil, errors.
+function M.sequence(req, current, removing)
+  local listed, out = {}, {}
+  for _, rp in ipairs(req.profiles) do
+    listed[rp.iccid] = rp
+  end
+  if req.partial then
+    local stored = {}
+    for _, o in ipairs(current) do
+      stored[o.iccid] = true
+      if not removing[o.iccid] then
+        out[#out + 1] = { iccid = o.iccid, sent = listed[o.iccid] or {} }
+      end
+    end
+    for _, rp in ipairs(req.profiles) do
+      if not stored[rp.iccid] then
+        out[#out + 1] = { iccid = rp.iccid, sent = rp }
+      end
+    end
+  else
+    for _, rp in ipairs(req.profiles) do
+      out[#out + 1] = { iccid = rp.iccid, sent = rp }
+    end
+  end
+  if req.order == nil then
+    return out
+  end
+  local at = {}
+  for _, e in ipairs(out) do
+    at[e.iccid] = e
+  end
+  local sorted = {}
+  for i, iccid in ipairs(req.order) do
+    sorted[i] = at[iccid]
+    if not at[iccid] then
+      return nil, { M.STALE }
+    end
+  end
+  if #sorted ~= #out then
+    return nil, { M.STALE }
+  end
+  return sorted
 end
 
 -- Refusals for a request that would drop a configured profile it does not remove. current: the stored option
@@ -64,25 +115,29 @@ function M.plan(all, req)
     by[o.iccid] = { section = s.name, options = o }
     current[i] = o
   end
-  local removed = {}
+  local removed, removing = {}, {}
   for _, iccid in ipairs(req.remove or {}) do
     if not by[iccid] then
       return nil, { "cannot remove profile ..." .. iccid:sub(-4) .. ": it is not in the config" }
     end
-    removed[#removed + 1] = by[iccid].section
+    removed[#removed + 1], removing[iccid] = by[iccid].section, true
   end
-  local gone = M.dropped(current, req.profiles, req.remove)
+  local gone = req.partial and {} or M.dropped(current, req.profiles, req.remove)
   if #gone > 0 then
     return nil, gone
+  end
+  local seq, stale = M.sequence(req, current, removing)
+  if not seq then
+    return nil, stale
   end
   local main = uciconf.options(mains[1].section)
   local enabled = req.enabled ~= nil and (req.enabled and "1" or "0") or nil
   main.enabled = enabled or main.enabled
   main.leave_seed = req.leave_seed or main.leave_seed
   local rows, merged = {}, {}
-  for i, rp in ipairs(req.profiles) do
-    local old = by[rp.iccid]
-    local opts = util.deep_copy(old and old.options or { iccid = rp.iccid })
+  for i, e in ipairs(seq) do
+    local rp, old = e.sent, by[e.iccid]
+    local opts = util.deep_copy(old and old.options or { iccid = e.iccid })
     for _, k in ipairs(KEYS) do
       if rp[k] == "" then
         opts[k] = nil
@@ -91,7 +146,7 @@ function M.plan(all, req)
       end
     end
     merged[i] = opts
-    rows[i] = { section = old and old.section, stored = old and old.options or {}, sent = rp }
+    rows[i] = { section = old and old.section, stored = old and old.options or {}, sent = rp, iccid = e.iccid }
   end
   local count = 0
   for _ in pairs(all) do
@@ -123,7 +178,7 @@ local function write(cursor, plan)
     local sec = row.section
     if not sec then
       sec = cursor:add(PKG, "profile")
-      if not sec or not cursor:set(PKG, sec, "iccid", row.sent.iccid) then
+      if not sec or not cursor:set(PKG, sec, "iccid", row.iccid) then
         return false
       end
     end

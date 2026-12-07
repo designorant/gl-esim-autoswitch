@@ -7,8 +7,8 @@
     logged-in admin session, or a request from the router itself. The logic is in esim_autoswitch.panel; this
     file only wires the router's real I/O into it. Only rearm_seed runs a command: the CLI, with an argument list
     built from the validated attempt_id alone (esim_autoswitch.rearm), so this module never needs nixio.
-    Methods: get_status {}, set_config {enabled?, leave_seed?, profiles, remove?}, set_usage {iccid, total_gb?,
-    roaming_gb?}, rearm_seed {attempt_id}.
+    Methods: get_status {}, set_config {enabled?, leave_seed?, profiles (optional with partial), remove?, partial?,
+    order?}, set_usage {iccid, total_gb?, roaming_gb?}, rearm_seed {attempt_id}.
 --]]
 
 local M = {}

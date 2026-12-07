@@ -5,6 +5,9 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
+-- The registration readings io/modem gives (state.network_reg keeps the last one).
+M.REGS = { home = true, roaming = true, none = true, limited = true }
+
 M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
 local ALERTS = M.ALERTS
 
@@ -90,6 +93,9 @@ function M.normalize(state)
   end
   if not util.valid_mcc(s.network_mcc) then
     s.network_mcc = nil
+  end
+  if not M.REGS[s.network_reg] then
+    s.network_reg = nil
   end
   if type(s.last_tick_at) ~= "number" then
     s.last_tick_at = nil

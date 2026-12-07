@@ -228,6 +228,7 @@ function M.tick(cfg, prev, obs)
   end
   flush(ctx)
   s.network_mcc = util.valid_mcc(obs.mcc) and obs.mcc or nil -- the serving network, for status; no save of its own
+  s.network_reg = state.REGS[obs.reg] and obs.reg or nil -- its registration, for the countdown (countdown.lua)
   s.last_tick_at = obs.now
   return s, ctx.actions
 end

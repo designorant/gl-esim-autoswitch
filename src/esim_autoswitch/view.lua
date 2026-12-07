@@ -8,6 +8,7 @@ local policy = require("esim_autoswitch.policy")
 local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
+local countdown = require("esim_autoswitch.countdown")
 
 local M = {}
 
@@ -78,20 +79,21 @@ local function row(p, e, state, now, name)
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
--- seed_line(cfg, state, label, date, name_of, now, mono_now) -> the status line while the card is on an
--- unconfigured setup profile (card.kind "seed"; label: its card name or nil). state as status() takes it. The
--- switch time comes from seed.switch_at (the monotonic due time; mono_now: /proc/uptime); without it the line
--- names the wait instead.
-function M.seed_line(cfg, state, label, date, name_of, now, mono_now)
+-- seed_line(cfg, state, label, date, name_of, now, mono_now, list) -> the status line while the card is on an
+-- unconfigured setup profile (card.kind "seed"; label: its card name or nil). state as status() takes it; list: the
+-- fresh card list. The target and switch time come from countdown.of, as on the admin page (mono_now:
+-- /proc/uptime); without a switch time the line names the wait instead.
+function M.seed_line(cfg, state, label, date, name_of, now, mono_now, list)
   local sd = type(state) == "table" and type(state.seed) == "table" and state.seed or {}
   local head = "Seed Profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
   if latch.used(sd) then
     return head .. "one recovery attempt used; run `esim-autoswitchd rearm` to allow another."
   elseif not (cfg.enabled and cfg.leave_seed) then
     return head .. "left alone (leave_seed is 0 or switching is off)."
-  elseif type(sd.dead_since) == "number" and sd.target then
-    local at = seed.switch_at(cfg, sd, now, mono_now)
-    return head .. "no mobile connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(sd.target)
+  end
+  local target, at = countdown.of(cfg, state, list, now, mono_now)
+  if target then
+    return head .. "no mobile connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(target)
       .. (at and (" at " .. when(date, at)) or (" after " .. seed.minutes(cfg) .. " minutes without a mobile connection"))
       .. "."
   elseif type(sd.dead_since) == "number" then

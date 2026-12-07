@@ -10,7 +10,8 @@
 --   stock_cap or no_interface alert, a blown hourly fuse, the first tick ever, a gap since the previous tick of more
 --   than 3 ticks, or time going backwards. daemon.restarted drops it too. While it runs, state.seed.target names the
 --   first eligible profile (policy.pick_target), for the admin page. Sets ctx.seed_due when it has run for
---   outage_minutes (10 when that is 0: never at once). Raises seed_stuck while the card is on a setup profile, no
+--   outage_minutes (10 when that is 0: never at once). Logs seed_active once per episode, whatever the settings.
+--   Raises seed_stuck while the card is on a setup profile, no
 --   switch is pending and the latch is set.
 -- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
 --   timer is due, the latch is clear). latch(ctx, seed, target): one attempt per rearm, set before the switch
@@ -62,6 +63,17 @@ local function eligible(ctx)
     and type(last) == "number" and now >= last and now - last <= 3 * (cfg.tick_s or 30)
 end
 
+-- Logs seed_active once per episode: the first tick on a setup profile (by ICCID); a known other kind ends it.
+local function episode(ctx, iccid)
+  local sd = ctx.s.seed
+  if ctx.kind == "seed" and sd.episode ~= iccid then
+    sd.episode = iccid
+    tick.log(ctx, "seed_active", { iccid = iccid, label = ctx.kind_row.name })
+  elseif ctx.kind ~= "seed" and ctx.kind ~= "unknown" then
+    sd.episode = nil
+  end
+end
+
 function M.track(ctx)
   local sd, now = ctx.s.seed, ctx.obs.now
   local iccid = ctx.kind_row and ctx.kind_row.iccid
@@ -74,6 +86,7 @@ function M.track(ctx)
     sd.target = policy.pick_target(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, iccid)
   end
   ctx.seed_due = sd.dead_since ~= nil and now - sd.dead_since >= M.minutes(ctx.cfg) * 60
+  episode(ctx, iccid)
   if ctx.kind ~= "unknown" then
     tick.alert(ctx, "seed_stuck", ctx.kind == "seed" and sd.recovery_used ~= nil and ctx.s.switch == nil
       and not ctx.switching_at_start)

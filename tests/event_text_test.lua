@@ -69,4 +69,17 @@ return {
     t.eq(text({ kind = "error", what = "save", message = "path " .. F.C }), "Problem saving usage to flash: path ...0033")
     t.eq(text({ kind = "switch_done", seconds = 1 }), "Switched from an unknown profile to an unknown profile in 1 s.")
   end,
+
+  ["the setup-profile events read from their real cause and minutes"] = function(t)
+    t.eq(text({ kind = "seed_active", iccid = F.SEED, label = "Data used up" }),
+      "The card is on its setup profile (Data used up). No data plan is active.")
+    t.eq(text({ kind = "seed_active", iccid = F.SEED }), "The card is on its setup profile (...0000). No data plan is active.")
+    t.eq(text({ kind = "switch_start", from = F.SEED, to = F.A, reason = "seed", minutes = 15 }),
+      "Setup profile had no connection for 15 minutes: switching to Alpha.")
+    t.eq(text({ kind = "alert", alert = "seed_stuck" }), "The card went back to its setup profile after a recovery "
+      .. "attempt. Automatic recovery is stopped until you rearm it.")
+    t.eq(text({ kind = "rearm" }), "Setup-profile recovery rearmed.")
+    t.eq(text({ kind = "rearm", refused = "switch" }),
+      "Setup-profile recovery was not rearmed: a switch was in progress.")
+  end,
 }

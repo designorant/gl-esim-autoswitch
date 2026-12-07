@@ -1,7 +1,7 @@
 -- One event in plain words, for people: the CLI's `log` and the admin page. Pure: reads only its arguments.
 -- text(e, name_of) -> string, masked (util.mask: no run of 12 or more digits). name_of(iccid) -> the profile's name
 -- (card.namer). Covers every kind the daemon logs: switch_start, switch_done, switch_failed, switch_abandoned,
--- adopted, reset, adjust, alert, outage, error, config, state, dry_run. Any other kind reads as "<kind> event".
+-- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm. Any other kind reads as "<kind> event".
 
 local util = require("esim_autoswitch.util")
 
@@ -29,6 +29,15 @@ M.ALERTS = {
   stock_cap = "The firmware's own data limit is on for this SIM: it may cut data before this service switches.",
   unmanaged = "The active profile is not in the settings: it is counted but never switched away from.",
   no_interface = "The cellular interface was not found: nothing is counted.",
+  seed_stuck = "The card went back to its setup profile after a recovery attempt. Automatic recovery is stopped "
+    .. "until you rearm it.",
+}
+
+-- Why a rearm request was not applied (seed.rearm).
+M.REARM_REFUSED = {
+  stale = "the request was too old",
+  switch = "a switch was in progress",
+  idle = "recovery was not stopped",
 }
 
 -- The daemon's error sources (daemon.report and reload).
@@ -50,7 +59,18 @@ end
 
 local function texts(e, n)
   local k = e.kind
-  if k == "switch_start" then
+  if k == "switch_start" and e.reason == "seed" then
+    return "Setup profile had no connection for " .. str(e.minutes, "?") .. " minutes: switching to " .. n(e.to)
+      .. "."
+  elseif k == "seed_active" then
+    local label = type(e.label) == "string" and e.label:find("%S") and e.label or n(e.iccid)
+    return "The card is on its setup profile (" .. label .. "). No data plan is active."
+  elseif k == "rearm" and e.refused then
+    return "Setup-profile recovery was not rearmed: " .. (M.REARM_REFUSED[e.refused] or str(e.refused, "refused"))
+      .. "."
+  elseif k == "rearm" then
+    return "Setup-profile recovery rearmed."
+  elseif k == "switch_start" then
     local why = e.reason == "outage" and ("no service: " .. (M.CAUSES[e.cause] or str(e.cause, "unknown cause")))
       or M.REASONS[e.reason] or str(e.reason, "no reason given")
     return "Switching from " .. n(e.from) .. " to " .. n(e.to) .. ": " .. why .. "."

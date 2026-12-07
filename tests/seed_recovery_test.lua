@@ -158,4 +158,17 @@ return {
     t.eq(F.enables(F.steps(x, 60, { card = S, obs = F.merge(DEAD, { esim = F.esim(S, rows) }) })), {})
     t.eq(x.state.seed.dead_since, nil)
   end,
+
+  ["seed_active is logged once per episode, whatever leave_seed says"] = function(t)
+    local x = F.sim(F.cfg(), F.state({ active_iccid = S }))
+    local rows = { { iccid = S, class = 1, name = "Data used up" }, F.row(A) }
+    local actions = F.steps(x, 5, { card = S, obs = F.merge(DEAD, { esim = F.esim(S, rows) }) })
+    local ev = F.events(actions, "seed_active")
+    t.eq(#ev, 1)
+    t.eq({ ev[1].iccid, ev[1].label }, { S, "Data used up" })
+    t.eq(#F.events(F.step(x, { card = S, obs = { esim = F.NONE } }), "seed_active"), 0, "an unknown reading")
+    t.eq(#F.events(F.step(x, { card = S }), "seed_active"), 0, "same episode")
+    F.step(x, { card = A })
+    t.eq(#F.events(F.step(x, { card = S }), "seed_active"), 1, "a new episode")
+  end,
 }

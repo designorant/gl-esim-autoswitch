@@ -9,7 +9,7 @@ local countries = require("esim_autoswitch.countries")
 
 local M = {}
 
-local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface" }
+local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
 local TIME = "%Y-%m-%d %H:%M:%S"
 
 -- s with every run of 12 or more digits cut to "..." and its last 4 digits (util.mask).

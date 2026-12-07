@@ -7,9 +7,8 @@ does not switch between eSIM profiles on one physical eSIM card. This project
 adds that: a total limit per profile, a roaming cap inside it, a reset date per
 profile, and a page in the admin UI.
 
-**Status: the daemon is built; the admin page is not built yet.** Developed
-against a GL-X3000 on firmware 4.8.5. The unit tests pass on that router's Lua
-5.1.5. This is a community project and is not affiliated with GL.iNet.
+**Status: the daemon is built and runs on a GL-X3000 with firmware 4.8.5; the admin page is not built yet.**
+The unit tests pass on that router's Lua 5.1.5, and a limit-triggered switch completed on it. This is a community project and is not affiliated with GL.iNet.
 
 ## Requirements
 
@@ -25,7 +24,9 @@ against a GL-X3000 on firmware 4.8.5. The unit tests pass on that router's Lua
 - **The card set up and its profiles installed**, following GL.iNet's tutorial:
   [Use eSIM Physical Card with GL.iNet routers](https://docs.gl-inet.com/router/en/4/tutorials/how_to_use_esim_physical_card_with_glinet_routers/).
   This project switches between profiles that are already on the card. It does not buy or install them.
-- **SSH access to the router**, to install.
+- **SSH access to the router**, with key access as root, to install. Your computer needs `sh`, `tar` and `ssh`.
+- **Stock firmware.** The daemon uses the firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox `timeout`,
+  and `curl`. Firmware 4.8.5 has all of them.
 
 Only the GL-X3000 on firmware 4.8.5 has been tested. Other supported models may differ in modem and interface
 names.
@@ -52,13 +53,6 @@ Built (the daemon, configured in UCI):
 Not built yet:
 
 - A native admin panel page under Applications, next to eSIM Management.
-
-## Requirements
-
-- A GL.iNet router with an eSIM card and the stock eSIM service.
-- The firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox
-  `timeout`, and `curl`. Firmware 4.8.5 has all of them.
-- On your computer: `sh`, `tar` and `ssh` with key access to the router as root.
 
 ## Compatibility
 

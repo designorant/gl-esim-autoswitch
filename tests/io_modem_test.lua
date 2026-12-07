@@ -51,14 +51,16 @@ return {
     t.eq(reg("ERROR", "+C5GREG: 0,0"), nil, "LTE error reply")
   end,
 
-  ["registration: an unknown or unsupported stat is nil, never none"] = function(t)
-    t.eq(modem.parse_reg("0,4"), nil, "4 unknown")
-    t.eq(modem.parse_reg("0,8"), nil, "emergency only")
-    t.eq(modem.parse_reg("0,99"), nil, "a value the list does not know")
+  -- Ruling F9 flips S1's nil for these stats to "limited": never none (the seed rule reads it as unknown), while
+  -- the managed outage rule times it as the base branch did.
+  ["registration: an unknown or unsupported stat is limited, never none"] = function(t)
+    t.eq(modem.parse_reg("0,4"), "limited", "4 unknown")
+    t.eq(modem.parse_reg("0,8"), "limited", "emergency only")
+    t.eq(modem.parse_reg("0,99"), "limited", "a value the list does not know")
     t.eq(modem.parse_reg("0,"), nil, "malformed")
     t.eq(modem.parse_reg("0,0"), "none")
     t.eq(modem.parse_reg("0,3"), "none", "denied")
-    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,0"), nil, "unknown LTE and not-registered 5G")
+    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,0"), "limited", "unknown LTE and not-registered 5G: never none")
   end,
 
   ["registration: extended n=2 replies still read the stat"] = function(t)
@@ -84,6 +86,14 @@ return {
     t.eq(m.registration(BUS), nil, "no exit code: the shell did not finish")
     m = with({ cereg = { rc = 1, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
     t.eq(m.registration(BUS), "none", "an ordinary exit code is not evidence either way")
+  end,
+
+  ["registration: limited on either, with neither registered, is limited; one unanswered is unknown"] = function(t)
+    t.eq(reg("+CEREG: 0,0", "+C5GREG: 0,8"), "limited", "LTE not registered, 5G emergency only")
+    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,4"), "limited")
+    t.eq(reg("+CEREG: 0,1", "+C5GREG: 0,8"), "home")
+    t.eq(reg(nil, "+C5GREG: 0,8"), nil)
+    t.eq(reg("+CEREG: 0,0", "+C5GREG: 0,2"), "none")
   end,
 
   ["registration is nil when neither answers"] = function(t)

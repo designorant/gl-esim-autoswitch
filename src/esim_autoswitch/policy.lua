@@ -144,12 +144,12 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
 end
 
 -- service(cfg, obs) -> "out", cause | "ok" | nil: the active profile's service on this reading.
--- out: reg "none" (cause no_registration), has_ip false (no_address), or, with cfg.probe on, data_ok false
+-- out: reg "none" or "limited" (cause no_registration), has_ip false (no_address), or, with cfg.probe on, data_ok false
 -- (no_data). ok: reg home or roaming, has_ip true, and data_ok true (or the probe is off). Anything else, such as
 -- an unanswered query or a probe that could not run (data_ok nil), is unknown: nil.
 function M.service(cfg, obs)
   local probe = cfg.probe == true
-  if obs.reg == "none" then
+  if obs.reg == "none" or obs.reg == "limited" then
     return "out", "no_registration"
   end
   if obs.has_ip == false then

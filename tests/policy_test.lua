@@ -178,6 +178,14 @@ return {
     t.eq((policy.outage({ outage_since = NOW - 5 }, cfg(), { now = NOW, reg = "none" })), NOW - 5, "kept")
   end,
 
+  ["outage: limited registration (emergency only, unknown) is out, as on the base branch"] = function(t)
+    -- 5G emergency-only, LTE not registered, an IPv4 address kept and the probe off: the outage is timed.
+    t.eq({ policy.service(cfg(), { reg = "limited", has_ip = true }) }, { "out", "no_registration" })
+    t.eq((policy.outage({}, cfg(), { now = NOW, reg = "limited", has_ip = true })), NOW)
+    local _, fired = policy.outage({ outage_since = NOW - 600 }, cfg(), { now = NOW, reg = "limited", has_ip = true })
+    t.eq(fired, true)
+  end,
+
   ["outage: service clears the timer"] = function(t)
     local since, fired = policy.outage({ outage_since = NOW - 5 }, cfg(), { now = NOW, reg = "roaming", has_ip = true })
     t.eq(since, nil)

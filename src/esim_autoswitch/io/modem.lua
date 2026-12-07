@@ -4,7 +4,8 @@
 -- own exit codes are unverified), except that a run with no exit code (the shell did not finish) or one killed by a
 -- signal (128 and up: the timeout's SIGKILL) is discarded: its output may be cut short.
 -- M.new({run}) -> {registration, mcc, signal}; each takes the modem bus (cfg.bus), which must match ^[%x:.]+$.
---   registration(bus) -> "home" | "roaming" | "none" | nil   none needs both CEREG and C5GREG answered
+--   registration(bus) -> "home" | "roaming" | "none" | "limited" | nil   none and limited need both CEREG and
+--                        C5GREG answered
 --   mcc(bus)          -> "234" | nil
 --   signal(bus)       -> {rat = <string>, rsrp = <number|nil>, raw = {<number>...}} | nil
 
@@ -33,9 +34,10 @@ function M.payload(out, prefix)
 end
 
 -- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming; 0 (not searching), 2 (searching) and 3 (denied) none. Any
--- other stat (4 unknown, SMS-only, emergency-only or a value this list does not know) and a reply without a numeric
--- stat are nil: unknown, never none. Both fields must be whole numeric tokens, the stat ended by a comma or the
--- line's end ("2,3garbage" is nil).
+-- other numeric stat (4 unknown, SMS-only, emergency-only or a value this list does not know) is "limited": never
+-- none, so the setup-profile rule (seed.dead) reads it as unknown, while the outage rule (policy.service) counts it
+-- as out, as it did before the two were told apart. A reply without a numeric stat is nil. Both fields must be
+-- whole numeric tokens, the stat ended by a comma or the line's end ("2,3garbage" is nil).
 local NOT_REGISTERED = { [0] = true, [2] = true, [3] = true }
 
 local function stat_of(payload)
@@ -57,19 +59,22 @@ function M.parse_reg(payload)
     return "roaming"
   elseif NOT_REGISTERED[stat] then
     return "none"
+  elseif stat ~= nil then
+    return "limited"
   end
   return nil
 end
 
--- Roaming if either says roaming, else home if either says home, else none only when both answered (each "none").
--- One unanswered query and one "none" is nil (unknown): a silent radio must not read as an outage.
+-- Roaming if either says roaming, else home if either says home; else, only when both answered, none when both say
+-- none and limited when either says limited. One unanswered query is nil (unknown): a silent radio must not read
+-- as an outage.
 function M.combine_reg(a, b)
   if a == "roaming" or b == "roaming" then
     return "roaming"
   elseif a == "home" or b == "home" then
     return "home"
   elseif a ~= nil and b ~= nil then
-    return "none"
+    return (a == "none" and b == "none") and "none" or "limited"
   end
   return nil
 end

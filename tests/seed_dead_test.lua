@@ -46,4 +46,8 @@ return {
     t.eq(dead({ reg = "weird", has_ip4 = false, has_ip6 = false }), nil)
     t.eq(dead(nil), nil)
   end,
+
+  ["limited registration is unknown to the seed rule, never dead"] = function(t)
+    t.eq(dead({ reg = "limited", has_ip4 = false, has_ip6 = false }), nil)
+  end,
 }

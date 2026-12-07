@@ -32,8 +32,9 @@ if [ -x /etc/init.d/esim_autoswitch ]; then
 	/etc/init.d/esim_autoswitch disable || true
 fi
 rm -f /etc/init.d/esim_autoswitch /usr/sbin/esim-autoswitchd /lib/upgrade/keep.d/esim_autoswitch
-rm -f /var/lock/esim_autoswitch.lock
-rm -rf /usr/lib/lua/esim_autoswitch /tmp/esim_autoswitch'
+rm -f /etc/init.d/esim_autoswitch.new /usr/sbin/esim-autoswitchd.new /var/lock/esim_autoswitch.lock
+rm -rf /usr/lib/lua/esim_autoswitch /usr/lib/lua/esim_autoswitch.new /usr/lib/lua/esim_autoswitch.old
+rm -rf /tmp/esim_autoswitch'
 if [ "$PURGE" -eq 1 ]; then
 	REMOTE="$REMOTE
 rm -f /etc/config/esim_autoswitch

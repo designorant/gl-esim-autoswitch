@@ -42,25 +42,73 @@ cp "$ROOT/bin/esim-autoswitchd" "$STAGE/esim-autoswitchd"
 cp "$ROOT/files/esim_autoswitch.init" "$STAGE/esim_autoswitch.init"
 cp "$ROOT/files/esim_autoswitch.config" "$STAGE/esim_autoswitch.config"
 printf '%s\n' /etc/config/esim_autoswitch /etc/esim_autoswitch/ >"$STAGE/keep"
+# The module list the router checks its staged copy against before the swap.
+printf '%s\n' $MODULES >"$STAGE/modules"
 
 cat >"$STAGE/remote.sh" <<'EOF'
 #!/bin/sh
 # Runs on the router from the unpacked archive. Touches only esim_autoswitch's own files.
+# Stage: the new modules go to $LIB.new (checked against the module list), the launcher and init script to *.new,
+# while the old installation still runs. Swap: the service stops, $LIB -> $LIB.old, $LIB.new -> $LIB, the *.new
+# files are renamed into place, $LIB.old is removed. A failure before the swap leaves the old installation and
+# the service as they were; a failure during it moves the old modules back and restarts a service that ran.
 set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 LIB=/usr/lib/lua/esim_autoswitch
-if [ -x /etc/init.d/esim_autoswitch ]; then
-	/etc/init.d/esim_autoswitch stop || true
+NEW=$LIB.new
+OLD=$LIB.old
+BIN=/usr/sbin/esim-autoswitchd
+INIT=/etc/init.d/esim_autoswitch
+WAS_RUNNING=0
+if [ -x "$INIT" ] && "$INIT" running >/dev/null 2>&1; then
+	WAS_RUNNING=1
 fi
+PHASE=stage
+
+on_exit() {
+	rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	if [ "$PHASE" = swap ] && [ -d "$OLD" ]; then
+		rm -rf "$LIB"
+		mv "$OLD" "$LIB"
+	fi
+	rm -rf "$NEW" "$BIN.new" "$INIT.new"
+	if [ "$PHASE" != stage ] && [ "$WAS_RUNNING" -eq 1 ]; then
+		"$INIT" start || true
+	fi
+	echo "Install failed (exit $rc) during $PHASE." >&2
+}
+trap on_exit EXIT
+
 mkdir -p /usr/lib/lua /usr/sbin /etc/init.d /lib/upgrade/keep.d
-rm -rf "$LIB"
-cp -R "$SRC/lua" "$LIB"
-find "$LIB" -type d -exec chmod 0755 {} \;
-find "$LIB" -type f -exec chmod 0644 {} \;
-cp "$SRC/esim-autoswitchd" /usr/sbin/esim-autoswitchd
-chmod 0755 /usr/sbin/esim-autoswitchd
-cp "$SRC/esim_autoswitch.init" /etc/init.d/esim_autoswitch
-chmod 0755 /etc/init.d/esim_autoswitch
+rm -rf "$NEW" "$OLD"
+cp -R "$SRC/lua" "$NEW"
+find "$NEW" -type d -exec chmod 0755 {} \;
+find "$NEW" -type f -exec chmod 0644 {} \;
+while read -r f; do
+	if [ ! -s "$NEW/$f" ]; then
+		echo "Staged module missing or empty: $NEW/$f" >&2
+		exit 1
+	fi
+done <"$SRC/modules"
+cp "$SRC/esim-autoswitchd" "$BIN.new"
+chmod 0755 "$BIN.new"
+cp "$SRC/esim_autoswitch.init" "$INIT.new"
+chmod 0755 "$INIT.new"
+
+PHASE=swap
+if [ -x "$INIT" ]; then
+	"$INIT" stop || true # the old stop copies the live state to flash
+fi
+if [ -d "$LIB" ]; then
+	mv "$LIB" "$OLD"
+fi
+mv "$NEW" "$LIB"
+mv "$BIN.new" "$BIN"
+mv "$INIT.new" "$INIT"
+
+PHASE=finish
+rm -rf "$OLD"
 cp "$SRC/keep" /lib/upgrade/keep.d/esim_autoswitch
 chmod 0644 /lib/upgrade/keep.d/esim_autoswitch
 if [ -e /etc/config/esim_autoswitch ]; then
@@ -70,10 +118,10 @@ else
 	chmod 0644 /etc/config/esim_autoswitch
 	echo "Installed the default /etc/config/esim_autoswitch (enabled '0': counting only)."
 fi
-/etc/init.d/esim_autoswitch enable
-/etc/init.d/esim_autoswitch start
+"$INIT" enable
+"$INIT" start
 sleep 3
-/usr/sbin/esim-autoswitchd status
+"$BIN" status
 EOF
 sh -n "$STAGE/remote.sh"
 
@@ -91,6 +139,8 @@ if [ "$DRY" -eq 1 ]; then
 	echo "  /etc/init.d/esim_autoswitch (0755)"
 	echo "  /lib/upgrade/keep.d/esim_autoswitch (0644)"
 	echo "  /etc/config/esim_autoswitch (0644, only if it does not exist)"
+	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then the"
+	echo "old directory moves to esim_autoswitch.old, the new one into place, and the old one is removed."
 	echo
 	echo "Archive contents:"
 	tar -tzf "$ARCHIVE" | sed 's/^/  /'

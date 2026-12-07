@@ -2,10 +2,10 @@
 -- Pure apart from the injected primitives; runs under Lua 5.1 and LuaJIT.
 -- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor) plus run_cli
 --   (rearm_seed only). run is never called: get_status reads files only (the config, the state copies, the event
---   log, /proc/uptime), so it never blocks nginx on the eSIM service or a shell command. rearm_seed runs one fixed command
---   (rearm.ask), so the page needs no nixio.
--- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p, params) -> {ok = true} |
---   {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
+--   log, /proc/uptime), so it never blocks nginx on the eSIM service or a shell command. rearm_seed runs one fixed
+--   command (rearm.ask), so the page needs no nixio.
+-- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p, params) ->
+--   {ok = true} | {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
 --   layer rejects a null in the request, so the page never sends one back).
 -- The card's profile list and whether the service runs come from the daemon's live state copy (card.lua).
 

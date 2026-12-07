@@ -3,8 +3,9 @@
 -- M.new({run, json}) -> {status, enable}
 --   status() -> {active = <iccid>|nil, home_mcc = "234"|nil, profiles = {{iccid, class, name, active = <bool>}...}}
 --     | nil. nil for an empty reply (the service is silent for a few seconds mid-switch), non-JSON, code ~= 200, or
---     a missing profile list, or a row whose state is not 0 or 1 (missing, malformed). active is set only when exactly one row is active; every row keeps its own active
---     flag so the engine can reject a reading with several (util.esim_active).
+--     a missing profile list, or a row whose state is not 0 or 1 (missing, malformed). active is set only when
+--     exactly one row is active; every row keeps its own active flag so the engine can reject a reading with
+--     several (util.esim_active).
 --     home_mcc: the active profile's home country code, the first 3 digits of its IMSI (data.env.imsi), when
 --     data.env.iccid is the active ICCID and the IMSI is 14-15 digits. The IMSI identifies the subscriber: it never
 --     leaves this module, only those 3 digits do.

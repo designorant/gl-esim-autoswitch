@@ -125,6 +125,25 @@ return {
     t.eq(cur.committed, nil)
   end,
 
+  ["an explicit order that omits a retained ICCID or names an unknown one is STALE, full or partial; no write"] =
+    function(t)
+      local E, X = "89000000000000000055", "89000000000000000066"
+      local secs = four()
+      secs.e = { [".type"] = "profile", [".index"] = 5, iccid = E } -- added by another client
+      local stale_list = { { iccid = F.A }, { iccid = F.B }, { iccid = F.C }, { iccid = D } }
+      for _, req in ipairs({
+        { profiles = stale_list, order = { F.A, F.B, F.C, D } },
+        { profiles = stale_list, order = { F.A, F.B, F.C, D, X } },
+        { partial = true, order = { F.A, F.B, F.C, D } },
+        { partial = true, order = { F.A, F.B, F.C, D, E, X } },
+        { partial = true, remove = { F.B }, order = { F.A, F.B, F.C, D, E } },
+      }) do
+        local p, cur = P.router({}, nil, { sections = secs })
+        t.eq(panel.set_config(p, req), { ok = false, errors = { STALE } })
+        t.eq(cur.committed, nil, "nothing written")
+      end
+    end,
+
   ["partial without order reorders nothing, even with another section type between profile sections"] = function(t)
     local secs = four()
     secs.c[".index"], secs.d[".index"] = 4, 5

@@ -41,6 +41,21 @@ Not built yet:
   `timeout`, and `curl`. Firmware 4.8.5 has all of them.
 - On your computer: `sh`, `tar` and `ssh` with key access to the router as root.
 
+## Compatibility
+
+| Model | Firmware | Status | Notes |
+|---|---|---|---|
+| GL-X3000 (Spitz AX) | 4.8.5 | Developed on | Unit tests pass on the router. Install and live switching: results pending |
+| GL-X3000 (Spitz AX) | other 4.8.x | Should work | Same release line, not tested |
+| GL-XE3000 (Puli AX) | 4.8.x | Should work | Same firmware line and base system as the GL-X3000, not tested |
+| GL-X2000, GL-X300B, GL-XE300, GL-X750, GL-E750V2 | 4.3 to 4.7 | Unknown | Different modem and base system |
+| GL-E5800 (Mudi 7) | any | Not supported | Built-in eSIM; it does not take the physical eSIM card |
+| Any model | 4.10 or later | Unknown | GL.iNet moved eSIM management in 4.10; not tested |
+
+Legend: "Tested" means it was run on the device. "Should work" means the same firmware line, not confirmed. "Unknown" means nobody has tried it.
+
+If you run it on another model or firmware, please open an issue with the result.
+
 ## Install
 
 ```sh
@@ -51,7 +66,9 @@ The script copies the files over one SSH session, enables and starts the
 service, and prints `esim-autoswitchd status`. On an upgrade it unpacks the new
 modules beside the old ones (`/usr/lib/lua/esim_autoswitch.new`) and checks
 them before it stops the service and swaps them in. If anything fails before
-the swap, the old installation keeps running untouched. `scripts/install.sh --dry-run
+the swap, the old installation keeps running untouched. The swap moves the
+modules, the launcher and the init script together: if any move fails, all
+three old ones are put back and the service restarts. `scripts/install.sh --dry-run
 root@<router>` prints what it would install and connects to nothing.
 
 It installs:
@@ -186,6 +203,8 @@ The daemon runs one tick every `tick_s` seconds.
   acts on the combined use of all profiles, not on the active one. The daemon
   raises the `stock_cap` alert while it is on.
 - The daemon counts only while it runs.
+- After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
+- `state_dir` and `run_dir` are also set in the init script; change both together.
 
 ## Commands
 

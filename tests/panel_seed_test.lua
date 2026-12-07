@@ -10,12 +10,15 @@ local SEED_ON = { { iccid = F.SEED, class = 1, name = "Data used up", active = t
 local UPTIME = "/proc/uptime"
 
 -- get_status over a live copy (over replaces its top-level keys); uptime: /proc/uptime's text (default 5000 s).
-local function status(over, uci, uptime)
+local function status(over, uci, uptime, extra)
   local o = { card = SEED_ON, card_at = C.T0 - 10, saved_at = C.T0 - 10, active_iccid = F.SEED }
   for k, v in pairs(over or {}) do
     o[k] = v
   end
   local files = { [C.LIVE] = C.state(o), [UPTIME] = uptime == nil and "5000.00 9000.00\n" or uptime or nil }
+  for k, v in pairs(extra or {}) do
+    files[k] = v
+  end
   return panel.get_status(P.router(files, nil, uci and { uci = uci } or nil))
 end
 
@@ -75,6 +78,17 @@ return {
     t.eq(countdown(status(EF_merge(timer(), { card_at = C.T0 - 91 }), on).seed), {}, "no fresh card list")
     t.eq(status(timer(), on).seed.outage_minutes, 10, "outage_minutes always")
     t.eq(countdown(status(timer({ target = false }), on).seed), { C.T0 - 120 }, "no target: dead_since alone")
+  end,
+
+  ["get_status.seed: no countdown just after a clean stop or with switching turned off"] = function(t)
+    local function countdown(seed)
+      return { seed.dead_since, seed.switch_at, seed.target_name, seed.target_iccid_tail }
+    end
+    local on = main_with({ leave_seed = "1" })
+    t.eq(#countdown(status(timer(), on).seed), 4, "the countdown with everything on")
+    t.eq(countdown(status(timer(), on, nil, { [C.STOP] = "" }).seed), {}, "the stop flag, live copy still fresh")
+    t.eq(countdown(status(timer(), main_with({ leave_seed = "1", enabled = "0" })).seed), {}, "switching off")
+    t.eq(status(timer(), main_with({ leave_seed = "1", enabled = "0" })).seed.outage_minutes, 10)
   end,
 
   ["get_status.seed.switch_at follows the monotonic clock, not a stepped wall clock"] = function(t)

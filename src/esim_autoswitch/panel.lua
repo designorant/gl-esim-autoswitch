@@ -51,16 +51,17 @@ local function switch_of(s)
 end
 
 -- The setup-profile rule (seed.lua) for the page. attempt_id: the latch's (rearm_seed sends it back).
--- outage_minutes: the minutes the rule waits (seed.minutes). The countdown only while the service runs, leave_seed
--- is on and the fresh card list's active row is the setup profile the timer runs for: dead_since, and with the
+-- outage_minutes: the minutes the rule waits (seed.minutes). The countdown only while the service runs and is not
+-- stopping (no stop flag), switching and leave_seed are both on (seed.on) and the fresh card list's active row is
+-- the setup profile the timer runs for: dead_since, and with the
 -- latch clear and a target, switch_at and the target by name and the last 4 digits of its ICCID. switch_at comes from the monotonic due
 -- time (since_mono + the wait) and the monotonic time now (mono_now, /proc/uptime), translated to wall time now;
 -- without either it is left out. Never from the wall-clock dead_since, which a clock step moves.
-local function seed_of(cfg, s, list, running, kind, active_row, now, mono_now)
+local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
   local sd = s.seed
   local out = { leave_seed = cfg.leave_seed == true, recovery_used = sd.recovery_used ~= nil,
     attempt_id = sd.recovery_used and sd.recovery_used.attempt_id or nil, outage_minutes = seed.minutes(cfg) }
-  if not (running and out.leave_seed and sd.dead_since ~= nil and kind == "seed" and active_row
+  if not (live and seed.on(cfg) and sd.dead_since ~= nil and kind == "seed" and active_row
     and active_row.iccid == sd.iccid) then
     return out
   end
@@ -110,7 +111,8 @@ function M.get_status(p)
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
     active_kind = kind, active_label = active_row and util.display_name(active_row.name) or nil,
-    seed = seed_of(cfg, s, list, running, kind, active_row, now, observe.parse_uptime(p.read_file("/proc/uptime"))),
+    seed = seed_of(cfg, s, list, running and p.read_file(paths.stop) == nil, kind, active_row, now,
+      observe.parse_uptime(p.read_file("/proc/uptime"))),
     unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,

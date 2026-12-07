@@ -31,4 +31,19 @@ return {
     t.eq(rule.want({ [B] = { signal = LTE } }, B, A), true, "switched from A")
     t.eq(rule.want({ [A] = { signal = LTE } }, A, nil), true, "no previous tick")
   end,
+
+  ["keep: a reading without rsrp never replaces one with an rsrp"] = function(t)
+    t.eq(rule.keep(LTE, { rat = "NOSERVICE", raw = {} }), false)
+    t.eq(rule.keep(LTE, { rat = "NR5G-SA", raw = { -90 } }), false)
+  end,
+
+  ["keep: any reading is kept when none is stored or the stored one has no rsrp"] = function(t)
+    t.eq(rule.keep(nil, { rat = "NOSERVICE", raw = {} }), true)
+    t.eq(rule.keep({ rat = "NOSERVICE", raw = {} }, { rat = "NOSERVICE", raw = {} }), true)
+  end,
+
+  ["keep: a reading with an rsrp always replaces"] = function(t)
+    t.eq(rule.keep(LTE, { rat = "LTE", rsrp = -120 }), true)
+    t.eq(rule.keep(nil, { rat = "LTE", rsrp = -120 }), true)
+  end,
 }

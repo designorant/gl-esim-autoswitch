@@ -399,7 +399,8 @@ module.exports = (function () {
     var isNew = !p;
     if (!p) {
       var u = (s.unconfigured || []).filter(function (x) { return x.iccid === iccid; })[0] || {};
-      p = { iccid: iccid, name: (a && a.cardName) || u.name || "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
+      p = { iccid: iccid, name: (a && a.cardName) || u.name || "", total_bytes: 0, roaming_bytes: 0, signal_level: 0,
+        is_seed: u.is_seed === true || (!!a && a.isSeed === true) };
     }
     var f = H.formFor(isNew ? null : p, e);
     var limit = function (v) { return v === "" ? null : Number(v) * 1e9; };
@@ -408,7 +409,7 @@ module.exports = (function () {
     var name = p.name || H.last4(iccid);
     return {
       iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
-      name: name, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
+      name: name, isSeed: p.is_seed === true, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
       labels: H.rowLabels(name), refs: H.rowRefs(iccid),
       enabled: f.enabled, badge: H.badge(p, isNew),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
@@ -732,6 +733,10 @@ module.exports = (function () {
       "color:var(--text-regular);display:inline-flex;align-items:center;justify-content:center;font-weight:400;font-size:13px;flex:none}",
     W + ".esa-name{display:block;max-width:220px;font-weight:700;color:var(--text-regular);font-size:15px;overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap}",
+    W + ".esa-name-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0}",
+    W + ".esa-name-line .esa-name{min-width:0;flex:0 1 auto}",
+    W + ".esa-tag{display:inline-block;flex:none;padding:0 6px;border:1px solid currentColor;border-radius:10px;" +
+      "color:" + INK("primary") + ";font-size:12px;font-weight:400;line-height:18px;white-space:nowrap}",
     W + ".esa-sub{color:var(--text-weak);font-size:13px;margin-top:2px}",
     // The state: the stock dot-and-word pattern (gl-card's .dot is scoped CSS, so it is drawn here). The dot keeps the
     // bright theme colour; the word uses INK so small text reaches 4.5:1.
@@ -987,7 +992,8 @@ module.exports = (function () {
     return h("tr", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed }, attrs: { role: "row" } }, [
       cell("ord", [h("div", [ordering ? render.moveButtons(h, vm, rv) : null,
         h("span", { staticClass: "esa-pos" }, String(rv.position))])]),
-      cell("name", [h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
+      cell("name", [h("div", { staticClass: "esa-name-line" }, [
+        h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name)].concat(render.seedTag(h, vm, rv.isSeed))),
         h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: rv.last4 }))]),
       cell("state", [h("span", { staticClass: "esa-state", class: "is-" + rv.badge.tone }, t(rv.badge.key, rv.badge.values))]),
       cell("use", [render.bar(h, vm, t("total"), rv.total, "total"), render.bar(h, vm, t("roaming_used"), rv.roaming, "roaming")]),
@@ -1039,6 +1045,12 @@ module.exports = (function () {
     ]);
   };
 
+  // Hand-made: the "Setup profile" tag beside a name (the panel registers no tag or badge component). Outlined, in the
+  // primary ink (INK: 4.5:1 in both themes), like the page's other small coloured text.
+  render.seedTag = function (h, vm, on) {
+    return on ? [h("span", { staticClass: "esa-tag" }, vm.tr("seed_tag"))] : [];
+  };
+
   render.profiles = function (h, vm) {
     var d = vm.draft, s = vm.status, t = vm.tr;
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
@@ -1066,10 +1078,11 @@ module.exports = (function () {
     else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
     else body = h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, list.map(function (u) {
       var name = u.name || t("unnamed");
-      return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-strong-sm" }, name),
+      return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-name-line" }, [h("span", { staticClass: "esa-strong-sm" }, name)]
+          .concat(render.seedTag(h, vm, u.is_seed === true))),
         h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]),
         render.button(h, t("add"), function () { vm.add(u); }, { disabled: vm.saving,
-          "aria-label": t("add_label", { name: name }) })]);
+          "aria-label": u.is_seed === true ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) })]);
     }));
     return render.card(h, t("unmanaged_title"), [body]);
   };
@@ -1408,7 +1421,7 @@ module.exports = (function () {
       },
       add: function (u) {
         if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
-        this.$set(this.draft.added, u.iccid, { cardName: u.name || "" });
+        this.$set(this.draft.added, u.iccid, { cardName: u.name || "", isSeed: u.is_seed === true });
         this.draft.order = this.draft.order.concat([u.iccid]);
       },
       closeDialog: function () {

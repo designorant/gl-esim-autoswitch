@@ -114,6 +114,8 @@
         "unnamed": "Unnamed profile",
         "add": "Add",
         "add_label": "Add {name} to the list",
+        "add_seed_label": "Add setup profile {name}",
+        "seed_tag": "Setup profile",
         "log_title": "Switch log",
         "no_events": "Nothing has happened yet.",
         "event_unknown": "Something happened.",

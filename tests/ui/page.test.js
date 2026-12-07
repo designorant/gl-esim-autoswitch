@@ -1448,3 +1448,26 @@ test("G4: the switch is part of the draft and Save sends leave_seed; Discard put
   await pending;
   assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: true, profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
 });
+
+// ---- G5: the setup-profile tag ----
+
+test("G5: a configured setup profile and a setup profile on the card carry a 'Setup profile' tag; Add is named for it", () => {
+  const s = status({ profiles: status().profiles.map((p) => p.iccid === B ? Object.assign({}, p, { is_seed: true }) : p),
+    unconfigured: [{ iccid: D, name: "New plan" }, { iccid: SEED, name: "Setup", is_seed: true }] });
+  const v = readyWith(s);
+  const tree = render(v);
+  const rows = find(tree, (n) => n.tag === "tr" && n.data.staticClass === "esa-row");
+  const tagged = rows.filter((r) => find(r, (n) => n.data.staticClass === "esa-tag").length).map((r) => r.data.key);
+  assert.deepStrictEqual(tagged, [B]);
+  assert.strictEqual(text(find(rows[1], (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  const list = find(tree, (n) => n.data.staticClass === "esa-plain-list")[0];
+  const items = find(list, (n) => n.tag === "li");
+  assert.strictEqual(find(items[0], (n) => n.data.staticClass === "esa-tag").length, 0);
+  assert.strictEqual(text(find(items[1], (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  const labels = find(list, (n) => n.tag === "gl-button").map((b) => b.data.attrs["aria-label"]);
+  assert.deepStrictEqual(labels, ["Add New plan to the list", "Add setup profile Setup"]);
+  v.add(s.unconfigured[1]);
+  const added = find(render(v), (n) => n.tag === "tr" && n.data.key === SEED)[0];
+  assert.strictEqual(text(find(added, (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  assert.ok(/\.esa-tag\{[^}]*border:1px solid currentColor[^}]*color:" \+ INK\("primary"\)/.test(SOURCE), "outlined, INK colour");
+});

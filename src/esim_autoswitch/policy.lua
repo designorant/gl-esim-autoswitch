@@ -4,28 +4,60 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
--- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil.
--- location home/roaming forces the answer. auto: registered roaming -> true; serving MCC and the profile's
--- home_mcc both known -> they differ; registered home -> false; otherwise the reading is unknown: last.
-function M.is_roaming(cfg, profile_cfg, obs, last)
+-- location home/roaming forces the answer for every profile; auto gives nil.
+local function forced(cfg)
   if cfg.location == "home" then
     return false
   end
   if cfg.location == "roaming" then
     return true
   end
-  obs = obs or {}
-  if obs.reg == "roaming" then
-    return true
-  end
+  return nil
+end
+
+-- The serving MCC against the profile's home_mcc when both are known, else nil.
+local function mcc_roaming(profile_cfg, obs)
   local home_mcc = profile_cfg and profile_cfg.home_mcc
   if type(obs.mcc) == "string" and obs.mcc ~= "" and home_mcc then
     return obs.mcc ~= home_mcc
+  end
+  return nil
+end
+
+-- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil, for the active profile.
+-- location home/roaming forces the answer. auto: registered roaming -> true; serving MCC and the profile's
+-- home_mcc both known -> they differ; registered home -> false; otherwise the reading is unknown: last.
+function M.is_roaming(cfg, profile_cfg, obs, last)
+  obs = obs or {}
+  local f = forced(cfg)
+  if f ~= nil then
+    return f
+  end
+  if obs.reg == "roaming" then
+    return true
+  end
+  local m = mcc_roaming(profile_cfg, obs)
+  if m ~= nil then
+    return m
   end
   if obs.reg == "home" then
     return false
   end
   return last
+end
+
+-- The roaming flag a candidate would have if enabled now. Registration describes only the active profile, so auto
+-- uses the MCC comparison alone and falls back to the active profile's flag.
+local function candidate_roaming(cfg, profile_cfg, obs, active_roaming)
+  local f = forced(cfg)
+  if f ~= nil then
+    return f
+  end
+  local m = mcc_roaming(profile_cfg, obs)
+  if m ~= nil then
+    return m
+  end
+  return active_roaming
 end
 
 local function over(used, limit, margin_pct)
@@ -60,12 +92,14 @@ function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
   return true, nil
 end
 
--- pick_target(cfg, state, esim, roaming, now, exclude_iccid) -> iccid|nil: the first eligible profile in config order.
-function M.pick_target(cfg, state, esim, roaming, now, exclude_iccid)
+-- pick_target(cfg, state, obs, active_roaming, exclude_iccid) -> iccid|nil: the first eligible profile in config
+-- order. obs supplies esim, now and mcc; each candidate is judged with its own roaming flag (candidate_roaming).
+function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   local profiles = (state and state.profiles) or {}
   for _, p in ipairs(cfg.profiles or {}) do
     if p.iccid ~= exclude_iccid then
-      local ok = M.eligibility(cfg, p, profiles[p.iccid], util.find_row(esim, p.iccid), roaming, now)
+      local roaming = candidate_roaming(cfg, p, obs, active_roaming)
+      local ok = M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now)
       if ok then
         return p.iccid
       end

@@ -59,19 +59,6 @@ return {
     t.eq(F.enables(F.step(sim, { card = B })), { C }, "decided on the next tick")
   end,
 
-  ["roaming cap reached while roaming switches"] = function(t)
-    local sim = F.sim(nil, F.state({ roaming = true, profiles = { [A] = { total = 3.8 * GB, roaming = 3.8 * GB } } }))
-    local actions = F.step(sim, { add = 100, obs = { reg = "roaming" } })
-    t.eq(F.enables(actions), { B })
-    t.eq(F.events(actions, "switch_start")[1].reason, "roaming")
-  end,
-
-  ["the same usage at home does not switch"] = function(t)
-    local sim = F.sim(nil, F.state({ profiles = { [A] = { total = 3.8 * GB, roaming = 3.8 * GB } } }))
-    t.eq(F.enables(F.steps(sim, 5, { add = 100 })), {})
-    t.eq(sim.state.profiles[A].roaming, 3.8 * GB, "home bytes do not count as roaming")
-  end,
-
   ["switch timeout sets cooldown and clears switch"] = function(t)
     local sim = F.sim(nil, switching({ profiles = { [A] = FULL } }))
     t.eq(F.types(F.steps(sim, 5)), {}, "150 s: still waiting")

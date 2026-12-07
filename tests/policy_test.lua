@@ -47,6 +47,11 @@ end
 
 local ESIM = { active = A, profiles = { row(A), row(B), row(C) } }
 
+-- The observation pick_target reads: the card, the time and the serving MCC.
+local function at(esim, now, mcc)
+  return { esim = esim, now = now or NOW, mcc = mcc }
+end
+
 return {
   ["is_roaming: location home and roaming force the answer"] = function(t)
     t.eq(policy.is_roaming(cfg({ location = "home" }), pcfg(), { reg = "roaming" }, true), false)
@@ -121,36 +126,48 @@ return {
   end,
 
   ["pick_target: first eligible from the top"] = function(t)
-    t.eq(policy.pick_target(three(), { profiles = {} }, ESIM, false, NOW), A)
+    t.eq(policy.pick_target(three(), { profiles = {} }, at(ESIM), false), A)
     local state = { profiles = { [A] = { total = 10 * GB } } }
-    t.eq(policy.pick_target(three(), state, ESIM, false, NOW), B)
+    t.eq(policy.pick_target(three(), state, at(ESIM), false), B)
   end,
 
   ["pick_target: skips the excluded profile"] = function(t)
-    t.eq(policy.pick_target(three(), { profiles = {} }, ESIM, false, NOW, A), B)
+    t.eq(policy.pick_target(three(), { profiles = {} }, at(ESIM), false, A), B)
   end,
 
   ["pick_target: skips absent and seed profiles"] = function(t)
     local esim = { active = C, profiles = { row(B, 1), row(C) } }
-    t.eq(policy.pick_target(three(), { profiles = {} }, esim, false, NOW), C)
+    t.eq(policy.pick_target(three(), { profiles = {} }, at(esim), false), C)
   end,
 
   ["pick_target: a roaming-capped profile is chosen at home"] = function(t)
     local state = { profiles = { [A] = { total = 5 * GB, roaming = 4 * GB } } }
-    t.eq(policy.pick_target(three(), state, ESIM, false, NOW), A, "home")
-    t.eq(policy.pick_target(three(), state, ESIM, true, NOW), B, "roaming")
+    t.eq(policy.pick_target(three(), state, at(ESIM), false), A, "home")
+    t.eq(policy.pick_target(three(), state, at(ESIM), true), B, "roaming")
+  end,
+
+  ["F2 pick_target: each candidate roams by its own home_mcc"] = function(t)
+    local c = three({ profiles = { pcfg({ iccid = A }), pcfg({ iccid = B, home_mcc = "310" }),
+      pcfg({ iccid = C, home_mcc = "234" }) } })
+    local state = { profiles = { [A] = { total = 10 * GB }, [B] = { total = 4 * GB, roaming = 4 * GB } } }
+    t.eq(policy.pick_target(c, state, at(ESIM, NOW, "234"), false), C, "B roams on 234")
+    t.eq(policy.pick_target(c, state, at(ESIM, NOW, "310"), true), B, "B is home on 310")
+    t.eq(policy.pick_target(c, state, at(ESIM), false), B, "no MCC: the active flag (home)")
+    t.eq(policy.pick_target(c, state, at(ESIM), true), C, "no MCC: the active flag (roaming)")
+    local home = three({ location = "home", profiles = c.profiles })
+    t.eq(policy.pick_target(home, state, at(ESIM, NOW, "234"), true), B, "location home forces every candidate")
   end,
 
   ["pick_target: all exhausted gives nil"] = function(t)
     local full = { total = 10 * GB }
     local state = { profiles = { [A] = full, [B] = full, [C] = { cooldown_until = NOW + 60 } } }
-    t.eq(policy.pick_target(three(), state, ESIM, false, NOW), nil)
+    t.eq(policy.pick_target(three(), state, at(ESIM), false), nil)
   end,
 
   ["pick_target: a cooldown expires"] = function(t)
     local state = { profiles = { [A] = { cooldown_until = NOW + 60 } } }
-    t.eq(policy.pick_target(three(), state, ESIM, false, NOW), B, "in cooldown")
-    t.eq(policy.pick_target(three(), state, ESIM, false, NOW + 60), A, "expired")
+    t.eq(policy.pick_target(three(), state, at(ESIM), false), B, "in cooldown")
+    t.eq(policy.pick_target(three(), state, at(ESIM, NOW + 60), false), A, "expired")
   end,
 
   ["outage: no registration or no IPv4 starts the timer"] = function(t)

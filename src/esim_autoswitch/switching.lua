@@ -72,7 +72,7 @@ function M.decide(ctx)
     tick.alert(ctx, "fuse", false)
     return
   end
-  local target = policy.pick_target(cfg, s, obs.esim, s.roaming, now, active)
+  local target = policy.pick_target(cfg, s, obs, s.roaming, active)
   if not target then
     tick.alert(ctx, "exhausted", true)
     tick.alert(ctx, "fuse", false)

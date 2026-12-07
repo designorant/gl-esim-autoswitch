@@ -515,6 +515,25 @@ test("T2: row controls are named after their profile; the master switch after wh
     { key: "reorder", values: { name: "Backup", n: 2, count: 3 } });
 });
 
+test("T1: a bar with a limit is a progressbar with values and spoken text; without one it is plain text", () => {
+  const b = H.bar(31.4e9, 50e9, 5);
+  assert.deepStrictEqual(b.progress, { min: 0, max: 100, now: 63, valueText: { key: "bar_aria", values: { used: "31.4", limit: "50.0" } } });
+  assert.deepStrictEqual(H.barAttrs(b, "Total", "31.4 of 50.0 GB used"), { role: "progressbar", "aria-label": "Total",
+    "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": 63, "aria-valuetext": "31.4 of 50.0 GB used" });
+  assert.strictEqual(H.bar(60e9, 50e9, 5).progress.now, 100);
+  assert.deepStrictEqual(H.bar(60e9, 50e9, 5).progress.valueText.values, { used: "60.0", limit: "50.0" });
+  const none = H.bar(2.5e9, null, 5);
+  assert.strictEqual(none.progress, null);
+  assert.deepStrictEqual(none.text, { key: "bar_no_limit", values: { used: "2.5" } });
+  assert.deepStrictEqual(H.barAttrs(none, "Total", ""), { "aria-hidden": "true" });
+  const tree = render(ready());
+  const bars = find(tree, (n) => n.data.staticClass === "esa-track");
+  const roles = bars.map((n) => n.data.attrs.role || "none");
+  assert.deepStrictEqual(roles, ["progressbar", "progressbar", "progressbar", "none", "progressbar", "none"]);
+  assert.strictEqual(bars[0].data.attrs["aria-valuetext"], "12.3 of 50.0 GB used");
+  assert.match(text(find(tree, (n) => n.data.staticClass === "esa-bar")[3]), /0\.0 GB, no limit/);
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

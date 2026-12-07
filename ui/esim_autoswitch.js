@@ -240,14 +240,26 @@ module.exports = (function () {
   // gl-wireless-signal bands (app.js): > -50 full, > -75 strong, > -99 medium, else weak. One value per level.
   var SIGNAL_ICON = [null, -110, -80, -60, -40];
 
-  // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin).
+  // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin), the visible text
+  // and, only with a limit, the progressbar's values (percent) and its spoken text ("12.3 of 50.0 GB used").
   H.bar = function (used, limit, marginPct) {
     used = Number(used) || 0;
-    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal" };
+    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal",
+      text: { key: "bar_no_limit", values: { used: H.gbShort(used) } }, progress: null };
     if (b.limit == null) return b;
     b.percent = b.limit > 0 ? Math.max(0, Math.min(100, used / b.limit * 100)) : 100;
     if (used >= b.limit * (1 - (Number(marginPct) || 0) / 100)) b.tone = "full";
+    var values = { used: H.gbShort(used), limit: H.gbShort(b.limit) };
+    b.text = { key: "bar_of", values: values };
+    b.progress = { min: 0, max: 100, now: Math.round(b.percent), valueText: { key: "bar_aria", values: values } };
     return b;
+  };
+
+  // The attributes of a bar's track: a named progressbar with a limit; without one, decoration only.
+  H.barAttrs = function (b, label, valueText) {
+    if (!b.progress) return { "aria-hidden": "true" };
+    return { role: "progressbar", "aria-label": label, "aria-valuemin": b.progress.min, "aria-valuemax": b.progress.max,
+      "aria-valuenow": b.progress.now, "aria-valuetext": valueText };
   };
 
   // A state badge: translation key, values, tone (success, warning, error, plain).
@@ -507,14 +519,12 @@ module.exports = (function () {
 
   // Hand-made: the panel has no progress bar (el-progress is not registered; gl-percent-circle is a ring).
   render.bar = function (h, vm, label, b, kind) {
-    var t = vm.tr;
-    var text = b.limit == null ? t("bar_no_limit", { used: H.gbShort(b.used) })
-      : t("bar_of", { used: H.gbShort(b.used), limit: H.gbShort(b.limit) });
+    var t = vm.tr, vt = b.progress ? t(b.progress.valueText.key, b.progress.valueText.values) : "";
+    // With a progressbar, it carries the label and the figures; the visible line would only repeat them.
     return h("div", { staticClass: "esa-bar", class: ["is-" + kind, b.tone === "full" ? "is-full" : ""] }, [
-      h("div", { staticClass: "esa-bar-label" }, [h("span", label), h("b", text)]),
-      h("div", { staticClass: "esa-track", attrs: { role: "progressbar", "aria-label": label + ": " + text,
-        "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(b.percent) } },
-        [h("span", { style: { width: b.percent + "%" } })])
+      h("div", { staticClass: "esa-bar-label", attrs: b.progress ? { "aria-hidden": "true" } : {} },
+        [h("span", label), h("b", t(b.text.key, b.text.values))]),
+      h("div", { staticClass: "esa-track", attrs: H.barAttrs(b, label, vt) }, [h("span", { style: { width: b.percent + "%" } })])
     ]);
   };
 

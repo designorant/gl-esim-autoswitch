@@ -57,6 +57,7 @@
         "roaming_used": "Of which roaming",
         "bar_of": "{used} of {limit} GB",
         "bar_no_limit": "{used} GB, no limit",
+        "bar_aria": "{used} of {limit} GB used",
         "resets_on": "Resets on {date}",
         "no_reset": "No reset date",
         "repeat_monthly_short": "monthly",

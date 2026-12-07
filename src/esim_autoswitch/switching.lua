@@ -8,9 +8,6 @@ local tick = require("esim_autoswitch.tick")
 
 local M = {}
 
--- The active profile is in cooldown only after an outage (or a failed switch to it); report it as an outage.
-local REASON = { cooldown = "outage" }
-
 -- Books the bytes counted during the switch to iccid and ends the switch. The counter baseline is kept.
 local function finish(ctx, iccid)
   local s = ctx.s
@@ -49,7 +46,6 @@ end
 -- reason "outage" also logs the outage's cause (policy.service): no_registration | no_address | no_data.
 local function start(ctx, from, to, reason)
   local s, now = ctx.s, ctx.obs.now
-  reason = REASON[reason] or reason
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil }
   s.switch_times[#s.switch_times + 1] = now
@@ -61,10 +57,11 @@ local function start(ctx, from, to, reason)
 end
 
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
--- from an ineligible active profile. With switching disabled or an unmanaged active profile no selection decision
+-- from an active profile that may not stay (policy.usable). A cooldown never moves the daemon off the active
+-- profile: it only bars targets. An outage puts the active profile in cooldown, so it is not picked again soon. With switching disabled or an unmanaged active profile no selection decision
 -- applies, so exhausted and fuse clear.
 function M.decide(ctx)
-  local s, cfg, obs, now = ctx.s, ctx.cfg, ctx.obs, ctx.obs.now
+  local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
   local active = ctx.card
   local pcfg = util.find_profile(cfg, active)
   local row = util.find_row(obs.esim, active)
@@ -76,14 +73,16 @@ function M.decide(ctx)
     return
   end
 
-  if ctx.outage_fired then
+  local outage = ctx.outage_fired
+  if outage then
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
     s.outage_since = nil
   end
 
-  local ok, reason = policy.eligibility(cfg, pcfg, s.profiles[active], row, s.roaming, now)
-  if ok then
+  local ok, reason = policy.usable(cfg, pcfg, s.profiles[active], row, s.roaming)
+  reason = reason or "outage"
+  if ok and not outage then
     tick.alert(ctx, "exhausted", false)
     tick.alert(ctx, "fuse", false)
     return

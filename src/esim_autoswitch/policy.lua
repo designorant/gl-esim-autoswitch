@@ -67,9 +67,9 @@ local function over(used, limit, margin_pct)
   return (used or 0) >= limit * (1 - (margin_pct or 0) / 100)
 end
 
--- eligibility(cfg, profile_cfg, pstate, present, roaming, now) -> ok, reason.
--- reason: disabled | absent | seed | total | roaming | cooldown, checked in that order.
-function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
+-- usable(cfg, profile_cfg, pstate, present, roaming) -> ok, reason: whether the active profile may stay.
+-- reason: disabled | absent | seed | total | roaming, checked in that order. A cooldown never counts here.
+function M.usable(cfg, profile_cfg, pstate, present, roaming)
   pstate = pstate or {}
   if not profile_cfg or not profile_cfg.enabled then
     return false, "disabled"
@@ -86,6 +86,17 @@ function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
   if roaming == true and over(pstate.roaming, profile_cfg.roaming_bytes, cfg.margin_pct) then
     return false, "roaming"
   end
+  return true, nil
+end
+
+-- eligibility(cfg, profile_cfg, pstate, present, roaming, now) -> ok, reason: whether a profile may be a switch
+-- target. usable, and then not in cooldown (reason cooldown).
+function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
+  local ok, reason = M.usable(cfg, profile_cfg, pstate, present, roaming)
+  if not ok then
+    return false, reason
+  end
+  pstate = pstate or {}
   if type(pstate.cooldown_until) == "number" and now < pstate.cooldown_until then
     return false, "cooldown"
   end

@@ -21,6 +21,13 @@ M.new_state = state.new
 
 local is_bytes = state.is_bytes
 
+local function clear_cooldown(s, iccid)
+  local e = s.profiles[iccid]
+  if e then
+    e.cooldown_until = nil
+  end
+end
+
 -- Books the tick's bytes, with the roaming flag from the start of the tick, to the profile active at the previous
 -- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them, before resets and
 -- corrections, so both apply to the settled totals). A baseline taken
@@ -49,6 +56,7 @@ local function book(ctx)
     if s.active_iccid and ctx.card ~= s.active_iccid and not s.switch then
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
       s.outage_since = nil
+      clear_cooldown(s, ctx.card) -- the owner chose it
     end
     s.active_iccid = ctx.card
   end
@@ -164,11 +172,16 @@ local function clock_step(ctx)
 end
 
 -- Rule 5's timer runs on every tick, whatever cfg.enabled or the eSIM reading: no service starts it, service clears
--- it. Failing over (switching.decide) needs a decision tick.
+-- it. Failing over (switching.decide) needs a decision tick. Service on a valid card reading with no switch pending
+-- also ends the active profile's cooldown: it works.
 local function track_outage(ctx)
-  ctx.s.outage_since, ctx.outage_fired = policy.outage(ctx.s, ctx.cfg, ctx.obs)
-  local _, cause = policy.service(ctx.cfg, ctx.obs)
+  local s = ctx.s
+  s.outage_since, ctx.outage_fired = policy.outage(s, ctx.cfg, ctx.obs)
+  local status, cause = policy.service(ctx.cfg, ctx.obs)
   ctx.outage_cause = cause
+  if status == "ok" and ctx.card and not s.switch then
+    clear_cooldown(s, ctx.card)
+  end
 end
 
 function M.tick(cfg, prev, obs)

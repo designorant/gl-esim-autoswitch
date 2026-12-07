@@ -153,20 +153,28 @@ The daemon runs one tick every `tick_s` seconds.
 - **Counting.** The daemon reads the cellular interface's byte counters and
   books each tick's bytes to the profile that was active at the previous tick.
   Bytes count as roaming when the profile was roaming at the start of the tick.
-- **Priority.** Profiles are tried in config order. The daemon switches only
-  when the active profile can no longer be used, and then picks the first
-  usable profile from the top of the list. It never switches back to an earlier
-  profile on its own, so a profile chosen by hand is kept until it runs out.
+- **When it leaves.** The daemon leaves the active profile for four reasons
+  only: it has run out (below), it is disabled in the config, it is gone from
+  the card, or it is out of service now (below) and another profile can take
+  over. Nothing else moves it, a cooldown included.
+- **Priority.** Then it picks the first eligible profile from the top of the
+  config. It never switches back to an earlier profile on its own, so a profile
+  chosen by hand is kept until it runs out.
 - **Limits.** A profile runs out when its total use reaches `total_gb` less the
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
   roaming cap is still usable at home.
-- **Not usable** also means: disabled in the config, not on the card, the seed
-  profile, or in cooldown.
+- **Eligible** means: enabled, on the card, not the seed profile, not run out,
+  and not in cooldown.
+- **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
+  outage on it or a failed switch to it. A cooldown only keeps a profile from
+  being picked as a target. It ends early when the profile is active and has
+  service, or when you switch to it by hand.
 - **No service.** The active profile is out when it has no registration, no
   IPv4 address, or no reply to the data probe. Out for `outage_minutes`, and
-  still out on that tick, puts it in cooldown for `cooldown_minutes`, and the
-  daemon switches to the next usable profile. The `switch_start` event names
+  still out on that tick, puts it in cooldown, and the daemon switches to the
+  first eligible profile. With none eligible it stays, raises `exhausted` and
+  tries again after another `outage_minutes` out. The `switch_start` event names
   the cause: `no_registration`, `no_address` or `no_data`. No registration
   means both the LTE and the 5G query answered "not registered". A reading it
   cannot make sense of, including one query unanswered or a probe that could
@@ -186,8 +194,8 @@ The daemon runs one tick every `tick_s` seconds.
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
   Past that the daemon raises the `fuse` alert and stays where it is.
 - **All profiles used up.** The daemon stays on the active profile, keeps
-  counting and raises the `exhausted` alert. It switches again after a reset,
-  a config change or the end of a cooldown.
+  counting and raises the `exhausted` alert. It switches again when a profile
+  becomes eligible: after a reset, a config change or the end of a cooldown.
 - **Resets.** On a profile's `next_reset` date the daemon sets its usage to zero,
   ends its cooldown and moves the date on: by 30 days, or to the same day next
   month (cut to the month's last day). `none` resets once. Resets wait until the

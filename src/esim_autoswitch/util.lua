@@ -42,14 +42,25 @@ function M.find_row(esim, iccid)
   return nil
 end
 
--- The active ICCID when the reading is valid, else nil. Valid: every row has a well-formed, unique ICCID;
--- esim.active is one of them; no other row carries active=true (an adapter may flag rows to expose two active).
+-- The number of keys in t, whatever their type.
+local function key_count(t)
+  local n = 0
+  for _ in pairs(t) do
+    n = n + 1
+  end
+  return n
+end
+
+-- The active ICCID when the reading is valid, else nil. Valid: profiles is a plain list (keys exactly 1..n, so no
+-- row hides behind a gap; `#` is not used, it is unspecified on a table with holes); every row is a table with a
+-- well-formed, unique ICCID; esim.active is one of them; no other row carries active=true.
 function M.esim_active(esim)
   if type(esim) ~= "table" or type(esim.profiles) ~= "table" or not M.valid_iccid(esim.active) then
     return nil
   end
   local seen, found = {}, false
-  for _, row in ipairs(esim.profiles) do
+  for i = 1, key_count(esim.profiles) do
+    local row = esim.profiles[i]
     if type(row) ~= "table" or not M.valid_iccid(row.iccid) or seen[row.iccid] then
       return nil
     end

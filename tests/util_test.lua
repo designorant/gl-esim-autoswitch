@@ -51,4 +51,13 @@ return {
     t.eq(util.esim_active({ active = A, profiles = { row(A), row(A) } }), nil, "duplicate rows")
     t.eq(util.esim_active({ active = A, profiles = { row(A), "x" } }), nil, "non-table row")
   end,
+
+  ["F7 esim_active rejects sparse rows hiding a second active profile"] = function(t)
+    local C = "89000000000000000033"
+    local sparse = { [1] = row(A), [2] = row(B), [4] = row(C, { active = true }) }
+    t.eq(util.esim_active({ active = A, profiles = sparse }), nil, "row 3 missing, row 4 active")
+    t.eq(util.esim_active({ active = A, profiles = { [1] = row(A), [3] = row(B) } }), nil, "gap without a second active")
+    t.eq(util.esim_active({ active = A, profiles = { row(A), row(B), x = row(C) } }), nil, "a non-index key")
+    t.eq(util.esim_active({ active = A, profiles = { row(A), row(B), row(C, { active = true }) } }), nil, "last row")
+  end,
 }

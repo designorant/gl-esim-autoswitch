@@ -692,22 +692,21 @@ module.exports = (function () {
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
     // Header: the left column (the master switch) grows and keeps 280 px, so its help stays on one or two lines; the right
-    // column ("Now") is 400 px and wraps below as a whole when both do not fit (under a 712 px card body). On the setup
-    // profile the right column takes the full width: its block holds the recovery switch and Rearm.
+    // column (the current profile) is 400 px and wraps below as a whole when both do not fit (under a 712 px card body),
+    // also on the Seed Profile. Side by side, both start at the top: the status line has the title's line box
+    // (.esa-strong) and "Updated" the help's (.esa-muted: 14px, 1.5), so their baselines are level.
     W + ".esa-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding:4px 0}",
     W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:999 1 0;min-width:min(100%,280px)}",
     W + ".esa-head-right{display:flex;flex-direction:column;gap:16px;flex:1 1 400px;min-width:0}",
-    W + ".esa-head.is-seed .esa-head-right{flex-basis:100%}",
     W + ".esa-seed-switch{margin-top:12px}",
     W + ".esa-head-switch{display:flex;align-items:center;gap:16px;min-width:0}",
     W + ".esa-head-switch .gl-switch{flex:none}",
     W + ".esa-head-now{min-width:0}",
-    W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
-    W + ".esa-fresh{color:var(--text-weak);font-size:13px;margin-top:4px}",
+    W + ".esa-fresh{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-fresh.is-warning{color:" + INK("warning") + ";font-weight:700}",
     W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
-    // The setup-profile lines under "Now": plain secondary text; the stuck line in the warning ink (4.5:1, see INK).
+    // The Seed Profile lines in the header: plain secondary text; the stuck line in the warning ink (4.5:1, see INK).
     W + ".esa-seed-line{margin:4px 0 0;color:var(--text-regular);font-size:14px;line-height:1.5}",
     W + ".esa-seed-line.is-warning{color:" + INK("warning") + ";font-weight:700}",
     W + ".esa-seed-hint{margin:4px 0 0;color:var(--text-weak);font-size:13px;line-height:1.5}",
@@ -920,12 +919,14 @@ module.exports = (function () {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
-  // The header card: the master switch on the left, "Now" on the right. The recovery switch is a rare-case setting:
-  // it shows only on the setup profile, inside that state's block (render.seed). Each switch applies at once.
+  // The header card: the master switch on the left, the current profile on the right: a group named by a hidden label
+  // (no visible "Now"). Its status line and "Updated" use the line boxes of the switch's title and help, so each sits
+  // level with its counterpart. The recovery switch is a rare-case setting: it shows only on the Seed Profile, in that
+  // block under "Updated" (render.seed). Each switch applies at once.
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true),
-      h("div", { staticClass: "esa-head", class: { "is-seed": !!hv.seed } }, [
+      h("div", { staticClass: "esa-head" }, [
         h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [
           render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.setMaster(v); },
             { disabled: locked, ref: "esa-master" }),
@@ -933,14 +934,15 @@ module.exports = (function () {
             h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
         ])]),
         h("div", { staticClass: "esa-head-right" }, [
-          h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
-            h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed, hv), [
-            h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone }, t(hv.fresh.key, hv.fresh.values))]))
+          h("div", { staticClass: "esa-head-now", attrs: { role: "group", "aria-label": t("current_profile") } }, [
+            h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
+            h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone }, t(hv.fresh.key, hv.fresh.values))
+          ].concat(render.seed(h, vm, hv.seed, hv)))
         ])
       ])]);
   };
 
-  // The setup-profile lines under "Now" (H.seedView): the recovery state, the recovery switch (stock gl-switch, its help
+  // The Seed Profile lines under "Updated" (H.seedView): the recovery state, the recovery switch (stock gl-switch, its help
   // tied by aria-describedby; only when the status reports leave_seed), Rearm (stock gl-button) when the one attempt is
   // used, the rearm result, and one quiet line on how to switch by hand.
   render.seed = function (h, vm, sv, hv) {

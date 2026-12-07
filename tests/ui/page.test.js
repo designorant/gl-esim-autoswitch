@@ -2250,3 +2250,32 @@ test("V4: Reset usage now? then Save and reset: the Edit dialog comes back in fl
     delete global.document;
   }
 });
+
+test("V8: header: no visible 'Now'; the status line sits level with the title and 'Updated' with the help line, in every state; a named group", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  const rule = (sel) => (new RegExp('W \\+ "' + sel.replace(/[.]/g, "\\.") + '\\{([^}]*)\\}').exec(css) || [])[1] || "";
+  assert.strictEqual(EN.esim_autoswitch.now, undefined, "the 'Now' label is gone");
+  assert.strictEqual(EN.esim_autoswitch.current_profile, "Current profile");
+  const states = { managed: status(), seed: seedStatus({ leave_seed: false }), stuck: seedStatus({ recovery_used: true, attempt_id: "1.1" }),
+    unmanaged: status({ active_iccid: SEED, active_kind: "unmanaged", active_label: "Other" }), unknown: status({ active_kind: "unknown" }) };
+  for (const [name, s] of Object.entries(states)) {
+    const tree = render(readyWith(s));
+    const left = find(tree, (n) => n.data.staticClass === "esa-head-left")[0];
+    const block = find(tree, (n) => n.data.staticClass === "esa-head-now")[0];
+    assert.deepStrictEqual([block.data.attrs.role, block.data.attrs["aria-label"]], ["group", "Current profile"], name);
+    assert.ok(!/(^|\s)Now(\s|$)/.test(text(head(tree))), name + ": no 'Now' text");
+    assert.strictEqual(find(head(tree), (n) => n.data.staticClass === "esa-label").length, 0, name);
+    const leftText = find(left, (n) => n.data.staticClass === "esa-strong" || n.data.staticClass === "esa-muted").map((n) => n.data.staticClass);
+    const lines = kidsOf(block).map((n) => n.data.staticClass);
+    assert.deepStrictEqual(leftText, ["esa-strong", "esa-muted"], name);
+    assert.deepStrictEqual(lines.slice(0, 2), ["esa-strong", "esa-fresh"], name + ": status line, then Updated, as title then help");
+  }
+  // The same line boxes: the status line uses the title's class; Updated the help line's size and height, no margin.
+  assert.match(rule(".esa-muted"), /font-size:14px;line-height:1\.5/);
+  assert.match(rule(".esa-fresh"), /font-size:14px;line-height:1\.5/);
+  assert.doesNotMatch(rule(".esa-fresh"), /margin/);
+  // The Seed Profile block stays beside the switch on wide screens; stacked, it sits under it with the usual gap.
+  assert.doesNotMatch(css, /is-seed \.esa-head-right\{flex-basis:100%/);
+  const narrow = /@media screen and \(max-width:768px\)\{(.*?)"\s*,\s*\n?\s*"@media screen and \(max-width:480px\)/s.exec(SOURCE)[1];
+  assert.match(narrow, /\.esa-head-right\{flex:1 1 100%/);
+});

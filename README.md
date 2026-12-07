@@ -330,10 +330,12 @@ profiles are Normal Profiles. It is not managed unless you add it to the config.
 Applications > eSIM Auto Switch, in the router's admin panel (firmware 4.8.5). After an install, reload the
 browser tab once to see the menu entry. The page shows:
 
-- An **Automatic switching** switch (`main.enabled`), what the router uses now ("Using EE · roaming in Spain",
-  naming the serving network's country when the status has it, or "· at home"), how fresh the router's state is
+- An **Automatic switching** switch (`main.enabled`) and, level with it on the right (under it on a narrow
+  screen), what the router uses now ("Using EE · roaming in Spain", naming the serving network's country when the
+  status has it, or "· at home") and, level with the switch's help line, how fresh the router's state is
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
-  pending; a warning once the state is older than three ticks).
+  pending; a warning once the state is older than three ticks). Screen readers find this block as the "Current
+  profile" group.
 - While the card is on its Seed Profile, the header says so ("The card is on its Seed Profile (…). No data
   plan is active.") and shows a **Leave the Seed Profile automatically** switch (`main.leave_seed`): after
   `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the Seed

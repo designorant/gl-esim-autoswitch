@@ -15,7 +15,7 @@
         "leave_seed_help_one": "After 1 minute with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.",
         "leave_seed_help_n": "After {n} minutes with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.",
         "status_title": "Status",
-        "now": "Now",
+        "current_profile": "Current profile",
         "now_using_home": "Using {name} · at home",
         "now_using_roaming": "Using {name} · roaming",
         "now_using_roaming_in": "Using {name} · roaming in {country}",

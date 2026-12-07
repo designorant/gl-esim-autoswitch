@@ -184,7 +184,7 @@ The daemon runs one tick every `tick_s` seconds.
 | `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset per profile; alerts; a pending switch. ICCIDs show as their last 4 digits. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line. |
 | `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
-| `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines. Sends no switch and saves no state. |
+| `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines. Sends no switch and saves no state, but its events, such as a `switch_start` it did not carry out, go to the event log with a `dry_run` event. |
 
 `esim-autoswitchd once` without `--dry-run` runs a real tick. Stop the service
 first (`/etc/init.d/esim_autoswitch stop`), or two copies write the same state.

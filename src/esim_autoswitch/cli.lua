@@ -11,7 +11,7 @@ M.USAGE = {
   "Usage: esim-autoswitchd [command]",
   "  run               run the daemon (the default; the init script runs this)",
   "  once [--dry-run]  run one tick and print its actions as JSON lines; --dry-run sends no switch and saves",
-  "                    no state. Without --dry-run, stop the service first.",
+  "                    no state, but its events go to the event log. Without --dry-run, stop the service first.",
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",

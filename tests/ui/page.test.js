@@ -816,6 +816,13 @@ test("T7: h1 then h2 headings in stock title slots; profiles and log are lists; 
   assert.strictEqual(find(tree, (n) => n.data.ref === "esa-h-profiles")[0].data.attrs.tabindex, -1);
 });
 
+test("T8: the page's own CSS adds no transition or animation outside a prefers-reduced-motion guard", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  assert.ok(css && css.includes(".esa-row"));
+  const unguarded = css.replace(/@media[^{]*prefers-reduced-motion[^{]*\{[^}]*\}/g, "");
+  assert.doesNotMatch(unguarded, /transition|animation|@keyframes/);
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

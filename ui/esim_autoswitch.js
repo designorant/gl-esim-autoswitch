@@ -29,6 +29,12 @@ module.exports = (function () {
 
   H.last4 = function (iccid) { return "…" + String(iccid || "").slice(-4); };
 
+  // A name as the page shows it: every run of 12 or more digits (an ICCID, an IMSI) becomes "…" and its last 4 digits.
+  // Applied where names enter the view models (rowView, headerView, seedView, watchState, the Add list).
+  H.mask = function (name) {
+    return name == null ? name : String(name).replace(/\d{12,}/g, function (run) { return H.last4(run); });
+  };
+
   // Exact GB with 3 decimals (the contract's display rule for byte counts).
   H.gb3 = function (bytes) {
     var n = Number(bytes) / 1e9;
@@ -406,7 +412,7 @@ module.exports = (function () {
     var limit = function (v) { return v === "" ? null : Number(v) * 1e9; };
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
-    var name = p.name || H.last4(iccid);
+    var name = H.mask(p.name) || H.last4(iccid);
     return {
       iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
       name: name, isSeed: p.is_seed === true, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
@@ -429,7 +435,7 @@ module.exports = (function () {
   };
 
   // The active profile's card label (active_label), else "…1234".
-  H.activeLabel = function (s) { return s.active_label || H.last4(s.active_iccid); };
+  H.activeLabel = function (s) { return H.mask(s.active_label) || H.last4(s.active_iccid); };
 
   // Minutes left until the router's switch_at, on the router's clock (s.now plus the seconds since the reply arrived):
   // { key: "seed_countdown", n } from one minute, "seed_countdown_soon" under it; never negative.
@@ -456,7 +462,7 @@ module.exports = (function () {
       var c = H.countdown(s, sinceS);
       out.phase = "countdown";
       // switch_at comes only with a target, so a name or its last digits is there.
-      out.lines.push({ key: c.key, values: { name: sd.target_name || "…" + (sd.target_iccid_tail || ""), n: c.n }, tone: "plain" });
+      out.lines.push({ key: c.key, values: { name: H.mask(sd.target_name) || "…" + (sd.target_iccid_tail || ""), n: c.n }, tone: "plain" });
     } else out.lines.push({ key: "seed_waiting", tone: "plain" });
     return out;
   };
@@ -466,8 +472,8 @@ module.exports = (function () {
   // without active_kind) name the profile in use.
   H.headerView = function (s, d, ageS, sinceS) {
     var names = {};
-    s.profiles.forEach(function (p) { names[p.iccid] = p.name; });
-    (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = u.name; });
+    s.profiles.forEach(function (p) { names[p.iccid] = H.mask(p.name); });
+    (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = H.mask(u.name); });
     var nameOf = function (k) { return names[k] || H.last4(k); };
     var now, kind = s.active_kind;
     if (s.switch && s.switch.to) now = { key: "now_switching", values: { to: nameOf(s.switch.to) } };
@@ -579,7 +585,7 @@ module.exports = (function () {
     var p = s.profiles.filter(function (x) { return x.iccid === s.active_iccid; })[0];
     var u = (s.unconfigured || []).filter(function (x) { return x.iccid === s.active_iccid; })[0];
     var f = H.freshness(s, ageS);
-    var out = { active: s.active_iccid || null, name: (p && p.name) || (u && u.name) || H.last4(s.active_iccid),
+    var out = { active: s.active_iccid || null, name: H.mask((p && p.name) || (u && u.name)) || H.last4(s.active_iccid),
       fresh: f.tone === "plain" ? "ok" : f.key, stale: !!loadError };
     var ph = H.phase(s, sinceS);
     if (ph) { out.phase = ph.phase; out.say = ph.say; }
@@ -1077,7 +1083,7 @@ module.exports = (function () {
     if (s.card_known === false) body = h("div", { staticClass: "esa-empty" }, t("card_unknown"));
     else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
     else body = h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, list.map(function (u) {
-      var name = u.name || t("unnamed");
+      var name = H.mask(u.name) || t("unnamed");
       return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-name-line" }, [h("span", { staticClass: "esa-strong-sm" }, name)]
           .concat(render.seedTag(h, vm, u.is_seed === true))),
         h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]),

@@ -1471,3 +1471,43 @@ test("G5: a configured setup profile and a setup profile on the card carry a 'Se
   assert.strictEqual(text(find(added, (n) => n.data.staticClass === "esa-tag")), "Setup profile");
   assert.ok(/\.esa-tag\{[^}]*border:1px solid currentColor[^}]*color:" \+ INK\("primary"\)/.test(SOURCE), "outlined, INK colour");
 });
+
+// ---- G6: identifier masking ----
+
+test("G6: mask keeps short numbers and shows a 12+ digit run as … and its last four", () => {
+  assert.strictEqual(H.mask("Plan 89000000000000000066"), "Plan …0066");
+  assert.strictEqual(H.mask("Vodafone 5G 2024"), "Vodafone 5G 2024");
+  assert.strictEqual(H.mask("123456789012"), "…9012");
+  assert.strictEqual(H.mask("12345678901"), "12345678901");
+  assert.strictEqual(H.mask("a 234150000000001 b 89000000000000000077"), "a …0001 b …0077");
+  assert.strictEqual(H.mask(undefined), undefined);
+});
+
+test("G6: names carrying an ICCID never show it, in text or in any accessible label, in every place a name appears", () => {
+  const LONG = "89000000000000000066", SHOWN = "…0066";
+  const s = seedStatus({ switch_at: 1800000300, target_name: "To " + LONG }, {
+    active_label: LONG,
+    profiles: status().profiles.map((p) => p.iccid === A ? Object.assign({}, p, { name: "Card " + LONG }) : p),
+    unconfigured: [{ iccid: D, name: LONG }, { iccid: SEED, name: LONG, is_seed: true }] });
+  const v = readyWith(s);
+  v.openEdit(A);
+  const tree = render(v);
+  const all = [];
+  walk(tree, (n) => { for (const val of Object.values((n.data && n.data.attrs) || {})) all.push(String(val)); });
+  const body = text(tree);
+  for (const str of all.concat([body])) assert.doesNotMatch(str, /\d{12,}/, str);
+  assert.match(body, /setup profile \(…0066\)/);
+  assert.match(body, /Switching to To …0066 in about/);
+  assert.ok(all.includes("Edit Card " + SHOWN) && all.includes("Actions for Card " + SHOWN) && all.includes("Add setup profile " + SHOWN));
+  assert.ok(all.includes("Use Card " + SHOWN + " for switching"));
+  const w = H.watchState(s, 0, false, 0);
+  assert.strictEqual(w.name, SHOWN);
+  assert.strictEqual(H.watchState(status({ profiles: s.profiles }), 0, false).name, "Card " + SHOWN);
+  v.add(s.unconfigured[0]);
+  // An added row (refs are Vue-only and keep the ICCID; nothing in the DOM does).
+  const row = find(render(v), (n) => n.tag === "tr" && n.data.key === D)[0];
+  const rowAttrs = [];
+  walk(row, (n) => { for (const val of Object.values((n.data && n.data.attrs) || {})) rowAttrs.push(String(val)); });
+  for (const str of rowAttrs.concat([text(row)])) assert.doesNotMatch(str, /\d{12,}/, str);
+  assert.match(text(row), /…0066/);
+});

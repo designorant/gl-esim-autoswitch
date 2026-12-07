@@ -110,8 +110,10 @@ return {
   ["clock_ok follows the flag file"] = function(t)
     t.eq(with(nil, { ["/tmp/modem-ntp-valid"] = "" }).build(CFG, 1).clock_ok, true, "empty file exists")
     t.eq(with(nil, {}).build(CFG, 1).clock_ok, false, "no file")
-    local cfg = (config.validate({ main = { clock_flag = "" } }))
-    t.eq(with(nil, {}).build(cfg, 1).clock_ok, true, "no flag configured")
+    local cfg = (config.validate({ main = { clock_flag = "none" } }))
+    t.eq(with(nil, {}).build(cfg, 1).clock_ok, true, "clock_flag none: no check")
+    local blank = (config.validate({ main = { clock_flag = "" } }))
+    t.eq(with(nil, {}).build(blank, 1).clock_ok, false, "empty is the default flag, which is missing")
     t.eq(with({ read_file = boom }).build(CFG, 1).clock_ok, nil, "read_file throws")
   end,
 

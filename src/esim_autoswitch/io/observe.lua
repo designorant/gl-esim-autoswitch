@@ -32,9 +32,9 @@ function M.new(deps)
   local read_file, json, now, date = deps.read_file, deps.json, deps.now, deps.date
   local obj = {}
 
-  -- True when no flag is configured or the flag file exists.
+  -- True when the flag is "none" (no check) or the flag file exists.
   local function clock_ok(flag)
-    if flag == "" then
+    if flag == "none" then
       return true
     end
     if type(flag) ~= "string" then

@@ -36,10 +36,11 @@ return {
     end
   end,
 
-  ["clock_flag takes an absolute path or an empty string"] = function(t)
+  ["clock_flag takes an absolute path or none; empty is missing (UCI does not store '')"] = function(t)
     accepted(t, "clock_flag", "/var/state/ntp_ok")
+    accepted(t, "clock_flag", "none")
     local cfg, errors = main_with("clock_flag", "")
-    t.eq(cfg.clock_flag, "", "empty turns the check off")
+    t.eq(cfg.clock_flag, DEFAULTS.clock_flag, "empty is the default path")
     t.eq(errors, {})
     for _, bad in ipairs({ HOSTILE, "tmp/flag", "/tmp/a b", "/tmp/$(id)", "/", "~/flag" }) do
       rejected(t, "clock_flag", bad)

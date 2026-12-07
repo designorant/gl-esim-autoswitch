@@ -98,7 +98,7 @@ the error once per config load (see `esim-autoswitchd log`).
 | `slot` | `1` | The SIM slot that holds the eSIM, for the stock cap check. |
 | `bus` | `0001:01:00.0` | The modem bus, as `gl_modem -B` takes it. |
 | `stock_section` | `modem_0001_traffic_limit` | The `glmodem` section of the stock data cap. |
-| `clock_flag` | `/tmp/modem-ntp-valid` | A file that exists once the clock is set. Resets wait for it. Empty turns the check off. |
+| `clock_flag` | `/tmp/modem-ntp-valid` | A file that exists once the clock is set. Resets wait for it. `none` turns the check off. |
 | `state_dir` | `/etc/esim_autoswitch` | Saved state, event log and `adjust.json`, on flash. |
 | `run_dir` | `/tmp/esim_autoswitch` | Live state and the stop file, in RAM. |
 

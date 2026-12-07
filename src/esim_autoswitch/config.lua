@@ -34,12 +34,13 @@ end
 local abs_path = matcher("^/[%w%._/%-]+$")
 local LOCATIONS = { auto = true, home = true, roaming = true }
 
--- {option, default, check, error text, empty string allowed}. These values reach paths and command lines.
+-- {option, default, check, error text}. These values reach paths and command lines.
 local MAIN_STRINGS = {
   { "ifname", "rmnet_mhi0", util.valid_ifname, "is not an interface name" },
   { "bus", "0001:01:00.0", matcher("^[%x:%.]+$"), "is not a modem bus such as 0001:01:00.0" },
   { "stock_section", "modem_0001_traffic_limit", matcher("^[%w_]+$"), "is not a UCI section name" },
-  { "clock_flag", "/tmp/modem-ntp-valid", abs_path, "is not an absolute path", true }, -- '' turns the check off
+  { "clock_flag", "/tmp/modem-ntp-valid", function(s) return s == "none" or abs_path(s) end,
+    "is not an absolute path or none" }, -- none turns the check off (UCI does not store '')
   { "state_dir", "/etc/esim_autoswitch", abs_path, "is not an absolute path" },
   { "run_dir", "/tmp/esim_autoswitch", abs_path, "is not an absolute path" },
   { "location", "auto", function(s) return LOCATIONS[s] == true end, "is not auto, home or roaming" },
@@ -64,12 +65,10 @@ local function validate_main(main, errors)
   end
 
   for _, spec in ipairs(MAIN_STRINGS) do
-    local key, default, valid, what, empty_ok = spec[1], spec[2], spec[3], spec[4], spec[5]
+    local key, default, valid, what = spec[1], spec[2], spec[3], spec[4]
     local raw = get(main, key)
     cfg[key] = default
-    if empty_ok and main[key] == "" then
-      cfg[key] = ""
-    elseif raw ~= nil then
+    if raw ~= nil then
       if valid(raw) then
         cfg[key] = raw
       else

@@ -381,13 +381,12 @@ Measured over 22 switches between four profiles on a GL-X3000:
 | --- | --- | --- |
 | The card reports the new profile active | 5 s | 50 s |
 | Data flows again | 30 to 60 s | 80 s |
-| A switch the eSIM service ignored | 1 in 22 | |
 
-What the daemon does about it:
+If a switch does not complete within `switch_timeout_s` (3 minutes by default), the daemon logs it as failed, skips
+that profile for `cooldown_minutes` (1 hour) and switches to the next profile in the list. The failure shows in the Switch log and the profile reads
+"Skipped until" on the admin page.
 
-- It waits for the switch timeout before it calls a switch failed, then skips that profile for a while and takes
-  the next one.
-- It keeps its own usage count per profile, because the modem's counters do not reset on a switch.
+- The daemon keeps its own usage count per profile, because the modem's counters do not reset on a switch.
 - It never replaces a real signal reading with the "no service" the modem reports just after a switch.
 
 ## Known limits

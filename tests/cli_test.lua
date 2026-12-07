@@ -2,69 +2,10 @@
 local cli = require("esim_autoswitch.cli")
 local F = require("io_fixtures")
 
-local T0 = 1800000000 -- 2027-01-15 08:00:00 UTC
-local FLASH, LIVE = "/etc/esim_autoswitch/state.json", "/tmp/esim_autoswitch/state.json"
-local EVENTS = "/etc/esim_autoswitch/events.log"
+local C = require("cli_fixtures")
 
-local CARD = '{"code":200,"data":{"profile_list":['
-  .. '{"iccid":"' .. F.SEED .. '","class":1,"state":0,"sp_name":"Seed"},'
-  .. '{"iccid":"' .. F.A .. '","class":2,"state":1,"nk_name":"Alpha"},'
-  .. '{"iccid":"' .. F.B .. '","class":2,"state":0,"sp_name":"Beta\'s; x"}]}}'
-
-local UCI = {
-  main = { [".type"] = "main", [".index"] = 0 },
-  a = { [".type"] = "profile", [".index"] = 1, iccid = F.A, name = "Alpha", total_gb = "10", roaming_gb = "4",
-    next_reset = "2027-02-01", ["repeat"] = "monthly" },
-  b = { [".type"] = "profile", [".index"] = 2, iccid = F.B }, -- unnamed: config uses the ICCID as its name
-}
-
-local function state(over)
-  local s = {
-    version = 1, saved_at = T0 - 60, active_iccid = F.A, switch_times = {},
-    profiles = { [F.A] = { total = 1234567890, roaming = 500000000 }, [F.B] = { total = 0, roaming = 0,
-      cooldown_until = T0 + 600 } },
-    alerts = { exhausted = false, fuse = true, stock_cap = true, unmanaged = false },
-  }
-  for k, v in pairs(over or {}) do
-    s[k] = v
-  end
-  return F.json.encode(s)
-end
-
--- A fixture router. files: path -> content. Returns the prims, the printed lines, the run calls and the fs.
-local function router(files, replies)
-  local fs = F.fs(files or {})
-  local run, calls = F.runner(replies or { { '"status"', { rc = 0, out = CARD } } })
-  local out = {}
-  local p = {
-    run = run, read_file = fs.read_file, write_file = fs.write_file, rename = fs.rename, remove = fs.remove,
-    json = F.json, now = function() return T0 end,
-    date = function(fmt, t) return os.date("!" .. fmt, t) end,
-    new_cursor = function()
-      return { get_all = function() return UCI end, get = function() return nil end }
-    end,
-    sleep = function() end, warn = function() end,
-    print = function(line) out[#out + 1] = line end,
-  }
-  return p, out, calls, fs
-end
-
-local function no_full_iccid(t, lines)
-  for _, line in ipairs(lines) do
-    for d in line:gmatch("%d+") do
-      t.ok(#d < 12, "ICCID digits printed: " .. line)
-    end
-  end
-end
-
-local function find(lines, pattern)
-  for i, line in ipairs(lines) do
-    if line:find(pattern) then
-      return line, i
-    end
-  end
-  return nil
-end
+local T0, FLASH, LIVE, EVENTS, CARD = C.T0, C.FLASH, C.LIVE, C.EVENTS, C.CARD
+local state, router, find, no_full_iccid = C.state, C.router, C.find, C.no_long_digits
 
 return {
   ["status: one row per profile in config order, GB with 2 decimals, flags, alerts"] = function(t)

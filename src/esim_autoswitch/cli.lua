@@ -1,4 +1,9 @@
--- The esim-autoswitchd command line. M.main(argv, p) -> exit code; p as in app.lua. All output goes to p.print.
+-- The esim-autoswitchd command line. M.main(argv, p) -> exit code; p as in app.lua plus
+-- acquire_lock() -> true | false[, err]: the single-instance lock, held until the process exits. Output goes to
+-- p.print, errors to p.warn (stderr).
+-- run, once (without --dry-run) and flush take the lock first: held by another process, they print
+-- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
+-- status, log, discover and once --dry-run take no lock.
 -- status and log never print a full ICCID (view.mask on every line); discover does, because the config needs them.
 
 local app = require("esim_autoswitch.app")
@@ -12,6 +17,7 @@ M.USAGE = {
   "  run               run the daemon (the default; the init script runs this)",
   "  once [--dry-run]  run one tick and print its actions as JSON lines; --dry-run sends no switch and saves",
   "                    no state, but its events go to the event log. Without --dry-run, stop the service first.",
+  "  flush             copy the live state to flash if it is newer (the init script runs this on stop)",
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",
@@ -30,11 +36,25 @@ local function masked(p, lines)
   end
 end
 
+-- nil when this process now holds the instance lock, else the exit code.
+local function lock(p)
+  local ok, err = p.acquire_lock()
+  if ok then
+    return nil
+  end
+  p.warn("esim-autoswitchd: " .. (err and tostring(err) or "already running"))
+  return err and 1 or 3
+end
+
 local commands = {}
 
 function commands.run(p, a, args)
   if args[1] ~= nil then
     return usage(p, 2)
+  end
+  local busy = lock(p)
+  if busy then
+    return busy
   end
   app.daemon(p, a, false).run()
   return 0
@@ -45,10 +65,36 @@ function commands.once(p, a, args)
   if (args[1] ~= nil and not dry) or args[2] ~= nil then
     return usage(p, 2)
   end
+  local busy = not dry and lock(p)
+  if busy then
+    return busy
+  end
   local d = app.daemon(p, a, dry)
   local c = d.step(d.start())
   for _, action in ipairs(c.actions or {}) do
     p.print(p.json.encode(action) or "")
+  end
+  return 0
+end
+
+-- Copies the live state to flash when its saved_at is the greater (or flash has none). Exit 1 on a write error.
+function commands.flush(p, a, args)
+  if args[1] ~= nil then
+    return usage(p, 2)
+  end
+  local busy = lock(p)
+  if busy then
+    return busy
+  end
+  local paths = daemon.paths(app.config(a))
+  local live, flash = a.store.load({ paths.live }), a.store.load({ paths.flash })
+  if live == nil or (flash ~= nil and flash.saved_at >= live.saved_at) then
+    return 0
+  end
+  local ok, err = a.store.save(paths.flash, live)
+  if not ok then
+    p.warn("esim-autoswitchd: flush: " .. tostring(err))
+    return 1
   end
   return 0
 end

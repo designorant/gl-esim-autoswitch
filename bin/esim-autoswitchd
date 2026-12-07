@@ -11,7 +11,10 @@ if type(json.encode_empty_table_as_object) == "function" then
 end
 
 local exec = require("esim_autoswitch.io.exec")
+local nixfile = require("esim_autoswitch.io.nixfile")
 local cli = require("esim_autoswitch.cli")
+
+local LOCK = "/var/lock/esim_autoswitch.lock"
 
 local function read_file(path)
   local f = io.open(path, "rb")
@@ -37,6 +40,17 @@ local function write_file(path, data)
 end
 
 local has_nixio, nixio = pcall(require, "nixio")
+-- Kept for the life of the process: it holds the open lock file.
+local nix = has_nixio and nixfile.new({ nixio = nixio }) or nil
+
+-- The single-instance lock. Without nixio there is no lock and this returns true (documented fallback).
+local function acquire_lock()
+  if nix == nil then
+    return true
+  end
+  return nix.lock(LOCK)
+end
+
 local function sleep(seconds)
   if has_nixio and nixio.nanosleep then
     local s = math.floor(seconds)
@@ -59,6 +73,7 @@ local prims = {
     return require("uci").cursor()
   end,
   sleep = sleep,
+  acquire_lock = acquire_lock,
   warn = function(line)
     io.stderr:write(line, "\n")
   end,

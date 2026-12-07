@@ -49,9 +49,10 @@ cat >"$STAGE/remote.sh" <<'EOF'
 #!/bin/sh
 # Runs on the router from the unpacked archive. Touches only esim_autoswitch's own files.
 # Stage: the new modules go to $LIB.new (checked against the module list), the launcher and init script to *.new,
-# while the old installation still runs. Swap: the service stops, $LIB -> $LIB.old, $LIB.new -> $LIB, the *.new
-# files are renamed into place, $LIB.old is removed. A failure before the swap leaves the old installation and
-# the service as they were; a failure during it moves the old modules back and restarts a service that ran.
+# while the old installation still runs. Swap: the service stops, the old modules, launcher and init script move
+# to *.old, the three new ones move into place, the *.old copies are removed. The swap is all-or-nothing: a
+# failure before it leaves the old installation and the service as they were; a failure during it puts all
+# three old items back, restarts a service that ran and exits non-zero.
 set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 LIB=/usr/lib/lua/esim_autoswitch
@@ -65,12 +66,31 @@ if [ -x "$INIT" ] && "$INIT" running >/dev/null 2>&1; then
 fi
 PHASE=stage
 
+# had: whether the item existed before the swap (1 or 0).
+HAD_LIB=0
+HAD_BIN=0
+HAD_INIT=0
+[ -d "$LIB" ] && HAD_LIB=1
+[ -e "$BIN" ] && HAD_BIN=1
+[ -e "$INIT" ] && HAD_INIT=1
+
+# Puts $1.old back over $1. With no .old, an item that existed was never moved aside and stays; one that did not
+# exist is removed. A restore that fails is reported and the others still run.
+restore() {
+	if [ -e "$1.old" ]; then
+		rm -rf "$1" && mv "$1.old" "$1" || echo "Could not restore $1 from $1.old." >&2
+	elif [ "$2" -eq 0 ]; then
+		rm -rf "$1"
+	fi
+}
+
 on_exit() {
 	rc=$?
 	[ "$rc" -eq 0 ] && return 0
-	if [ "$PHASE" = swap ] && [ -d "$OLD" ]; then
-		rm -rf "$LIB"
-		mv "$OLD" "$LIB"
+	if [ "$PHASE" = swap ]; then
+		restore "$LIB" "$HAD_LIB"
+		restore "$BIN" "$HAD_BIN"
+		restore "$INIT" "$HAD_INIT"
 	fi
 	rm -rf "$NEW" "$BIN.new" "$INIT.new"
 	if [ "$PHASE" != stage ] && [ "$WAS_RUNNING" -eq 1 ]; then
@@ -81,7 +101,7 @@ on_exit() {
 trap on_exit EXIT
 
 mkdir -p /usr/lib/lua /usr/sbin /etc/init.d /lib/upgrade/keep.d
-rm -rf "$NEW" "$OLD"
+rm -rf "$NEW" "$OLD" "$BIN.old" "$INIT.old"
 cp -R "$SRC/lua" "$NEW"
 find "$NEW" -type d -exec chmod 0755 {} \;
 find "$NEW" -type f -exec chmod 0644 {} \;
@@ -100,15 +120,16 @@ PHASE=swap
 if [ -x "$INIT" ]; then
 	"$INIT" stop || true # the old stop copies the live state to flash
 fi
-if [ -d "$LIB" ]; then
-	mv "$LIB" "$OLD"
-fi
+# All three old items move aside first and stay until all three new ones are in place.
+[ "$HAD_LIB" -eq 0 ] || mv "$LIB" "$OLD"
+[ "$HAD_BIN" -eq 0 ] || mv "$BIN" "$BIN.old"
+[ "$HAD_INIT" -eq 0 ] || mv "$INIT" "$INIT.old"
 mv "$NEW" "$LIB"
 mv "$BIN.new" "$BIN"
 mv "$INIT.new" "$INIT"
 
 PHASE=finish
-rm -rf "$OLD"
+rm -rf "$OLD" "$BIN.old" "$INIT.old"
 cp "$SRC/keep" /lib/upgrade/keep.d/esim_autoswitch
 chmod 0644 /lib/upgrade/keep.d/esim_autoswitch
 if [ -e /etc/config/esim_autoswitch ]; then
@@ -139,8 +160,9 @@ if [ "$DRY" -eq 1 ]; then
 	echo "  /etc/init.d/esim_autoswitch (0755)"
 	echo "  /lib/upgrade/keep.d/esim_autoswitch (0644)"
 	echo "  /etc/config/esim_autoswitch (0644, only if it does not exist)"
-	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then the"
-	echo "old directory moves to esim_autoswitch.old, the new one into place, and the old one is removed."
+	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then the old"
+	echo "modules, launcher and init script move to *.old, the new ones move into place, and the *.old copies are"
+	echo "removed. If any move fails, all three old items are put back and the service is restarted if it ran."
 	echo
 	echo "Archive contents:"
 	tar -tzf "$ARCHIVE" | sed 's/^/  /'

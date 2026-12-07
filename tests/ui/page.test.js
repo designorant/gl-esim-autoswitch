@@ -1878,3 +1878,27 @@ test("M4 (Sol ui:166): when the router reaches the drafted value, that edit and 
   v.accept(withProfile(C, { total_limit_bytes: 30e9 }));
   assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
 });
+
+// ---- M5: header ----
+
+test("M5a: on the setup profile the 'not in the list below' notice does not render: the header says it (as for kind unmanaged)", () => {
+  for (const seed of [{ leave_seed: false }, { leave_seed: true, recovery_used: true, attempt_id: "1.1" }]) {
+    const s = seedStatus(seed, { alerts: { unmanaged: true } });
+    assert.ok(!H.alertList(s).some((a) => a.key === "alert_unmanaged"), JSON.stringify(seed));
+    assert.strictEqual(find(render(readyWith(s)), (n) => n.tag === "gl-tips" && /The profile in use is not in the list below/.test(text(n))).length, 0);
+  }
+});
+
+test("M5b: while a switch is pending, Now says 'Switching to <target>…' for every kind of profile being left, never 'Using'", () => {
+  const sw = { from: A, to: B, started_at: 1799999990 };
+  const setupConfigured = status({ switch: sw, active_kind: "managed",
+    profiles: status().profiles.map((p) => p.iccid === A ? Object.assign({}, p, { is_seed: true, name: "DXY-BICS" }) : p) });
+  const cases = [setupConfigured, status({ switch: sw, active_kind: "unmanaged", active_iccid: SEED }),
+    seedStatus({ switch_at: 1800000300, target_name: "Backup" }, { switch: { from: SEED, to: B, started_at: 1 } }),
+    status({ switch: sw, active_kind: "unknown" }), status({ switch: sw, active_kind: "none", active_iccid: undefined })];
+  for (const s of cases) {
+    const now = headNow(readyWith(s));
+    assert.match(now, /Switching to Backup…/, s.active_kind);
+    assert.doesNotMatch(now, /Using|at home|setup profile \(/, s.active_kind);
+  }
+});

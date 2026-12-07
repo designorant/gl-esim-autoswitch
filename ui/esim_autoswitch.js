@@ -588,9 +588,11 @@ module.exports = (function () {
   };
 
   // Warnings above the profiles, in the order they matter. The unmanaged alert is left out while the header already
-  // says it (its "Using ..., which is not in the list below" line): one message, in the header.
+  // says it: its "Using ..., which is not in the list below" line, or the setup-profile line (the service raises
+  // unmanaged there whenever leaving the setup profile is off): one message, in the header.
   H.alertList = function (s) {
-    var out = [], a = s.alerts || {}, inHeader = H.nowLine(s).key === "now_using_unmanaged";
+    var out = [], a = s.alerts || {}, line = H.nowLine(s).key;
+    var inHeader = line === "now_using_unmanaged" || line === "now_seed";
     ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
       if (k === "unmanaged" && inHeader) return;
       if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });

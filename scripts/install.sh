@@ -1,20 +1,23 @@
 #!/bin/sh
 # Installs esim-autoswitch on a router over one SSH session.
-# Usage: scripts/install.sh [--dry-run] <user@host>
+# Usage: scripts/install.sh [--dry-run] [--no-ui] <user@host>
 # --dry-run prints the files, the archive listing and the remote commands, and connects to nothing.
+# --no-ui skips the admin page (RPC module, page bundle, menu entry, translation); installed ones stay as they are.
 # The router side touches only this project's files; /etc/config/esim_autoswitch is installed only when missing.
 set -eu
 
 usage() {
-	echo "Usage: $0 [--dry-run] <user@host>" >&2
+	echo "Usage: $0 [--dry-run] [--no-ui] <user@host>" >&2
 	exit 2
 }
 
 DRY=0
+UI=1
 HOST=
 for a in "$@"; do
 	case "$a" in
 	--dry-run) DRY=1 ;;
+	--no-ui) UI=0 ;;
 	-*) usage ;;
 	*)
 		[ -z "$HOST" ] || usage
@@ -42,6 +45,21 @@ cp "$ROOT/bin/esim-autoswitchd" "$STAGE/esim-autoswitchd"
 cp "$ROOT/files/esim_autoswitch.init" "$STAGE/esim_autoswitch.init"
 cp "$ROOT/files/esim_autoswitch.config" "$STAGE/esim_autoswitch.config"
 printf '%s\n' /etc/config/esim_autoswitch /etc/esim_autoswitch/ >"$STAGE/keep"
+# The admin page: ui/<name> -> <router path>, listed in ui/items. Stock UI packages only drop these files in place
+# (no postinst, no service restart); the panel reads the menu directory on each request.
+UI_ITEMS="esim_autoswitch.rpc:/usr/lib/oui-httpd/rpc/esim_autoswitch
+gl-sdk4-ui-esim_autoswitch.common.js.gz:/www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz
+esim_autoswitch.json:/usr/share/oui/menu.d/esim_autoswitch.json
+gl-sdk4-ui-esim_autoswitch.en.json:/www/i18n/gl-sdk4-ui-esim_autoswitch.en.json"
+if [ "$UI" -eq 1 ]; then
+	mkdir -p "$STAGE/ui"
+	cp "$ROOT/rpc/esim_autoswitch.lua" "$STAGE/ui/esim_autoswitch.rpc"
+	gzip -9 -n -c "$ROOT/ui/esim_autoswitch.js" >"$STAGE/ui/gl-sdk4-ui-esim_autoswitch.common.js.gz"
+	cp "$ROOT/files/esim_autoswitch.menu.json" "$STAGE/ui/esim_autoswitch.json"
+	cp "$ROOT/ui/esim_autoswitch.en.json" "$STAGE/ui/gl-sdk4-ui-esim_autoswitch.en.json"
+	printf '%s\n' "$UI_ITEMS" >"$STAGE/ui/items"
+	printf '%s\n' "$UI_ITEMS" | sed 's/^[^:]*://' >>"$STAGE/keep"
+fi
 # The module list the router checks its staged copy against before the swap.
 printf '%s\n' $MODULES >"$STAGE/modules"
 
@@ -52,7 +70,8 @@ cat >"$STAGE/remote.sh" <<'EOF'
 # while the old installation still runs. Swap: the service stops, the old modules, launcher and init script move
 # to *.old, the three new ones move into place, the *.old copies are removed. The swap is all-or-nothing: a
 # failure before it leaves the old installation and the service as they were; a failure during it puts all
-# three old items back, restarts a service that ran and exits non-zero.
+# three old items back, restarts a service that ran and exits non-zero. The admin page's files (ui/items, when
+# the archive has them) are staged as *.new and swapped with the same all-or-nothing rule.
 set -eu
 SRC=$(cd "$(dirname "$0")" && pwd)
 LIB=/usr/lib/lua/esim_autoswitch
@@ -73,6 +92,18 @@ HAD_INIT=0
 [ -d "$LIB" ] && HAD_LIB=1
 [ -e "$BIN" ] && HAD_BIN=1
 [ -e "$INIT" ] && HAD_INIT=1
+# The admin page's router paths, and those that existed before the swap.
+UI_DESTS=
+UI_HAD=
+if [ -f "$SRC/ui/items" ]; then
+	UI_DESTS=$(sed 's/^[^:]*://' "$SRC/ui/items")
+	for d in $UI_DESTS; do
+		[ ! -e "$d" ] || UI_HAD="$UI_HAD $d"
+	done
+fi
+had_ui() {
+	case " $UI_HAD " in *" $1 "*) echo 1 ;; *) echo 0 ;; esac
+}
 
 # Puts $1.old back over $1. With no .old, an item that existed was never moved aside and stays; one that did not
 # exist is removed. A restore that fails is reported and the others still run.
@@ -91,8 +122,14 @@ on_exit() {
 		restore "$LIB" "$HAD_LIB"
 		restore "$BIN" "$HAD_BIN"
 		restore "$INIT" "$HAD_INIT"
+		for d in $UI_DESTS; do
+			restore "$d" "$(had_ui "$d")"
+		done
 	fi
 	rm -rf "$NEW" "$BIN.new" "$INIT.new"
+	for d in $UI_DESTS; do
+		rm -f "$d.new"
+	done
 	if [ "$PHASE" != stage ] && [ "$WAS_RUNNING" -eq 1 ]; then
 		"$INIT" start || true
 	fi
@@ -115,6 +152,18 @@ cp "$SRC/esim-autoswitchd" "$BIN.new"
 chmod 0755 "$BIN.new"
 cp "$SRC/esim_autoswitch.init" "$INIT.new"
 chmod 0755 "$INIT.new"
+if [ -n "$UI_DESTS" ]; then
+	while IFS=: read -r name dest; do
+		mkdir -p "$(dirname "$dest")"
+		rm -f "$dest.old"
+		if [ ! -s "$SRC/ui/$name" ]; then
+			echo "Staged UI file missing or empty: $name" >&2
+			exit 1
+		fi
+		cp "$SRC/ui/$name" "$dest.new"
+		chmod 0644 "$dest.new"
+	done <"$SRC/ui/items"
+fi
 
 PHASE=swap
 if [ -x "$INIT" ]; then
@@ -127,9 +176,16 @@ fi
 mv "$NEW" "$LIB"
 mv "$BIN.new" "$BIN"
 mv "$INIT.new" "$INIT"
+for d in $UI_DESTS; do
+	[ ! -e "$d" ] || mv "$d" "$d.old"
+	mv "$d.new" "$d"
+done
 
 PHASE=finish
 rm -rf "$OLD" "$BIN.old" "$INIT.old"
+for d in $UI_DESTS; do
+	rm -f "$d.old"
+done
 cp "$SRC/keep" /lib/upgrade/keep.d/esim_autoswitch
 chmod 0644 /lib/upgrade/keep.d/esim_autoswitch
 if [ -e /etc/config/esim_autoswitch ]; then
@@ -160,6 +216,11 @@ if [ "$DRY" -eq 1 ]; then
 	echo "  /etc/init.d/esim_autoswitch (0755)"
 	echo "  /lib/upgrade/keep.d/esim_autoswitch (0644)"
 	echo "  /etc/config/esim_autoswitch (0644, only if it does not exist)"
+	if [ "$UI" -eq 1 ]; then
+		printf '%s\n' "$UI_ITEMS" | sed 's/^[^:]*:/  /; s/$/ (0644)/'
+	else
+		echo "  (--no-ui: the admin page files are skipped)"
+	fi
 	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then the old"
 	echo "modules, launcher and init script move to *.old, the new ones move into place, and the *.old copies are"
 	echo "removed. If any move fails, all three old items are put back and the service is restarted if it ran."

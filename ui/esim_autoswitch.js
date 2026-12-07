@@ -3,11 +3,11 @@
 // eval()s it; the completion value of the file is the Vue 2 component. Stock bundles end the same way, with
 // `module.exports=<component>`. The runtime has no template compiler, so the page uses render functions.
 // Stock components used (registered by app.js): gl-title, gl-card, gl-button, gl-switch, gl-tips,
-// gl-wireless-signal, gl-number-input, gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
+// gl-number-input, gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
 // el-input, el-select, el-option, el-tooltip. Values reach the panel's el-select wrapper only through attrs.
 // Layout: logic lives in the pure helpers H (exported as component.helpers for tests/ui, node --test). H.rowView
-// and H.headerView build view models; render.profileRow and render.header draw them. Swap those two to change
-// the arrangement without touching logic.
+// and H.headerView build view models; render.profileRow (a table row that stacks when narrow) and render.header
+// draw them.
 module.exports = (function () {
   "use strict";
 
@@ -246,8 +246,13 @@ module.exports = (function () {
   };
 
   var SIGNAL_WORDS = ["very_weak", "weak", "fair", "good", "excellent"];
-  // gl-wireless-signal bands (app.js): > -50 full, > -75 strong, > -99 medium, else weak. One value per level.
-  var SIGNAL_ICON = [null, -110, -80, -60, -40];
+
+  // The last signal: its word, the bars lit (the level, 0-4) and their tone, the radio type and when it was seen.
+  H.signalView = function (level, sig, now) {
+    var n = Math.max(0, Math.min(4, Number(level) || 0));
+    return { word: SIGNAL_WORDS[n], bars: n, tone: n >= 3 ? "success" : n === 2 ? "warning" : "error", rat: sig.rat || "",
+      time: H.when(sig.at, now), rsrp: sig.rsrp };
+  };
 
   // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin), the visible text
   // and, only with a limit, the progressbar's values (percent) and its spoken text ("12.3 of 50.0 GB used").
@@ -314,10 +319,8 @@ module.exports = (function () {
       enabled: f.enabled, badge: H.badge(p, isNew),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
       roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
-      reset: resetDate ? { key: "resets_on", values: { date: H.dateText(resetDate, s.today) }, repeat: f.repeat }
-        : { key: "no_reset" },
-      signal: sig ? { key: "signal", word: SIGNAL_WORDS[p.signal_level || 0], rat: sig.rat || "",
-        time: H.when(sig.at, s.now), rsrp: sig.rsrp, icon: SIGNAL_ICON[p.signal_level || 0] } : null,
+      reset: resetDate ? { date: H.dateText(resetDate, s.today), repeat: f.repeat } : null,
+      signal: sig ? H.signalView(p.signal_level, sig, s.now) : null,
       canSetUsage: !isNew && s.adjust_pending !== true
     };
   };
@@ -436,6 +439,23 @@ module.exports = (function () {
   // 4.5:1 in the dark theme (measured). Small coloured text (badges, warnings, errors): the theme colour mixed half with the theme's regular text colour,
   // which is dark in the light theme and light in the dark one, so it reaches 4.5:1 in both. Fills keep the bright colour.
   function INK(tone) { return "color-mix(in srgb,var(--" + tone + ") 50%,var(--text-regular))"; }
+  // Narrow: each table row becomes a stacked block (identity and Use; state; bars; resets and signal beside the menu).
+  // Explicit table roles in the markup keep the row/cell semantics when display changes; the header row stays for
+  // screen readers, clipped. Applied by a container query on the profiles card (the sidebar makes the viewport a poor
+  // guide) and by the panel's 768 px breakpoint for browsers without container queries.
+  var STACK = [
+    ".esa-table,.esa-table tbody{display:block}",
+    ".esa-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
+    ".esa-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'ord name on' 'ord state state' " +
+      "'ord use use' 'ord reset act' 'ord sig act';gap:10px 12px;padding:16px 0}",
+    ".esa-table td{display:block;padding:0;width:auto;min-width:0}",
+    ".esa-c-ord{grid-area:ord}", ".esa-c-ord>div,.esa-move{flex-direction:column;align-items:center}",
+    ".esa-c-name{grid-area:name;align-self:center}", ".esa-c-state{grid-area:state}", ".esa-c-use{grid-area:use}",
+    ".esa-c-reset{grid-area:reset}", ".esa-c-sig{grid-area:sig}", ".esa-c-on{grid-area:on}",
+    ".esa-c-act{grid-area:act;align-self:center}",
+    ".esa-name{max-width:none}", ".esa-ph{display:inline}",
+    ".esa-sig-w,.esa-sig-s{display:inline;font-size:13px}", ".esa-sig-s::before{content:' · ' / ''}"
+  ].map(function (r) { return W + r; }).join("");
   var CSS = [
     W + "{padding-bottom:20px}",
     W + ".esa-block{margin-bottom:20px}",
@@ -443,8 +463,8 @@ module.exports = (function () {
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
     W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:24px 30px}",
-    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 260px}",
-    W + ".esa-head-now{flex:1 1 220px}",
+    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 320px;min-width:0}",
+    W + ".esa-head-now{flex:0 1 auto;min-width:200px}",
     W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
     W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
@@ -453,12 +473,22 @@ module.exports = (function () {
     W + ".esa-fresh.is-warning{color:" + INK("warning") + ";font-weight:700}",
     W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
     W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
-    W + ".esa-list>.esa-row{border-bottom:1px solid var(--divider)}",
-    W + ".esa-list>.esa-row:last-child{border-bottom:0}",
-    W + ".esa-row{display:grid;grid-template-columns:minmax(200px,1.2fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
-      "gap:12px 24px;align-items:center;padding:18px 24px;background:var(--background-card)}",
-    W + ".esa-row.is-changed{box-shadow:inset 3px 0 0 var(--warning)}",
-    W + ".esa-order-btn{margin:0;min-width:110px;height:40px}",
+    // The profiles table (hand-made in the stock table look: gl-table is ElTable, whose fixed columns cannot stack).
+    W + ".esa-table-wrap{padding:4px 20px 6px;container-type:inline-size;container-name:esa-profiles}",
+    W + ".esa-table{width:100%;border-collapse:collapse;border-spacing:0}",
+    W + ".esa-table th{padding:10px;text-align:left;font-weight:400;font-size:13px;color:var(--text-weak);" +
+      "border-bottom:1px solid var(--divider);white-space:nowrap}",
+    W + ".esa-table td{padding:15px 10px;text-align:left;vertical-align:middle;color:var(--text-regular);font-size:14px}",
+    W + ".esa-row{border-bottom:1px solid var(--divider)}",
+    W + ".esa-row:last-child{border-bottom:0}",
+    W + ".esa-row.is-changed>td:first-child{box-shadow:inset 3px 0 0 var(--warning)}",
+    W + ".esa-c-ord{width:46px;white-space:nowrap}",
+    W + ".esa-c-ord>div{display:flex;align-items:center;gap:10px}",
+    W + ".esa-c-use{width:32%;min-width:190px}",
+    W + ".esa-c-reset{line-height:1.4}",
+    W + ".esa-c-on{width:70px}",
+    W + ".esa-c-act{width:48px}",
+    W + ".esa-ph{display:none}",
     W + ".esa-move{display:flex;gap:4px;flex:none}",
     W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",
@@ -470,44 +500,59 @@ module.exports = (function () {
     W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
     W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
       "color:var(--icon)}",
-    W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0;" +
-      "border:0;border-radius:5px;background:none;color:var(--icon);cursor:pointer;font:inherit}",
+    W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
+      "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font:inherit}",
     W + ".esa-more-btn:hover,.esa-more-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
     W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
     // The dropdown's popper is appended to <body>, outside the wrapper.
     ".gl-dropdown-wrapper .esa-menuitem:focus{outline:2px solid var(--primary);outline-offset:2px}",
-    W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
-    W + ".esa-pos{flex:0 0 28px;height:28px;box-sizing:border-box;border-radius:50%;border:1px solid var(--icon);color:var(--text-weak);" +
-      "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
-    W + ".esa-id-text{min-width:0;flex:1}",
-    W + ".esa-name{display:block;font-weight:700;color:var(--text-regular);font-size:16px;overflow:hidden;" +
+    W + ".esa-pos{width:28px;height:28px;box-sizing:border-box;border-radius:50%;border:1px solid var(--icon);" +
+      "color:var(--text-weak);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex:none}",
+    W + ".esa-name{display:block;max-width:220px;font-weight:700;color:var(--text-regular);font-size:15px;overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap}",
     W + ".esa-sub{color:var(--text-weak);font-size:13px;margin-top:2px}",
-    W + ".esa-badge{display:inline-block;margin-top:6px;font-size:12px;padding:3px 8px;border-radius:5px;" +
-      "border:1px solid currentColor;color:var(--text-weak);font-weight:700}",
-    W + ".esa-badge.is-success{color:" + INK("success") + "}",
-    W + ".esa-badge.is-warning{color:" + INK("warning") + "}",
-    W + ".esa-badge.is-error{color:" + INK("error") + "}",
-    W + ".esa-badge.is-info{color:" + INK("primary") + "}",
-    W + ".esa-bar+.esa-bar{margin-top:12px}",
-    W + ".esa-bar-label{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--text-weak)}",
+    // The state: the stock dot-and-word pattern (gl-card's .dot is scoped CSS, so it is drawn here). The dot keeps the
+    // bright theme colour; the word uses INK so small text reaches 4.5:1.
+    W + ".esa-state{display:inline-flex;align-items:baseline;gap:8px;color:var(--text-weak);line-height:1.4}",
+    W + ".esa-state::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--icon);flex:none;" +
+      "align-self:center}",
+    W + ".esa-state.is-success{color:" + INK("success") + ";font-weight:700}",
+    W + ".esa-state.is-success::before{background:var(--success)}",
+    W + ".esa-state.is-warning{color:" + INK("warning") + "}",
+    W + ".esa-state.is-warning::before{background:var(--warning)}",
+    W + ".esa-state.is-error{color:" + INK("error") + "}",
+    W + ".esa-state.is-error::before{background:var(--error)}",
+    W + ".esa-state.is-info{color:" + INK("primary") + "}",
+    W + ".esa-state.is-info::before{background:var(--primary)}",
+    W + ".esa-bar+.esa-bar{margin-top:10px}",
+    W + ".esa-bar-label{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 8px;font-size:13px;color:var(--text-weak)}",
     W + ".esa-bar-label b{color:var(--text-regular);font-weight:400;white-space:nowrap}",
-    W + ".esa-track{height:10px;border-radius:5px;background:var(--background-badge);overflow:hidden;margin-top:6px}",
-    W + ".esa-track>span{display:block;height:100%;border-radius:5px;background:var(--primary)}",
+    W + ".esa-track{height:6px;border-radius:3px;background:var(--background-badge);overflow:hidden;margin-top:5px}",
+    W + ".esa-track>span{display:block;height:100%;border-radius:3px;background:var(--primary)}",
     W + ".esa-bar.is-roaming .esa-track>span{background:var(--warning)}",
     W + ".esa-bar.is-full .esa-track>span{background:var(--error)}",
-    W + ".esa-when{font-size:14px;color:var(--text-regular);line-height:1.5}",
-    W + ".esa-signal{display:flex;align-items:center;gap:8px;color:var(--text-weak);font-size:13px;margin-top:6px}",
-    W + ".esa-signal .wireless-signal-wrapper{flex:0 0 auto}",
-    W + ".esa-actions{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}",
-    W + ".esa-actions .gl-btn{margin:0;min-width:96px;height:40px}",
-    W + ".esa-actions .gl-switch{margin-right:6px}",
-    W + ".esa-plain-list>li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 24px;" +
+    // Hand-made cellular bars: the stock gl-wireless-signal draws a Wi-Fi fan. Decoration only; the word carries the level.
+    W + ".esa-sig{display:inline-flex;align-items:center;gap:8px;color:var(--text-regular)}",
+    W + ".esa-bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;flex:none}",
+    W + ".esa-bars i{width:3px;background:var(--icon-disabled);border-radius:1px}",
+    W + ".esa-bars i:nth-child(1){height:4px}" + W + ".esa-bars i:nth-child(2){height:7px}" +
+      W + ".esa-bars i:nth-child(3){height:10px}" + W + ".esa-bars i:nth-child(4){height:13px}",
+    [1, 2, 3, 4].map(function (n) {
+      return ["success", "warning", "error"].map(function (tone) {
+        return W + ".esa-sig.is-" + tone + " .esa-bars.is-" + n + " i:nth-child(-n+" + n + "){background:var(--" + tone + ")}";
+      }).join("");
+    }).join(""),
+    W + ".esa-sig-w,.esa-sig-s{display:block}",
+    W + ".esa-sig-s{font-size:12px;color:var(--text-weak)}",
+    W + ".esa-sig.is-none{color:var(--text-weak)}",
+    W + ".esa-plain-list>li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 30px;" +
       "border-bottom:1px solid var(--divider);color:var(--text-regular);font-size:14px}",
     W + ".esa-plain-list>li:last-child{border-bottom:0}",
-    W + ".esa-plain-list .gl-btn{margin:0;min-width:96px;height:40px}",
-    W + ".esa-log>li{display:grid;grid-template-columns:120px 1fr;gap:16px;padding:12px 24px;border-bottom:1px solid var(--divider);" +
-      "font-size:14px;line-height:1.5;color:var(--text-regular)}",
+    W + ".esa-plain-list>li>div{min-width:0;overflow-wrap:anywhere}",
+    W + ".esa-plain-list .gl-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-strong-sm{font-weight:700;color:var(--text-regular);font-size:15px}",
+    W + ".esa-log>li{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;padding:14px 30px;" +
+      "border-bottom:1px solid var(--divider);font-size:14px;line-height:1.5;color:var(--text-regular);overflow-wrap:anywhere}",
     W + ".esa-log>li:last-child{border-bottom:0}",
     W + ".esa-log time{color:var(--text-weak)}",
     W + ".esa-error-card{padding:24px}",
@@ -523,17 +568,18 @@ module.exports = (function () {
     W + ".esa-note+.gl-tips,.esa-dialog-tips{margin:10px}",
     W + ".esa-btns{display:flex;justify-content:center;gap:12px;width:100%}",
     W + ".esa-btns .gl-btn{margin:0;min-width:124px;height:40px}",
-    "@media screen and (max-width:768px){" +
-      W + ".esa-head{padding:20px}" +
-      W + ".esa-save{width:100%;justify-content:flex-start}" +
-      W + ".esa-row{grid-template-columns:1fr;padding:16px}" +
-      W + ".esa-row .esa-actions{justify-content:flex-start}" +
-      W + ".esa-log>li{grid-template-columns:1fr;gap:2px;padding:12px 16px}" +
-      W + ".esa-plain-list>li{padding:12px 16px}" + "}",
+    "@container esa-profiles (max-width:760px){" + STACK + "}",
+    "@media screen and (max-width:768px){" + STACK +
+      W + ".esa-table-wrap{padding:0 15px}" +
+      W + ".esa-head{padding:20px 15px}" +
+      W + ".esa-head-switch{flex:1 1 100%}" +
+      W + ".esa-head-now{flex:1 1 100%;min-width:0;padding-top:12px;border-top:1px solid var(--divider)}" +
+      W + ".esa-save{flex:1 1 100%;justify-content:flex-end}" +
+      W + ".esa-log>li{grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 15px}" +
+      W + ".esa-plain-list>li{padding:12px 15px;flex-wrap:wrap}" + "}",
     "@media screen and (max-width:480px){" +
       W + ".esa-form>li{flex-direction:column;align-items:stretch;gap:6px}" +
       W + ".esa-form>li>div{width:100%;max-width:none}" +
-      W + ".esa-actions .gl-btn{flex:1 1 40%}" +
       W + ".esa-btns .gl-btn{min-width:0;flex:1}" + "}"
   ].join("");
 
@@ -570,7 +616,7 @@ module.exports = (function () {
 
   // A stock gl-card whose title is an h2; ref: a heading that takes focus when its target is gone (tabindex -1).
   render.card = function (h, title, body, ref) {
-    var head = h("h2", { slot: "title", ref: ref, staticClass: "esa-h", attrs: ref ? { tabindex: -1 } : {} }, title);
+    var head = h("h2", { slot: "title", ref: ref, staticClass: "esa-h", attrs: ref ? { id: ref, tabindex: -1 } : {} }, title);
     return h("gl-card", { staticClass: "esa-block", attrs: { title: title } }, [head].concat(body));
   };
 
@@ -626,14 +672,16 @@ module.exports = (function () {
     ]);
   };
 
-  render.signal = function (h, vm, s) {
-    var t = vm.tr;
-    if (!s) return h("div", { staticClass: "esa-signal" }, t("no_signal"));
-    var words = t("signal", { word: t("signal_" + s.word), rat: s.rat ? " (" + s.rat + ")" : "", time: s.time });
-    return h("el-tooltip", { attrs: { content: s.rsrp != null ? t("signal_tip", { rsrp: s.rsrp }) : t("signal_tip_none"),
-      placement: "top" } }, [h("div", { staticClass: "esa-signal", attrs: { tabindex: 0 } }, [
-      h("gl-wireless-signal", { attrs: { signal: s.icon == null ? -120 : s.icon, disabled: s.icon == null, size: 18 } }),
-      h("span", words)])]);
+  render.signal = function (h, vm, sg) {
+    var t = vm.tr, bars = function (n) {
+      return h("span", { staticClass: "esa-bars", class: "is-" + n, attrs: { "aria-hidden": "true" } }, [h("i"), h("i"), h("i"), h("i")]);
+    };
+    if (!sg) return h("span", { staticClass: "esa-sig is-none" }, [bars(0), h("span", t("no_signal"))]);
+    var detail = (sg.rat ? sg.rat + " · " : "") + sg.time;
+    return h("el-tooltip", { attrs: { content: sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none"),
+      placement: "top" } }, [h("span", { staticClass: "esa-sig", class: "is-" + sg.tone, attrs: { tabindex: 0 } }, [
+      bars(sg.bars), h("span", [h("span", { staticClass: "esa-sig-w" }, t("signal_" + sg.word)),
+        h("span", { staticClass: "esa-sig-s" }, detail)])])]);
   };
 
   // Reorder mode: "Move <name> up" / "Move <name> down" at the front of each row. Hand-made native buttons: gl-button
@@ -671,36 +719,40 @@ module.exports = (function () {
     ]);
   };
 
-  // One profile row. Layout only: every value comes from H.rowView.
+  // One profile row of the table. Layout only: every value comes from H.rowView. role attributes keep the table
+  // semantics when the narrow layout changes the cells' display.
   render.profileRow = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving, ordering = vm.ordering;
-    var when = rv.reset.key === "resets_on" ? t("resets_on", rv.reset.values) + ", " + t("repeat_" + rv.reset.repeat + "_short")
-      : t("no_reset");
-    return h("li", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
-      h("div", { staticClass: "esa-id" }, [
-        ordering ? render.moveButtons(h, vm, rv) : null,
-        h("span", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: rv.position }) } }, String(rv.position)),
-        h("div", { staticClass: "esa-id-text" }, [
-          h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
-          h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: rv.last4 })),
-          h("span", { staticClass: "esa-badge", class: "is-" + rv.badge.tone }, t(rv.badge.key, rv.badge.values))
-        ])
-      ]),
-      h("div", { staticClass: "esa-bars" }, [render.bar(h, vm, t("total"), rv.total, "total"),
-        render.bar(h, vm, t("roaming_used"), rv.roaming, "roaming")]),
-      h("div", { staticClass: "esa-when-box" }, [h("div", { staticClass: "esa-when" }, when), render.signal(h, vm, rv.signal)]),
-      h("div", { staticClass: "esa-actions" }, [
-        render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
-          function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering, size: "small" }),
-        ordering ? null : render.moreMenu(h, vm, rv)
-      ])
+    var cell = function (col, kids) { return h("td", { staticClass: "esa-c-" + col, attrs: { role: "cell" } }, kids); };
+    var when = rv.reset ? [h("span", { staticClass: "esa-ph" }, t("resets_lead") + " "),
+      h("span", rv.reset.date + ", " + t("repeat_" + rv.reset.repeat + "_short"))] : [h("span", t("no_reset"))];
+    return h("tr", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed }, attrs: { role: "row" } }, [
+      cell("ord", [h("div", [ordering ? render.moveButtons(h, vm, rv) : null,
+        h("span", { staticClass: "esa-pos" }, String(rv.position))])]),
+      cell("name", [h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
+        h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: rv.last4 }))]),
+      cell("state", [h("span", { staticClass: "esa-state", class: "is-" + rv.badge.tone }, t(rv.badge.key, rv.badge.values))]),
+      cell("use", [render.bar(h, vm, t("total"), rv.total, "total"), render.bar(h, vm, t("roaming_used"), rv.roaming, "roaming")]),
+      cell("reset", when),
+      cell("sig", [render.signal(h, vm, rv.signal)]),
+      cell("on", [render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
+        function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering })]),
+      cell("act", [ordering ? null : render.moreMenu(h, vm, rv)])
     ]);
   };
+
+  var COLUMNS = ["ord", "name", "state", "use", "reset", "sig", "on", "act"];
 
   render.profiles = function (h, vm) {
     var d = vm.draft, s = vm.status, t = vm.tr;
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
-    var body = rows.length ? h("ul", { staticClass: "esa-list", attrs: { role: "list" } }, rows)
+    var head = h("thead", { attrs: { role: "rowgroup" } }, [h("tr", { attrs: { role: "row" } }, COLUMNS.map(function (c) {
+      var hidden = c === "ord" || c === "act";
+      return h("th", { key: c, staticClass: "esa-c-" + c, attrs: { role: "columnheader", scope: "col" } },
+        [h("span", { staticClass: hidden ? "esa-sr" : null }, t("col_" + c))]);
+    }))]);
+    var body = rows.length ? h("div", { staticClass: "esa-table-wrap" }, [h("table", { staticClass: "esa-table",
+      attrs: { role: "table", "aria-labelledby": "esa-h-profiles" } }, [head, h("tbody", { attrs: { role: "rowgroup" } }, rows)])])
       : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
     var order = rows.length > 1 ? render.button(h, vm.ordering ? t("done") : t("change_order"), vm.toggleOrdering,
       { disabled: vm.saving }, { slot: "header", ref: "esa-order", staticClass: "esa-order-btn" }) : null;
@@ -714,8 +766,9 @@ module.exports = (function () {
     else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
     else body = h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, list.map(function (u) {
       var name = u.name || t("unnamed");
-      return h("li", { key: u.iccid }, [h("span", name + " · " + t("iccid_end", { last4: H.last4(u.iccid) })),
-        render.button(h, t("add"), function () { vm.add(u); }, { type: "primary", disabled: vm.saving,
+      return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-strong-sm" }, name),
+        h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]),
+        render.button(h, t("add"), function () { vm.add(u); }, { disabled: vm.saving,
           "aria-label": t("add_label", { name: name }) })]);
     }));
     return render.card(h, t("unmanaged_title"), [body]);

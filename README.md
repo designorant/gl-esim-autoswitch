@@ -262,13 +262,14 @@ browser tab once to see the menu entry. The page shows:
   "Unsaved changes" note.
 - Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
   found) and any config error.
-- One row per profile in switching order, under the name the card has now (rename it in the stock eSIM
-  Management page; the page has no name field and never sends a name): a state badge, usage bars for the total
-  and for roaming, the next reset in words, the last signal in words (the dBm figure in a tooltip), an on/off
+- A table of the profiles in switching order, under the name the card has now (rename it in the stock eSIM
+  Management page; the page has no name field and never sends a name): its state, usage bars for the total
+  and for roaming, the next reset, the last signal as bars and a word (the dBm figure in a tooltip), a **Use**
   switch, and a "⋯" menu with **Edit** (limits, reset date, repeat, home country code) and **Set usage**.
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
   and the new order is an unsaved change like any other.
 - The profiles on the card that the config does not list yet, each with **Add**.
+- On a phone, or wherever the profiles card is narrower than 760 px, each table row becomes a stacked block.
 - The last 20 events in plain words, newest first.
 
 Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled`, and for each

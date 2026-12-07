@@ -98,7 +98,8 @@ function ready(over) {
 }
 function render(v) { return component.render.call(v, h); }
 
-const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "button", "h1", "h2", "gl-title", "gl-card", "gl-button",
+const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "i", "label", "time", "button", "h1", "h2",
+  "table", "thead", "tbody", "tr", "th", "td", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip",
   "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
 
@@ -121,17 +122,17 @@ test("full page renders with registered tags only, plain words, last 4 digits on
   const tree = render(ready());
   walk(tree, (n) => assert.ok(REGISTERED.has(n.tag), "unregistered tag " + n.tag));
   const s = text(tree);
-  assert.match(s, /Using Travel EU, roaming/);
+  assert.match(s, /Using Travel EU · roaming/);
   assert.match(s, /ICCID …0011/);
   assert.match(s, /In use/);
   assert.ok(s.includes("Resting until " + hm(1800001800)));
   assert.match(s, /Off/);
-  assert.match(s, /Resets on 6 Feb, monthly/);
-  assert.ok(s.includes("Last signal: good (LTE), " + hm(1799999960)));
+  assert.match(s, /Resets on\s+6 Feb, monthly/);
+  assert.ok(s.includes("Good LTE · " + hm(1799999960)));
   assert.match(s, /Signal strength \(RSRP\): -97 dBm/);
   assert.match(s, /12\.3 of 50\.0 GB/);
   assert.match(s, /Switched from Backup to Travel EU in 41 s\./);
-  assert.match(s, /New plan · ICCID …0044/);
+  assert.match(s, /New plan ICCID …0044/);
   assert.match(s, /Too many switches/);
   assert.doesNotMatch(s, /\d{12,}/);
   assert.doesNotMatch(s, /rsrp|signal_level|total_gb|undefined|null|\{\w+\}/);
@@ -413,8 +414,11 @@ test("rowView and headerView: words and numbers for any layout", () => {
   assert.strictEqual(r.roaming.limit, null);
   assert.strictEqual(r.signal, null);
   const a = H.rowView(A, 0, d, s);
-  assert.deepStrictEqual(a.signal, { key: "signal", word: "good", rat: "LTE", time: hm(1799999960), rsrp: -97, icon: -60 });
-  assert.deepStrictEqual(a.reset, { key: "resets_on", values: { date: "6 Feb" }, repeat: "monthly" });
+  assert.deepStrictEqual(a.signal, { word: "good", bars: 3, tone: "success", rat: "LTE", time: hm(1799999960), rsrp: -97 });
+  assert.deepStrictEqual(a.reset, { date: "6 Feb", repeat: "monthly" });
+  assert.deepStrictEqual([0, 1, 2, 4, 9].map((n) => [H.signalView(n, {}).bars, H.signalView(n, {}).tone]),
+    [[0, "error"], [1, "error"], [2, "warning"], [4, "success"], [4, "success"]]);
+  assert.strictEqual(H.rowView(C, 2, d, s).reset, null);
   d.edits[A] = { total_gb: "100" };
   assert.strictEqual(H.rowView(A, 0, d, s).total.limit, 100e9);
   assert.strictEqual(H.rowView(A, 0, d, s).changed, true);
@@ -433,6 +437,7 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const k of ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"]) used.add("alert_" + k);
   for (const r of ["monthly", "30d", "none"]) { used.add("repeat_" + r); used.add("repeat_" + r + "_short"); }
   for (const w of ["very_weak", "weak", "fair", "good", "excellent"]) used.add("signal_" + w);
+  for (const c of ["ord", "name", "state", "use", "reset", "sig", "on", "act"]) used.add("col_" + c);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
     "now_using_home", "now_using_roaming", "saved", "usage_saved"]) used.add(k);
@@ -814,13 +819,21 @@ test("T7: h1 then h2 headings in stock title slots; profiles and log are lists; 
   const tree = render(ready());
   const heads = find(tree, (n) => /^h[1-6]$/.test(n.tag)).map((n) => [n.tag, text(n)]);
   assert.deepStrictEqual(heads, [["h1", "eSIM Auto Switch"], ["h2", "Status"], ["h2", "Profiles, in switching order"],
-    ["h2", "Profiles on the card not in the list"], ["h2", "Switch log"]]);
+    ["h2", "Profiles on the card not managed yet"], ["h2", "Switch log"]]);
   assert.strictEqual(find(tree, (n) => n.tag === "h1")[0].data.slot, "title");
   assert.ok(find(tree, (n) => n.tag === "h2" && n.data.slot !== "title").every((n) => /esa-sr/.test(n.data.staticClass)));
-  const list = find(tree, (n) => n.data.staticClass === "esa-list")[0];
-  assert.strictEqual(list.tag, "ul");
-  assert.strictEqual(list.data.attrs.role, "list");
-  assert.deepStrictEqual(list.children.map((n) => n.tag), ["li", "li", "li"]);
+  const table = find(tree, (n) => n.tag === "table")[0];
+  assert.strictEqual(table.data.attrs.role, "table");
+  assert.strictEqual(table.data.attrs["aria-labelledby"], "esa-h-profiles");
+  assert.strictEqual(find(tree, (n) => n.tag === "h2" && (n.data.attrs || {}).id === "esa-h-profiles").length, 1);
+  const cols = find(table, (n) => n.tag === "th");
+  assert.deepStrictEqual(cols.map((n) => [n.data.attrs.role, text(n).trim()]), [["columnheader", "Position"], ["columnheader", "Profile"],
+    ["columnheader", "State"], ["columnheader", "Usage"], ["columnheader", "Resets"], ["columnheader", "Last signal"],
+    ["columnheader", "Use"], ["columnheader", "Actions"]]);
+  const rows = find(table, (n) => n.data.staticClass === "esa-row");
+  assert.deepStrictEqual(rows.map((n) => [n.tag, n.data.attrs.role, n.children.length]), [["tr", "row", 8], ["tr", "row", 8], ["tr", "row", 8]]);
+  assert.ok(rows.every((r) => r.children.every((c) => c.tag === "td" && c.data.attrs.role === "cell")));
+  assert.ok(find(table, (n) => n.data.staticClass === "esa-bars").every((n) => n.data.attrs["aria-hidden"] === "true"));
   const times = find(find(tree, (n) => n.data.staticClass === "esa-log"), (n) => n.tag === "time");
   assert.deepStrictEqual(times.map((n) => n.data.attrs.datetime), ["2027-01-15T07:00:41.000Z", "2027-01-15T07:00:00.000Z"]);
   assert.strictEqual(H.isoTime("x"), "");
@@ -859,7 +872,7 @@ test("reorder mode: Change order shows move buttons first in each row, hides the
   assert.strictEqual(text(btn()), "Done");
   tree = render(v);
   const rows = find(tree, (n) => n.data.staticClass === "esa-row");
-  const first = find(rows[0], (n) => n.data.staticClass === "esa-id")[0].children[0];
+  const first = find(rows[0], (n) => n.data.staticClass === "esa-c-ord")[0].children[0].children[0];
   assert.strictEqual(first.data.staticClass, "esa-move");
   const moves = find(tree, (n) => n.data.staticClass === "esa-move-btn");
   assert.deepStrictEqual(moves.map((n) => [n.data.attrs["aria-label"], n.data.attrs.disabled]),

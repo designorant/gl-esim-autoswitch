@@ -128,7 +128,7 @@ test("full page renders with registered tags only, plain words, last 4 digits on
   assert.match(s, /Using Travel EU · roaming/);
   assert.match(s, /ICCID …0011/);
   assert.match(s, /In use/);
-  assert.ok(s.includes("Resting until " + hm(1800001800)));
+  assert.ok(s.includes("Lost service · retry after " + hm(1800001800))); // Q5 ruling: was "Resting until"
   assert.match(s, /Off/);
   assert.match(s, /Resets on\s+6 Feb, monthly/);
   assert.ok(s.includes("Good LTE · " + hm(1799999960)));
@@ -985,7 +985,7 @@ test("L1: Change order shows only with two or more rows; each state is a dot and
   assert.strictEqual(find(render(one), (n) => n.data.ref === "esa-order").length, 0);
   const tree = render(ready());
   const states = find(tree, (n) => n.data.staticClass === "esa-state").map((n) => [n.data.class, text(n)]);
-  assert.deepStrictEqual(states, [["is-success", "In use"], ["is-warning", "Resting until " + hm(1800001800)], ["is-plain", "Off"]]);
+  assert.deepStrictEqual(states, [["is-success", "In use"], ["is-warning", "Lost service · retry after " + hm(1800001800)], ["is-plain", "Off"]]);
   const bars = find(tree, (n) => n.data.staticClass === "esa-bars").map((n) => n.data.class);
   assert.deepStrictEqual(bars, ["is-3", "is-0", "is-0"]);
   assert.deepStrictEqual(find(tree, (n) => n.data.staticClass === "esa-sig").map((n) => n.data.class), ["is-success"]);
@@ -2185,4 +2185,25 @@ test("Q4: README's Admin page qualifies removing the profile in use for a Seed P
   assert.match(admin, /Removing the profile in use is allowed: the daemon then never switches away from it, unless it is the card's Seed Profile/);
   assert.match(admin, /only if Seed Profile recovery is on and it has had no mobile connection for `outage_minutes`/);
   assert.doesNotMatch(admin, /setup[ -]profile/i, "line breaks included");
+});
+
+test("Q5: a profile in cooldown reads 'Lost service · retry after HH:MM'; the State tip names exactly the states the page shows", () => {
+  const E = EN.esim_autoswitch;
+  const s = text(render(ready()));
+  assert.ok(s.includes("Lost service · retry after " + hm(1800001800)), "the row's state");
+  assert.doesNotMatch(s, /Resting/);
+  assert.strictEqual(text(render(ready())).includes("Lost service: this profile had no mobile connection and is skipped until the time shown."), true);
+  const labels = new Set();
+  for (const st of ["active", "cooldown", "exhausted", "roaming_capped", "disabled", "not_on_card", "ready", "something_new", undefined]) {
+    for (const p of [{ state: st, cooldown_until: 1800001800 }, { state: st }]) {
+      const b = H.badge(p, false);
+      // The timed cooldown is the plain state with its time after it.
+      labels.add(b.key === "state_cooldown" ? E.state_cooldown_plain : E[b.key]);
+      if (b.key === "state_cooldown") assert.ok(lookup("esim_autoswitch." + b.key, b.values).startsWith(E.state_cooldown_plain + " · "));
+    }
+  }
+  labels.add(E[H.badge({ state: "ready" }, true).key]);
+  const named = new Set([...E.tip_state.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+  assert.deepStrictEqual([...named].sort(), [...labels].sort());
+  assert.ok(E.tip_state.endsWith("Lost service: this profile had no mobile connection and is skipped until the time shown."));
 });

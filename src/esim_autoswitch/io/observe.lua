@@ -5,9 +5,11 @@
 --   mtime(path) -> the file's modification time (epoch) | nil.
 --   netdev, modem, esim, uciconf, probe: adapter objects from io/*.lua. read_file(path) -> content | nil, where an
 --   empty existing file reads as "" (the clock flag is 0 bytes). now() -> epoch. date(format, epoch) -> string (os.date).
---   build(cfg, tick_no, enable_result) -> obs
+--   build(cfg, tick_no, enable_result, want_signal) -> obs
 --     tick_no counts ticks from 0; ticks 0, 10, 20, ... also read signal and stock_cap (to limit AT and UCI traffic),
---     other ticks leave them nil. enable_result is the last enable's "ok" | "fail" | nil, passed through.
+--     other ticks leave them nil. want_signal(active_iccid) -> bool is the caller's question (signal_rule.want): on
+--     any other tick, a true answer also reads signal (never stock_cap), so one signal read per tick at most. A
+--     missing, false, non-boolean or throwing answer adds no read. enable_result is the last enable's "ok" | "fail" | nil, passed through.
 --     has_ip4 and has_ip6: the cellular interface holds an IPv4 / a global IPv6 address (true | false | nil);
 --     has_ip is has_ip4, kept for the outage rule.
 --     adjust, rearm: <state_dir>/adjust.json and rearm.json decoded (the owner's requests), when they exist. A
@@ -15,6 +17,8 @@
 --     mono: uptime(), the monotonic time of the reading (seed.lua's timer); tick_no: the tick_no argument.
 --     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
 --     otherwise, and the probe is not run.
+
+local util = require("esim_autoswitch.util")
 
 local M = {}
 
@@ -81,7 +85,7 @@ function M.new(deps)
     return { partial = true, mtime = deps.mtime and call(deps, "mtime", path) or nil }
   end
 
-  function obj.build(cfg, tick_no, enable_result)
+  function obj.build(cfg, tick_no, enable_result, want_signal)
     cfg = type(cfg) == "table" and cfg or {}
     local t = try(now)
     local today = t and try(date, "%Y-%m-%d", t)
@@ -105,8 +109,11 @@ function M.new(deps)
     if cfg.probe == true and obs.has_ip == true then
       obs.data_ok = call(probe, "check", cfg.ifname, cfg.probe_hosts)
     end
-    if type(tick_no) == "number" and tick_no % M.SLOW_EVERY == 0 then
+    local slow = type(tick_no) == "number" and tick_no % M.SLOW_EVERY == 0
+    if slow or (type(want_signal) == "function" and try(want_signal, util.esim_active(obs.esim)) == true) then
       obs.signal = call(modem, "signal", cfg.bus)
+    end
+    if slow then
       obs.stock_cap = call(uciconf, "stock_cap", cfg.slot, cfg.stock_section)
     end
     return obs

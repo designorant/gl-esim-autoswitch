@@ -44,8 +44,9 @@ function D.harness(o)
         return h.raw, h.load_err
       end,
     },
-    observe = { build = function(cfg, tick_no, er)
-      h.builds[#h.builds + 1] = { tick_no = tick_no, enable_result = er, tick_s = cfg.tick_s, cfg = cfg }
+    observe = { build = function(cfg, tick_no, er, want_signal)
+      h.builds[#h.builds + 1] = { tick_no = tick_no, enable_result = er, tick_s = cfg.tick_s, cfg = cfg,
+        want_signal = want_signal }
       if o.build then
         return o.build(h, #h.builds)
       end

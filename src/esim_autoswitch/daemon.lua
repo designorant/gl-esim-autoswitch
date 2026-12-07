@@ -7,13 +7,13 @@
 --                            fresh state, logged. Outside a dry run it first removes abandoned rearm temp files.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
 --                            state, tick_no, enable_result, actions, errors_at, dry_events, card, card_at,
---                            seed_undo}. step never changes the ctx it is given. Config reload: reload.lua.
--- A tick whose actions start a setup-profile switch (an enable with seed_attempt) reads the settings again
--- (daemon_act seed_on) before its result is adopted: when the rule is now off or the settings do not read, the
--- tick runs again on the same state and reading with obs.seed_veto set, so no attempt, fuse slot or switch_start
--- is recorded, and the timer stops (a full new interval once it is on again). The final check just before the enable stays (daemon_act). seed_undo: the id of an attempt that
--- final check cancelled while its flash save has not yet succeeded; step saves to flash on every tick until one
--- does.
+--                            undo}. step never changes the ctx it is given. Config reload: reload.lua.
+-- A tick whose actions start a switch (an enable) asks daemon_act's veto (the settings read again, the target
+-- revalidated) before its result is adopted: when it vetoes, the tick runs again on the same state and reading with
+-- obs.switch_veto set, so no switch, setup-profile attempt, fuse slot or switch_start is recorded, and a running
+-- setup-profile timer stops (a full new interval once it is on again). The final check just before the enable
+-- stays (daemon_act). undo: true while a switch that final check cancelled is not yet undone on flash; step saves
+-- to flash on every tick until one succeeds.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
 -- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
@@ -79,14 +79,14 @@ function M.restarted(state)
   return s
 end
 
--- Whether the actions start a setup-profile switch.
-local function starts_seed(actions)
+-- The enable action that starts a switch, or nil.
+local function enable_of(actions)
   for _, a in ipairs(actions) do
-    if a.type == "enable" and a.seed_attempt ~= nil then
-      return true
+    if a.type == "enable" then
+      return a
     end
   end
-  return false
+  return nil
 end
 
 function M.new(deps)
@@ -136,22 +136,23 @@ function M.new(deps)
     end
     c.enable_result, c.tick_no = nil, c.tick_no + 1
     local state, actions = engine.tick(c.cfg, c.state, obs)
-    if starts_seed(actions) and not fx.seed_on() then
+    local enable = enable_of(actions)
+    if enable and fx.veto(enable, state, obs) then
       local vetoed = shallow(obs)
-      vetoed.seed_veto = true
+      vetoed.switch_veto = true
       state, actions = engine.tick(c.cfg, c.state, vetoed)
     end
     c.state, c.actions = state, actions
     local persisted = false
     for _, a in ipairs(actions) do
-      local ok, res = pcall(act, c, a, persisted)
+      local ok, res = pcall(act, c, a, persisted, obs)
       if ok then
         persisted = res
       else
         report(c, "action", res)
       end
     end
-    if not dry and not (c.seed_undo ~= nil and fx.persist(c)) then
+    if not dry and not (c.undo ~= nil and fx.persist(c)) then
       save(c, "live") -- a persist that succeeded saved the live copy already
     end
     return c

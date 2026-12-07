@@ -129,18 +129,26 @@ end
 
 -- pick_target(cfg, state, obs, active_roaming, exclude_iccid) -> iccid|nil: the first eligible profile in config
 -- order. obs supplies esim, now and mcc; each candidate is judged with its own roaming flag (candidate_roaming).
+local function candidate_ok(cfg, p, profiles, obs, active_roaming)
+  local roaming = candidate_roaming(cfg, p, profiles[p.iccid], obs, active_roaming)
+  return (M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now))
+end
+
 function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   local profiles = (state and state.profiles) or {}
   for _, p in ipairs(cfg.profiles or {}) do
-    if p.iccid ~= exclude_iccid then
-      local roaming = candidate_roaming(cfg, p, profiles[p.iccid], obs, active_roaming)
-      local ok = M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now)
-      if ok then
-        return p.iccid
-      end
+    if p.iccid ~= exclude_iccid and candidate_ok(cfg, p, profiles, obs, active_roaming) then
+      return p.iccid
     end
   end
   return nil
+end
+
+-- target_ok(cfg, state, obs, active_roaming, iccid) -> bool: whether iccid is a profile in cfg that pick_target
+-- would accept now (the same check, for one profile).
+function M.target_ok(cfg, state, obs, active_roaming, iccid)
+  local p = util.find_profile(cfg, iccid)
+  return p ~= nil and candidate_ok(cfg, p, (state and state.profiles) or {}, obs, active_roaming) == true
 end
 
 -- service(cfg, obs) -> "out", cause | "ok" | nil: the active profile's service on this reading.

@@ -207,7 +207,7 @@ return {
     end
     t.eq(#D.kinds(h, "seed_cancel"), 1)
     t.eq(h.saved[D.FLASH].seed.recovery_used ~= nil, true, "flash still holds the attempt")
-    t.ok(c.seed_undo ~= nil, "the undo is pending")
+    t.ok(c.undo ~= nil, "the undo is pending")
     h.raw, h.mtime = RAW, 2 -- on again: the engine may want a new attempt, but flash still fails
     for _ = 1, 3 do
       local before = #h.calls
@@ -222,7 +222,7 @@ return {
     fail[D.FLASH] = nil
     h.raw, h.mtime = off, 3
     c = h.d.step(c)
-    t.eq(c.seed_undo, nil, "the undo is on flash")
+    t.eq(c.undo, nil, "the undo is on flash")
     t.eq({ h.saved[D.FLASH].switch, h.saved[D.FLASH].seed.recovery_used }, {}, "flash holds the undone state")
     local before = #h.calls
     c = h.d.step(c)

@@ -1,7 +1,8 @@
 -- One event in plain words, for people: the CLI's `log` and the admin page. Pure: reads only its arguments.
 -- text(e, name_of) -> string, masked (util.mask: no run of 12 or more digits). name_of(iccid) -> the profile's name
 -- (card.namer). Covers every kind the daemon logs: switch_start, switch_done, switch_failed, switch_abandoned,
--- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm, seed_cancel. Any other
+-- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm, seed_cancel,
+-- switch_cancel. Any other
 -- kind reads as "<kind> event".
 
 local util = require("esim_autoswitch.util")
@@ -43,6 +44,12 @@ M.REARM_REFUSED = {
   invalid = "the request file could not be read",
 }
 
+-- Why a switch was cancelled just before its enable (daemon_act veto), other than recovery turned off.
+M.CANCELLED = {
+  target = "it is no longer an eligible plan in the settings",
+  unreadable = "the settings could not be read",
+}
+
 -- The daemon's error sources (daemon.report and reload).
 M.WHATS = {
   config = "reading the settings file",
@@ -73,6 +80,10 @@ local function texts(e, n)
       .. "."
   elseif k == "rearm" then
     return "Seed Profile recovery rearmed."
+  elseif k == "seed_cancel" and M.CANCELLED[e.reason] then
+    return "Seed Profile recovery did not switch to " .. n(e.iccid) .. ": " .. M.CANCELLED[e.reason] .. "."
+  elseif k == "switch_cancel" then
+    return "Did not switch to " .. n(e.iccid) .. ": " .. (M.CANCELLED[e.reason] or "the settings changed") .. "."
   elseif k == "seed_cancel" then
     return "Seed Profile recovery was turned off before the switch to " .. n(e.iccid)
       .. ": not switched."

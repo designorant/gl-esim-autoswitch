@@ -14,16 +14,15 @@
 --   switching enabled, leave_seed on and the latch (recovery_used) clear. Any other tick drops it: an unknown or
 --   live reading, a tick without a monotonic time, another kind or ICCID, a pending or interrupted switch (any tick
 --   that began mid-switch), the stock_cap or no_interface alert, a blown hourly fuse, the first tick ever or a
---   vetoed tick (obs.seed_veto: turning recovery on again waits a full new interval).
+--   vetoed tick (obs.switch_veto: turning recovery on again waits a full new interval).
 --   daemon.restarted drops it too. While it runs, state.seed.target names the first eligible profile
 --   (policy.pick_target), for the admin page. Sets ctx.seed_due when its readings span outage_minutes (10 when that
 --   is 0: never at once). Logs seed_active once per episode, whatever the settings. Raises seed_stuck while the card
 --   is on a setup profile, no switch is pending and the latch is set.
 -- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
---   timer is due, the latch is clear, and obs.seed_veto is not set: the daemon sets it when the settings it read
---   again after the tick say the rule is off, and runs the tick again, so no attempt is recorded). latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before
---   the switch starts, so it goes to flash in the switch's own save, before the enable. attempt_id names this latch
---   alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
+--   timer is due and the latch is clear; switching.decide starts no switch on a tick with obs.switch_veto).
+-- latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before the switch starts, so it goes to flash
+--   in the switch's own save, before the enable. attempt_id names this latch alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
 --   Only the owner clears the latch (rearm).
 -- rearm(ctx): handles a rearm request (obs.rearm, rearm.json = {id, attempt_id, at}; rearm.lua writes it). A
 --   request whose id is the last one handled (state.seed.rearm_id) is only cleaned up again: rearm_done, no log, never
@@ -109,7 +108,7 @@ end
 function M.track(ctx)
   local sd, now, mono = ctx.s.seed, ctx.obs.now, ctx.obs.mono
   local iccid = ctx.kind_row and ctx.kind_row.iccid
-  local counts = eligible(ctx) and not ctx.obs.seed_veto and M.dead(ctx.obs) == true
+  local counts = eligible(ctx) and not ctx.obs.switch_veto and M.dead(ctx.obs) == true
   local how = counts and link(ctx, iccid)
   if not counts then
     stop_timer(sd)
@@ -151,7 +150,7 @@ function M.on(cfg)
 end
 
 function M.wants(ctx)
-  if M.on(ctx.cfg) and not ctx.obs.seed_veto and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil
+  if M.on(ctx.cfg) and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil
     and ctx.seed_due then
     return "seed"
   end

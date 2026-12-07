@@ -75,7 +75,8 @@ end
 -- cooldown, so it is not picked again soon. An unconfigured setup profile (card.kind "seed") is left only by the
 -- setup-profile rule (seed.wants: reason "seed", latched before the switch starts, no cooldown); no other rule
 -- applies to it. With switching disabled, an unmanaged active profile or no reason to leave, no selection decision
--- applies, so exhausted and fuse clear.
+-- applies, so exhausted and fuse clear. obs.switch_veto (set by the daemon) stops a switch before anything of it is
+-- recorded: no outage cooldown or log, no latch, no switch.
 function M.decide(ctx)
   local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
   local active = ctx.card
@@ -113,6 +114,9 @@ function M.decide(ctx)
     return
   end
   tick.alert(ctx, "fuse", false)
+  if obs.switch_veto then
+    return -- the daemon's fresh settings veto this switch (daemon_act veto): nothing is recorded
+  end
   if outage then
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })

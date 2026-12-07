@@ -88,4 +88,15 @@ return {
     t.eq(text({ kind = "seed_cancel", iccid = F.A }),
       "Seed Profile recovery was turned off before the switch to Alpha: not switched.")
   end,
+
+  ["a cancelled switch names why: target no longer eligible, settings unreadable"] = function(t)
+    t.eq(text({ kind = "seed_cancel", iccid = F.A, reason = "off" }),
+      "Seed Profile recovery was turned off before the switch to Alpha: not switched.")
+    t.eq(text({ kind = "seed_cancel", iccid = F.A, reason = "target" }),
+      "Seed Profile recovery did not switch to Alpha: it is no longer an eligible plan in the settings.")
+    t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "target" }),
+      "Did not switch to Alpha: it is no longer an eligible plan in the settings.")
+    t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "unreadable" }),
+      "Did not switch to Alpha: the settings could not be read.")
+  end,
 }

@@ -1308,8 +1308,6 @@ test("G1c: Save stops with the notice when an applied edit changed on the router
   assert.strictEqual(find(alert[0], (n) => n.tag === "gl-tips")[0].data.attrs.state, "warning");
   v.discard();
   assert.strictEqual(v.refused, null);
-  assert.deepStrictEqual(H.dropConflicts(Object.assign(H.makeDraft(status()), { edits: { [C]: { total_gb: "15" } },
-    seen: { [C]: { total_gb: "10" } } }), status(), [{ iccid: C, field: "total_gb" }]).edits[C], {});
 });
 
 test("G1c: a reorder elsewhere while the owner's order is unsaved is a conflict; an added profile is not", () => {
@@ -1323,8 +1321,6 @@ test("G1c: a reorder elsewhere while the owner's order is unsaved is a conflict;
   v.save();
   assert.strictEqual(v.calls.length, 0);
   assert.strictEqual(v.refused.conflict, true);
-  const d = H.dropConflicts(v.draft, v.status, [{ field: "order" }]);
-  assert.deepStrictEqual(d.order, [B, A, C]);
 });
 
 test("G2: 'Of which Roaming' is capitalised exactly so in the bar, its column help and both dialogs", () => {
@@ -1399,7 +1395,7 @@ test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt
   resolve({ ok: false, errors: ["a rearm request is already waiting; it is applied within one check"] });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.strictEqual(v.rearming, false);
-  const alert = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not rearmed\./.test(text(n)));
+  const alert = find(render(v), (n) => /esa-rearm-tips/.test(n.data.staticClass || "") && /Not rearmed\./.test(text(n)));
   assert.strictEqual(alert.length, 1);
   assert.match(text(alert[0]), /already waiting/);
   const ok = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }),
@@ -1523,6 +1519,53 @@ test("K3 minutes: the help and the waiting line use seed.outage_minutes; 1 is si
   const spoken = ready();
   spoken.accept(seedStatus({ outage_minutes: 15 }));
   assert.match(spoken.announce, /Waiting for 15 minutes without a mobile connection before switching\./);
+});
+
+test("K4 one message: the header's unmanaged line replaces the 'not in the list below' alert; there is no second alert block", () => {
+  const unmanaged = status({ active_iccid: SEED, active_kind: "unmanaged", active_label: "Other", alerts: { unmanaged: true } });
+  const v = readyWith(unmanaged);
+  const all = text(render(v));
+  assert.strictEqual(all.split("is not in the list below").length - 1, 1, "the header line only");
+  assert.match(headNow(v), /Using Other, which is not in the list below\./);
+  assert.ok(!H.alertList(unmanaged).some((a) => a.key === "alert_unmanaged"));
+  assert.strictEqual(find(render(v), (n) => n.tag === "gl-tips" && /The profile in use is not in the list below/.test(text(n))).length, 0);
+  // No active_kind and an active profile that is not listed: the header says it, so the alert does not.
+  const bare = status({ active_kind: undefined, active_iccid: SEED, alerts: { unmanaged: true } });
+  assert.match(headNow(readyWith(bare)), /not in the list below/);
+  assert.ok(!H.alertList(bare).some((a) => a.key === "alert_unmanaged"));
+});
+
+test("K4 the alert stays where the header does not say it: a switch in progress, an unknown card", () => {
+  // A switch in progress replaces the header's line: the alert is then the only voice.
+  const switching = status({ active_kind: "unmanaged", alerts: { unmanaged: true }, switch: { to: B } });
+  assert.ok(H.alertList(switching).some((a) => a.key === "alert_unmanaged"));
+  // The header does not name it (unknown card): the alert stays.
+  const unknown = status({ active_kind: "unknown", alerts: { unmanaged: true } });
+  assert.ok(H.alertList(unknown).some((a) => a.key === "alert_unmanaged"));
+});
+
+test("K4 rearm failure: spoken once (the stock message); the in-page block stays but is no second live alert; success keeps the stock message", async () => {
+  const stuck = seedStatus({ recovery_used: true, attempt_id: "1765087405.1" });
+  const failed = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: false, errors: ["a rearm request is already waiting"] }),
+    get_status: () => Promise.resolve(stuck) } });
+  await failed.rearm("1765087405.1");
+  const tree = render(failed);
+  const block = find(tree, (n) => /esa-rearm-tips/.test(n.data.staticClass || ""));
+  assert.strictEqual(block.length, 1, "the in-page block stays, once");
+  assert.match(text(block[0]), /Not rearmed\. a rearm request is already waiting/);
+  assert.strictEqual(find(tree, (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not rearmed/.test(text(n))).length, 0,
+    "no live alert besides the stock message");
+  assert.strictEqual(failed.messages.length, 1, "the stock message call stays");
+  assert.strictEqual(failed.messages[0][0], "error");
+  assert.strictEqual(failed.announce, "", "the page's own region adds nothing");
+  // A failed save keeps its live alert block.
+  const save = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["bad"] }), get_status: () => Promise.resolve(status()) } });
+  save.move(C, -1);
+  await save.save();
+  assert.strictEqual(find(render(save), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not saved/.test(text(n))).length, 1);
+  const ok = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(stuck) } });
+  await ok.rearm("1765087405.1");
+  assert.deepStrictEqual(ok.messages[0], ["success", "Rearmed. The service allows one more attempt within a minute."]);
 });
 
 // ---- G5: the setup-profile tag ----

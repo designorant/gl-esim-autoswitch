@@ -180,21 +180,6 @@ module.exports = (function () {
   // What a dialog remembers when it opens, for H.editRow.
   H.opened = function (live, edits) { return { base: H.baseForm(live || null), form: H.formFor(live || null, edits) }; };
 
-  // The draft with the conflicting edits dropped: those fields (and the order) show the router's values again.
-  H.dropConflicts = function (d, s, list) {
-    var out = copy(d);
-    list.forEach(function (c) {
-      if (c.field === "order") {
-        out.order = H.order(s).concat(out.order.filter(function (k) { return out.added[k]; }));
-        out.orderMoved = false;
-        return;
-      }
-      if (out.edits[c.iccid]) delete out.edits[c.iccid][c.field];
-      if (out.seen && out.seen[c.iccid]) delete out.seen[c.iccid][c.field];
-    });
-    return out;
-  };
-
   function isGb(s) { return /^\d{1,7}(\.\d{1,3})?$/.test(trim(s)) && Number(s) <= 1e6; }
   function realDate(s) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -488,25 +473,27 @@ module.exports = (function () {
     return { key: "leave_seed_help_n", values: { n: m } };
   };
 
-  // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
-  // active_kind decides: seed and unknown have their own lines; unmanaged a plain one; managed, none (and a status
-  // without active_kind) name the profile in use.
-  H.headerView = function (s, d, ageS, sinceS) {
+  // The main line of the header ("Now"): what runs, as { key, values }. active_kind decides: seed and unknown have their
+  // own lines; unmanaged a plain one; managed, none (and a status without active_kind) name the profile in use.
+  H.nowLine = function (s) {
     var names = {};
     s.profiles.forEach(function (p) { names[p.iccid] = H.mask(p.name); });
     (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = H.mask(u.name); });
-    var nameOf = function (k) { return names[k] || H.last4(k); };
-    var now, kind = s.active_kind;
-    if (s.switch && s.switch.to) now = { key: "now_switching", values: { to: nameOf(s.switch.to) } };
-    else if (kind === "seed") now = { key: "now_seed", values: { name: H.activeLabel(s) } };
-    else if (kind === "unknown") now = { key: "now_unknown" };
-    else if (kind === "unmanaged") now = { key: "now_using_unmanaged", values: { name: H.activeLabel(s) } };
-    else if (s.active_iccid && names[s.active_iccid] && s.profiles.some(function (p) { return p.iccid === s.active_iccid; }))
-      now = H.usingLine(nameOf(s.active_iccid), s.roaming, s.network_country);
-    else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
-    else now = { key: "now_none" };
-    return { enabled: d.enabled, leaveSeed: d.leaveSeed, leaveHelp: H.leaveHelp(s), now: now, seed: s.switch ? null : H.seedView(s, sinceS),
-      fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
+    var nameOf = function (k) { return names[k] || H.last4(k); }, kind = s.active_kind;
+    if (s.switch && s.switch.to) return { key: "now_switching", values: { to: nameOf(s.switch.to) } };
+    if (kind === "seed") return { key: "now_seed", values: { name: H.activeLabel(s) } };
+    if (kind === "unknown") return { key: "now_unknown" };
+    if (kind === "unmanaged") return { key: "now_using_unmanaged", values: { name: H.activeLabel(s) } };
+    if (s.active_iccid && names[s.active_iccid] && s.profiles.some(function (p) { return p.iccid === s.active_iccid; }))
+      return H.usingLine(nameOf(s.active_iccid), s.roaming, s.network_country);
+    if (s.active_iccid) return { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
+    return { key: "now_none" };
+  };
+
+  // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
+  H.headerView = function (s, d, ageS, sinceS) {
+    return { enabled: d.enabled, leaveSeed: d.leaveSeed, leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
+      seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
   };
 
   // The page-level phase of the active profile, for the live region: a setup-profile phase, unmanaged or unknown;
@@ -541,10 +528,12 @@ module.exports = (function () {
     return { key: "fresh_min", values: { n: Math.floor(age / 60) }, tone: "plain" };
   };
 
-  // Warnings above the profiles, in the order they matter.
+  // Warnings above the profiles, in the order they matter. The unmanaged alert is left out while the header already
+  // says it (its "Using ..., which is not in the list below" line): one message, in the header.
   H.alertList = function (s) {
-    var out = [], a = s.alerts || {};
+    var out = [], a = s.alerts || {}, inHeader = H.nowLine(s).key === "now_using_unmanaged";
     ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
+      if (k === "unmanaged" && inHeader) return;
       if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
     });
     (s.config_errors || []).forEach(function (e) { out.push({ state: "error", key: "config_error", values: { error: e } }); });
@@ -1208,7 +1197,8 @@ module.exports = (function () {
     var lines = r.errors.length ? r.errors : [""];
     var lead = where === "rearm" ? vm.tr("not_rearmed") : vm.tr("not_saved");
     var cls = where === "usage" ? "esa-dialog-tips" : where === "rearm" ? "esa-tips esa-rearm-tips" : "esa-tips esa-block";
-    return h("div", { staticClass: cls, attrs: { role: "alert" } },
+    // The Rearm refusal is not a live alert: the stock message speaks it, and this block stays on the page to read.
+    return h("div", { staticClass: cls, attrs: where === "rearm" ? {} : { role: "alert" } },
       lines.map(function (e, i) {
         return h("gl-tips", { key: "r" + i, attrs: { state: "error", tips: lead + (e ? " " + e : "") } });
       }));

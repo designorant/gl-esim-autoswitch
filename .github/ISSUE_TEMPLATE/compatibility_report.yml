@@ -1,0 +1,41 @@
+name: Compatibility report
+description: Tell us how it runs on another model or firmware
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mask card numbers before you post: replace every ICCID, EID and IMSI with its last four digits.
+  - type: input
+    id: model
+    attributes:
+      label: Router model
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works, including an automatic switch
+        - Installs and counts usage; no switch seen yet
+        - Does not work
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `esim-autoswitchd status`
+      description: Run it over SSH. Mask card numbers.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Modem model, interface name, anything that differed from the README.

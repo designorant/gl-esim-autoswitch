@@ -1,0 +1,51 @@
+name: Bug report
+description: The daemon or the admin page does something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mask card numbers before you post: replace every ICCID, EID and IMSI with its last four digits.
+  - type: input
+    id: model
+    attributes:
+      label: Router model
+      placeholder: GL-X3000 (Spitz AX)
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      placeholder: 4.8.5
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: gl-esim-autoswitch version
+      description: Shown at the bottom of the admin page.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `esim-autoswitchd status`
+      description: Run it over SSH. Mask card numbers.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: "`logread | grep esim-autoswitchd | tail -50`. Mask card numbers."
+      render: text

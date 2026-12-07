@@ -703,7 +703,7 @@ module.exports = (function () {
     ".esa-table thead .esa-tip{display:none}", ".esa-cols-help{display:block}"
   ].map(function (r) { return W + r; }).join("");
   var CSS = [
-    W + "{padding-bottom:20px}",
+    W + "{padding-top:20px;padding-bottom:20px}",
     W + ".esa-block{margin-bottom:20px}",
     W + ".esa-tips>*{margin-bottom:10px}",
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",

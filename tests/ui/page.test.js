@@ -2402,3 +2402,12 @@ test("V3/V4: Set usage's in-flight lock stays on its own dialog; a late refusal 
   assert.deepStrictEqual(find(visibleDialog(x), (n) => n.tag === "gl-tips").map(text), ["Not saved. B's own"]);
   assert.deepStrictEqual(x.messages.map((m) => m[1]), ["Not saved. B's own", "Not saved. late"], "the late one is still said once");
 });
+
+test("page root: vertical padding matches a stock page (padding 20px 0 puts the title 25 px below the scroll container)", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  const root = css.match(/"\s*\{([^}]*padding[^}]*)\}"/);
+  assert.ok(root, "root rule with padding exists");
+  assert.match(root[1], /(^|;)padding-top:20px(;|$)/);
+  assert.match(root[1], /(^|;)padding-bottom:20px(;|$)/);
+  assert.doesNotMatch(root[1], /(^|;)padding:/, "horizontal padding stays untouched");
+});

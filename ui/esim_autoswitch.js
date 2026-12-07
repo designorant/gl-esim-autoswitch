@@ -413,6 +413,15 @@ module.exports = (function () {
 
   var SIGNAL_WORDS = ["very_weak", "weak", "fair", "good", "excellent"];
 
+  // The last signal's network type as get_status sends it ("LTE", "5G NSA", "No service"): { text }, or
+  // { key: "net_no_service" } for the modem's raw NOSERVICE, or null when there is none.
+  H.netType = function (rat) {
+    var s = typeof rat === "string" ? rat.trim() : "";
+    if (!s) return null;
+    if (s.toUpperCase() === "NOSERVICE") return { key: "net_no_service" };
+    return { text: s };
+  };
+
   // The last signal: its word, the bars lit (the level, 0-4) and their tone, the radio type and when it was seen.
   H.signalView = function (level, sig, now) {
     var n = Math.max(0, Math.min(4, Number(level) || 0));
@@ -1100,7 +1109,7 @@ module.exports = (function () {
       return h("span", { staticClass: "esa-bars", class: "is-" + n, attrs: { "aria-hidden": "true" } }, [h("i"), h("i"), h("i"), h("i")]);
     };
     if (!sg) return h("span", { staticClass: "esa-sig is-none" }, [bars(0), h("span", t("no_signal"))]);
-    var detail = (sg.rat ? sg.rat + " · " : "") + sg.time;
+    var net = H.netType(sg.rat), detail = (net ? (net.key ? t(net.key) : net.text) + " · " : "") + sg.time;
     var tip = sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none");
     // tabindex 0 on el-tooltip: it writes its own tabindex prop onto the span (the panel's gave -1, so the figure was
     // out of the Tab order). The figure is also in hidden text: el-tooltip's popper is absent until the first show.

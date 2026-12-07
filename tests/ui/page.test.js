@@ -2207,3 +2207,26 @@ test("Q5: a profile in cooldown reads 'Lost service · retry after HH:MM'; the S
   assert.deepStrictEqual([...named].sort(), [...labels].sort());
   assert.ok(E.tip_state.endsWith("Lost service: this profile had no mobile connection and is skipped until the time shown."));
 });
+
+test("Q6 H.netType: the network type as get_status sends it; the raw NOSERVICE reads 'No service'; nothing for none", () => {
+  assert.deepStrictEqual(H.netType("NOSERVICE"), { key: "net_no_service" });
+  assert.deepStrictEqual(H.netType(" noservice "), { key: "net_no_service" });
+  for (const t of ["No service", "LTE", "5G", "5G NSA", "3G"]) assert.deepStrictEqual(H.netType(t), { text: t });
+  for (const t of [undefined, null, "", "  ", 5]) assert.strictEqual(H.netType(t), null, String(t));
+  assert.strictEqual(EN.esim_autoswitch.net_no_service, "No service");
+});
+
+test("Q6: the Last signal cell shows the network type in its text and its name, 'No service' for the raw NOSERVICE", () => {
+  const cell = (rat) => {
+    const v = readyWith(withProfile(A, { signal: { at: 1799999960, rat: rat, rsrp: -97 } }));
+    const sig = find(render(v), (n) => n.data.staticClass === "esa-sig")[0];
+    return { shown: text(find(sig, (n) => n.data.staticClass === "esa-sig-s")), name: sig.data.attrs["aria-label"] };
+  };
+  for (const [rat, want] of [["NOSERVICE", "No service"], ["5G NSA", "5G NSA"], ["No service", "No service"]]) {
+    const c = cell(rat);
+    assert.strictEqual(c.shown, want + " · " + hm(1799999960), rat);
+    assert.ok(c.name.includes(want + " · " + hm(1799999960)), c.name);
+    assert.doesNotMatch(c.shown + c.name, /NOSERVICE/);
+  }
+  assert.strictEqual(cell(undefined).shown, hm(1799999960));
+});

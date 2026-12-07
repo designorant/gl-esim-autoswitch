@@ -110,6 +110,7 @@
         "signal_tip_none": "No strength figure was read.",
         "signal_label": "Last signal: {word}, {detail}. {tip}",
         "no_signal": "No signal seen yet",
+        "net_no_service": "No service",
         "use_profile": "Use {name} for switching",
         "edit": "Edit",
         "edit_label": "Edit {name}",

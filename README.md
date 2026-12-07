@@ -211,6 +211,13 @@ The daemon runs one tick every `tick_s` seconds.
 - **Eligible** means: in the config, enabled, on the card with class 1 (the
   Seed Profile) or 2, not run out, and not in cooldown. A profile whose class
   the card does not report is never a target.
+- **Fresh settings.** The daemon reads the config again before it records a
+  switch and once more just before the enable. The target must still be an
+  eligible profile there; when it is not (removed, disabled, over its limit),
+  or the file does not read, nothing is enabled. Vetoed before the record,
+  nothing is recorded; vetoed after it, the daemon logs `switch_cancel` (or
+  `seed_cancel`) with the reason, gives back the fuse slot and saves that to
+  flash on every check until a save succeeds. The next check decides again.
 - **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
   outage on it or a failed switch to it. A cooldown only keeps a profile from
   being picked as a target. It ends early when the profile is active and has
@@ -301,13 +308,11 @@ profiles are Normal Profiles. It is not managed unless you add it to the config.
     alert or a blown fuse starts the timer again from zero. After
     `outage_minutes` (10 when `0`; never at once) the daemon switches to the
     first eligible profile, through the normal switch: state saved first, fuse
-    applied, no cooldown on the Seed Profile. When the wait is up it reads
-    the config again before it records the attempt: if switching or
-    `leave_seed` is now off (or the file does not read), nothing is recorded.
-    Just before the enable it reads the config once more: if either is now
-    off, it does not switch, logs `seed_cancel`, keeps the attempt unused and
-    gives back its fuse slot, saving that to flash on every check until a save
-    succeeds. No other rule ever
+    applied, no cooldown on the Seed Profile. Like every switch it checks the
+    fresh settings (above); here switching and `leave_seed` must also still be
+    on. Vetoed before the record, the timer starts again from zero, so turning
+    recovery back on waits a full new interval. Vetoed just before the enable,
+    the attempt stays unused. No other rule ever
     moves the daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
@@ -328,8 +333,8 @@ browser tab once to see the menu entry. The page shows:
   "Unsaved changes" note.
 - While the card is on its Seed Profile, the header says so ("The card is on its Seed Profile (…). No data
   plan is active.") and shows a **Leave the Seed Profile automatically** switch (`main.leave_seed`): after
-  `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the setup
-  profile, switch to the first profile in the list, once. It is saved with **Save** like the other settings.
+  `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the Seed
+  Profile, switch to the first profile in the list, once. It is saved with **Save** like the other settings.
   The switch appears only while the card is on its Seed Profile; otherwise set `leave_seed` in the config
   file. The header also adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
   switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
@@ -357,7 +362,9 @@ browser tab once to see the menu entry. The page shows:
   the not-managed list with "Will be removed on Save" and an **Undo** button. Save sends it as `remove`; the
   daemon stops managing the profile and deletes its limits and reset date. Its usage count is kept and comes
   back if you add the profile again. Removing the profile in use is allowed: the daemon then never switches
-  away from it. The page never deletes the profile from the card.
+  away from it, unless it is the card's Seed Profile. As an unmanaged Seed Profile, the daemon leaves it only if
+  Seed Profile recovery is on and it has had no mobile connection for `outage_minutes`; the dialog says so. The
+  page never deletes the profile from the card.
 - Column headers in the stock table style, with an (i) button beside State, Usage, Resets, Last signal and Use.
   Its explanation shows on hover and on keyboard focus, Escape hides it, and screen readers get it as the
   button's description. Usage explains that "Of which Roaming" is the part used outside the home network's

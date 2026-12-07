@@ -316,6 +316,18 @@ module.exports = (function () {
     return out;
   };
 
+  // The Remove dialog's line for the profile in use, as { key, values }, or null for another profile. The daemon never
+  // switches away from a Normal Profile in use; an unmanaged Seed Profile it leaves through Seed Profile recovery.
+  H.removeInUse = function (s, iccid) {
+    if (!s || s.active_iccid !== iccid) return null;
+    var p = s.profiles.filter(function (x) { return x.iccid === iccid; })[0];
+    if (!p || p.is_seed !== true) return { key: "remove_in_use" };
+    var m = H.outageMinutes(s.seed);
+    if (m === null) return { key: "remove_in_use_seed" };
+    if (m === 1) return { key: "remove_in_use_seed_one", values: { n: m } };
+    return { key: "remove_in_use_seed_n", values: { n: m } };
+  };
+
   // Where focus goes after a save: the master switch when Save is disabled again (saved), else Save to retry.
   H.focusAfterSave = function (ok) { return ok ? "esa-master" : "esa-save"; };
 
@@ -1426,7 +1438,7 @@ module.exports = (function () {
   render.removeDialog = function (h, vm) {
     var t = vm.tr, dl = vm.dialog, open = !!dl && dl.kind === "remove";
     var body = !open ? [] : [h("p", { staticClass: "esa-muted" }, t("remove_body"))]
-      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t("remove_in_use"))] : []);
+      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t(dl.inUse.key, dl.inUse.values))] : []);
     return render.dialog(h, vm, "remove", open ? t("remove_title", { name: dl.name }) : t("remove"), body, [
       render.button(h, t("cancel"), vm.closeDialog, { id: "esa-remove-cancel" }),
       render.button(h, t("remove"), vm.confirmRemove, { type: "primary" })
@@ -1735,7 +1747,7 @@ module.exports = (function () {
           return;
         }
         this.opener = H.rowRefs(iccid).actions;
-        this.dialog = { kind: "remove", iccid: iccid, name: name, inUse: !!this.status && this.status.active_iccid === iccid };
+        this.dialog = { kind: "remove", iccid: iccid, name: name, inUse: H.removeInUse(this.status, iccid) };
       },
       // Remove in the dialog: a draft change like any other; Save sends it.
       confirmRemove: function () {

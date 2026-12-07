@@ -2156,3 +2156,33 @@ test("Q3: a recovery edit that was the only change: the draft is clean, the line
   u.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
   assert.ok(!u.announce.includes(DROPPED));
 });
+
+const removeBody = (v) => text(find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0].children[0]);
+
+test("Q4: removing the profile in use: a Normal Profile keeps its sentence; a Seed Profile says when the daemon leaves it", () => {
+  const NORMAL = "It is the profile in use: the daemon will not switch away from it.";
+  const v = ready();
+  v.openRemove(A);
+  assert.ok(removeBody(v).includes(NORMAL));
+  const seedIn = (sd) => status({ active_iccid: A, active_kind: "seed", seed: Object.assign({ leave_seed: true, recovery_used: false }, sd),
+    profiles: status().profiles.map((p) => p.iccid === A ? Object.assign({}, p, { is_seed: true }) : p) });
+  const lead = "It is the profile in use. As an unmanaged Seed Profile, the daemon leaves it only if Seed Profile recovery is on and it has had no mobile connection";
+  for (const [sd, tail] of [[{ outage_minutes: 15 }, " for 15 minutes."], [{ outage_minutes: 1 }, " for 1 minute."], [{}, "."], [{ outage_minutes: "x" }, "."]]) {
+    const w = readyWith(seedIn(sd));
+    w.openRemove(A);
+    const body = removeBody(w);
+    assert.ok(body.includes(lead + tail), JSON.stringify(sd) + ": " + body);
+    assert.ok(!body.includes(NORMAL));
+  }
+  const u = ready();
+  u.openRemove(B);
+  assert.doesNotMatch(removeBody(u), /profile in use/);
+});
+
+test("Q4: README's Admin page qualifies removing the profile in use for a Seed Profile", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const admin = readme.slice(readme.indexOf("## Admin page"), readme.indexOf("\n## ", readme.indexOf("## Admin page") + 1)).replace(/\s+/g, " ");
+  assert.match(admin, /Removing the profile in use is allowed: the daemon then never switches away from it, unless it is the card's Seed Profile/);
+  assert.match(admin, /only if Seed Profile recovery is on and it has had no mobile connection for `outage_minutes`/);
+  assert.doesNotMatch(admin, /setup[ -]profile/i, "line breaks included");
+});

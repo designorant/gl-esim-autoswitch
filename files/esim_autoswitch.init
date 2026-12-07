@@ -13,11 +13,16 @@ STATE_DIR=/etc/esim_autoswitch
 RUN_DIR=/tmp/esim_autoswitch
 STOP_WAIT=30
 
-# The run dir is in world-writable /tmp: a symlink planted there is removed, and both dirs are root's only.
+# The run dir is in world-writable /tmp: a symlink planted there is removed. A directory this start creates is
+# root's only (mode 700); one that already exists keeps its mode, so a RUN_DIR such as /tmp is never locked down.
 make_dirs() {
     [ -L "$RUN_DIR" ] && rm -f "$RUN_DIR"
-    mkdir -p "$STATE_DIR" "$RUN_DIR" /var/lock
-    chmod 700 "$RUN_DIR" "$STATE_DIR"
+    for d in "$STATE_DIR" "$RUN_DIR"; do
+        if [ ! -d "$d" ]; then
+            mkdir -p "$d" && chmod 700 "$d"
+        fi
+    done
+    mkdir -p /var/lock
 }
 
 start_service() {

@@ -199,11 +199,13 @@ The daemon runs one tick every `tick_s` seconds.
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
-only one of them runs at a time. `once` runs a real tick: stop the service
+only one of them runs at a time. Without `nixio` they refuse to start
+(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`
+and `once --dry-run` still work. `once` runs a real tick: stop the service
 first (`/etc/init.d/esim_autoswitch stop`).
 
 Exit codes: `0` done; `1` an error (`discover` got no answer, `flush` could not
-write, the lock file would not open); `2` a bad command or argument; `3`
+write, the lock file would not open, `nixio` is missing); `2` a bad command or argument; `3`
 another copy holds the lock (the message is `esim-autoswitchd: already
 running`).
 

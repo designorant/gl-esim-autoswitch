@@ -44,10 +44,11 @@ local has_nixio, nixio = pcall(require, "nixio")
 -- Kept for the life of the process: it holds the open lock file.
 local nix = has_nixio and nixfile.new({ nixio = nixio }) or nil
 
--- The single-instance lock. Without nixio there is no lock and this returns true (documented fallback).
+-- The single-instance lock. Without nixio there is none, so the locking commands (run, once, flush) refuse to
+-- start: cli.lua prints "esim-autoswitchd: nixio is required" and exits 1. Read-only commands never call this.
 local function acquire_lock()
   if nix == nil then
-    return true
+    return false, "nixio is required"
   end
   return nix.lock(LOCK)
 end

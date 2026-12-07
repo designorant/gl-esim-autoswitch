@@ -436,6 +436,10 @@ module.exports = (function () {
 
   // ---- styles: theme variables only, so the panel's light and dark themes both apply ----
   var W = "#esim-autoswitch-wrapper ";
+  // Badges and the position number are outlined on the card: the tinted -background tokens left small text under
+  // 4.5:1 in the dark theme (measured). Small coloured text (badges, warnings, errors): the theme colour mixed half with the theme's regular text colour,
+  // which is dark in the light theme and light in the dark one, so it reaches 4.5:1 in both. Fills keep the bright colour.
+  function INK(tone) { return "color-mix(in srgb,var(--" + tone + ") 50%,var(--text-regular))"; }
   var CSS = [
     W + "{padding-bottom:20px}",
     W + ".esa-block{margin-bottom:20px}",
@@ -450,9 +454,9 @@ module.exports = (function () {
     W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
     W + ".esa-save .gl-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-fresh{color:var(--text-weak);font-size:13px;margin-top:4px}",
-    W + ".esa-fresh.is-warning{color:var(--warning);font-weight:700}",
-    W + ".esa-fresh.is-info{color:var(--primary);font-weight:700}",
-    W + ".esa-unsaved{color:var(--warning);font-size:14px;font-weight:700}",
+    W + ".esa-fresh.is-warning{color:" + INK("warning") + ";font-weight:700}",
+    W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
+    W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
     W + ".esa-list>.esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-list>.esa-row:last-child{border-bottom:0}",
     W + ".esa-row{display:grid;grid-template-columns:minmax(200px,1.2fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
@@ -475,18 +479,18 @@ module.exports = (function () {
     // The dropdown's popper is appended to <body>, outside the wrapper.
     ".gl-dropdown-wrapper .esa-menuitem:focus{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
-    W + ".esa-pos{flex:0 0 28px;height:28px;border-radius:50%;background:var(--background-badge);color:var(--text-badge);" +
+    W + ".esa-pos{flex:0 0 28px;height:28px;box-sizing:border-box;border-radius:50%;border:1px solid var(--icon);color:var(--text-weak);" +
       "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
     W + ".esa-id-text{min-width:0;flex:1}",
     W + ".esa-name{display:block;font-weight:700;color:var(--text-regular);font-size:16px;overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap}",
     W + ".esa-sub{color:var(--text-weak);font-size:13px;margin-top:2px}",
     W + ".esa-badge{display:inline-block;margin-top:6px;font-size:12px;padding:3px 8px;border-radius:5px;" +
-      "background:var(--background-badge);color:var(--text-badge);font-weight:700}",
-    W + ".esa-badge.is-success{background:var(--success-background);color:var(--success)}",
-    W + ".esa-badge.is-warning{background:var(--warning-background);color:var(--warning)}",
-    W + ".esa-badge.is-error{background:var(--error-background);color:var(--error)}",
-    W + ".esa-badge.is-info{background:var(--primary-background);color:var(--primary)}",
+      "border:1px solid currentColor;color:var(--text-weak);font-weight:700}",
+    W + ".esa-badge.is-success{color:" + INK("success") + "}",
+    W + ".esa-badge.is-warning{color:" + INK("warning") + "}",
+    W + ".esa-badge.is-error{color:" + INK("error") + "}",
+    W + ".esa-badge.is-info{color:" + INK("primary") + "}",
     W + ".esa-bar+.esa-bar{margin-top:12px}",
     W + ".esa-bar-label{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--text-weak)}",
     W + ".esa-bar-label b{color:var(--text-regular);font-weight:400;white-space:nowrap}",
@@ -516,7 +520,7 @@ module.exports = (function () {
     W + ".esa-form>li>div{width:55%;max-width:240px;min-width:150px}",
     W + ".esa-form .el-form-item{margin-bottom:0}",
     W + ".esa-form .el-input__inner{height:40px;line-height:40px}",
-    W + ".esa-field-err{color:var(--error-hover);font-size:13px;line-height:1.4;margin:4px 0 0}",
+    W + ".esa-field-err{color:" + INK("error") + ";font-size:13px;line-height:1.4;margin:4px 0 0}",
     W + ".esa-note{color:var(--text-weak);font-size:13px;line-height:1.5;padding:6px 10px}",
     W + ".esa-note+.gl-tips,.esa-dialog-tips{margin:10px}",
     W + ".esa-btns{display:flex;justify-content:center;gap:12px;width:100%}",

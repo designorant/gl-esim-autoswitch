@@ -3,7 +3,7 @@
 // eval()s it; the completion value of the file is the Vue 2 component. Stock bundles end the same way, with
 // `module.exports=<component>`. The runtime has no template compiler, so the page uses render functions.
 // Stock components used (registered by app.js): gl-title, gl-card, gl-button, gl-switch, gl-tips,
-// gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
+// gl-ellipsis-tooltip, GlDropdown, GlCollapse, el-dialog, el-form, el-form-item,
 // el-input, el-select, el-option, el-tooltip. Values reach the panel's el-select wrapper only through attrs.
 // Layout: logic lives in the pure helpers H (exported as component.helpers for tests/ui, node --test). H.rowView
 // and H.headerView build view models; render.profileRow (a table row that stacks when narrow) and render.header
@@ -487,7 +487,10 @@ module.exports = (function () {
     ".esa-c-act{grid-area:act;align-self:center}",
     ".esa-name{max-width:none}", ".esa-ph{display:inline}",
     ".esa-move{gap:0}", ".esa-move-btn{width:40px;height:40px}",
-    ".esa-sig-w,.esa-sig-s{display:inline;font-size:13px}", ".esa-sig-s::before{content:' · ' / ''}"
+    ".esa-sig-w,.esa-sig-s{display:inline;font-size:13px}", ".esa-sig-s::before{content:' · ' / ''}",
+    // The clipped header row keeps its names for screen readers, but its (i) buttons must not take invisible focus:
+    // the explanations list above the rows takes their place.
+    ".esa-table thead .esa-tip{display:none}", ".esa-cols-help{display:block}"
   ].map(function (r) { return W + r; }).join("");
   var CSS = [
     W + "{padding-bottom:20px}",
@@ -512,8 +515,25 @@ module.exports = (function () {
     // table lines up with the card header's title and button (the stock eSIM page pads its cells 15px 10px the same way).
     W + ".esa-table-wrap{container-type:inline-size;container-name:esa-profiles}",
     W + ".esa-table{width:100%;border-collapse:collapse;border-spacing:0;table-layout:auto}",
-    W + ".esa-table th{padding:10px;text-align:left;font-weight:400;font-size:13px;color:var(--text-weak);" +
-      "border-bottom:1px solid var(--divider);white-space:nowrap}",
+    // Column headers in the stock table look (the Clients page's el-table, measured): th 12px 0 plus .cell 10px 5px,
+    // 14px, bold (the UA th weight), var(--text-subtitle), no case change, 1px var(--divider) under the row. The stock
+    // classes need an .el-table ancestor, whose overflow:hidden would clip the edge controls' focus rings, so the values
+    // are written here; the side padding stays 10px so header text lines up with the cells below.
+    W + ".esa-table th{padding:22px 10px;text-align:left;font-weight:700;font-size:14px;line-height:normal;" +
+      "color:var(--text-subtitle);text-transform:none;border-bottom:1px solid var(--divider);white-space:nowrap}",
+    // The (i) beside a header: the stock icon-info glyph (as on the Clients page) in a 24 px native button.
+    W + ".esa-tip{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:-4px 0 -4px 2px;" +
+      "padding:0;border:0;border-radius:4px;background:none;color:inherit;cursor:pointer;vertical-align:middle;font:inherit}",
+    W + ".esa-tip .iconfont{font-size:14px;font-weight:400}",
+    W + ".esa-tip:focus{outline:0}",
+    W + ".esa-tip:hover,.esa-tip:focus-visible{background:" + WASH(10) + "}",
+    W + ".esa-tip:focus-visible{outline:2px solid var(--primary);outline-offset:1px}",
+    // The column explanations for the stacked layout, where the header row is not shown.
+    W + ".esa-cols-help{display:none;border-bottom:1px solid var(--divider);padding:4px 0 8px}",
+    W + ".esa-cols-btn{padding:8px 0;border:0;background:none;color:var(--text-regular);font:inherit;font-size:14px;cursor:pointer}",
+    W + ".esa-cols-btn:focus{outline:0}" + W + ".esa-cols-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
+    W + ".esa-cols-list{margin:0;padding:0;list-style:none;font-size:13px;line-height:1.5;color:var(--text-weak)}",
+    W + ".esa-cols-list>li{padding:4px 0}" + W + ".esa-cols-list b{color:var(--text-regular)}",
     W + ".esa-table td{padding:15px 10px;text-align:left;vertical-align:middle;color:var(--text-regular);font-size:14px}",
     W + ".esa-table tr>:first-child{padding-left:0}" + W + ".esa-table tr>:last-child{padding-right:0}",
     W + ".esa-row{border-bottom:1px solid var(--divider)}",
@@ -799,16 +819,58 @@ module.exports = (function () {
   };
 
   var COLUMNS = ["ord", "name", "state", "use", "reset", "sig", "on", "act"];
+  // The columns that carry an explanation, as { column: translation key }.
+  var COL_TIPS = { state: "tip_state", use: "tip_use", reset: "tip_reset", sig: "tip_sig", on: "tip_on" };
+  H.COL_TIPS = COL_TIPS;
+  H.tipId = function (c) { return "esa-tip-" + c; };
+
+  // A column's (i): a native button (the stock icon is an <i> with tabindex -1, not reachable by keyboard) inside the
+  // stock el-tooltip, which shows the text on hover and focus and keeps it open while the pointer is on it. el-tooltip
+  // points aria-describedby at its popper, which is not in the document before the first show, so the page points it
+  // back at an always-present text (pointTips); Escape closes the tip (closeTips).
+  render.colTip = function (h, vm, c) {
+    var t = vm.tr;
+    // tabindex 0: el-tooltip writes its tabindex prop onto the button, and the panel's ElTooltip gave it -1 (measured).
+    return h("el-tooltip", { ref: "esa-tt-" + c, attrs: { content: t(COL_TIPS[c]), placement: "top", tabindex: 0 } }, [
+      h("button", { staticClass: "esa-tip", attrs: { type: "button", "data-esa-tip": c, "aria-label": t("tip_label",
+        { col: t("col_" + c) }), "aria-describedby": H.tipId(c) } },
+        [h("span", { staticClass: "iconfont icon-info", attrs: { "aria-hidden": "true" } })])]);
+  };
+
+  // The explanations as text: the targets of the buttons' aria-describedby (hidden, so read only as descriptions).
+  render.tipTexts = function (h, vm) {
+    return h("div", { attrs: { hidden: "hidden" } }, Object.keys(COL_TIPS).map(function (c) {
+      return h("span", { key: c, attrs: { id: H.tipId(c) } }, vm.tr(COL_TIPS[c]));
+    }));
+  };
+
+  // The stacked layout hides the header row, so the same explanations sit above the rows in the stock GlCollapse,
+  // opened by a native button in its title slot (its own header is a clickable div; the click bubbles to it).
+  render.colsHelp = function (h, vm) {
+    var t = vm.tr, open = vm.colsOpen;
+    return h("GlCollapse", { staticClass: "esa-cols-help", attrs: { name: "cols", value: open ? ["cols"] : [] },
+      on: { input: function (v) { vm.colsOpen = Array.isArray(v) && v.indexOf("cols") >= 0; } } }, [
+      h("button", { slot: "title", staticClass: "esa-cols-btn", attrs: { type: "button", "aria-expanded": open ? "true" : "false",
+        "aria-controls": "esa-cols-list" } }, t("cols_help")),
+      h("ul", { staticClass: "esa-cols-list", attrs: { id: "esa-cols-list", role: "list" } }, Object.keys(COL_TIPS).map(function (c) {
+        return h("li", { key: c }, [h("b", t("col_" + c)), " " + t(COL_TIPS[c])]);
+      }))
+    ]);
+  };
 
   render.profiles = function (h, vm) {
     var d = vm.draft, s = vm.status, t = vm.tr;
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
     var head = h("thead", { attrs: { role: "rowgroup" } }, [h("tr", { attrs: { role: "row" } }, COLUMNS.map(function (c) {
       var hidden = c === "ord" || c === "act";
-      return h("th", { key: c, staticClass: "esa-c-" + c, attrs: { role: "columnheader", scope: "col" } },
-        [h("span", { staticClass: hidden ? "esa-sr" : null }, t("col_" + c))]);
+      // aria-labelledby keeps the header's name to its word; the (i) button's own name is "About <column>".
+      return h("th", { key: c, staticClass: "esa-c-" + c, attrs: { role: "columnheader", scope: "col",
+        "aria-labelledby": "esa-col-" + c } },
+        [h("span", { staticClass: hidden ? "esa-sr" : null, attrs: { id: "esa-col-" + c } }, t("col_" + c)),
+          COL_TIPS[c] ? render.colTip(h, vm, c) : null]);
     }))]);
-    var body = rows.length ? h("div", { staticClass: "esa-table-wrap" }, [h("table", { staticClass: "esa-table",
+    var body = rows.length ? h("div", { staticClass: "esa-table-wrap" }, [render.colsHelp(h, vm), render.tipTexts(h, vm),
+      h("table", { staticClass: "esa-table",
       attrs: { role: "table", "aria-labelledby": "esa-h-profiles" } }, [head, h("tbody", { attrs: { role: "rowgroup" } }, rows)])])
       : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
     var order = rows.length > 1 ? render.button(h, vm.ordering ? t("done") : t("change_order"), vm.toggleOrdering,
@@ -989,7 +1051,8 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false };
+        announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false,
+        colsOpen: false };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -1000,7 +1063,10 @@ module.exports = (function () {
     },
     created: function () {
       injectStyle();
-      if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisible);
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", this.onVisible);
+        document.addEventListener("keydown", this.onDocKey);
+      }
       this.fetch();
       this.timer = setInterval(this.poll, POLL_MS);
       this.ticker = setInterval(this.tick, 1000);
@@ -1010,8 +1076,13 @@ module.exports = (function () {
       clearInterval(this.ticker);
       this.timer = null;
       this.ticker = null;
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisible);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", this.onVisible);
+        document.removeEventListener("keydown", this.onDocKey);
+      }
     },
+    mounted: function () { this.pointTips(); },
+    updated: function () { this.pointTips(); },
     methods: {
       tr: function (key, values) { return this.$t(NS + key, values); },
       clock: function () { return Date.now(); },
@@ -1031,6 +1102,27 @@ module.exports = (function () {
       ageS: function () { return H.ageAt(this.status, this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0); },
       rpc: function (method, params) {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
+      },
+      // Escape anywhere closes an open column tip, whether hover or focus opened it (WCAG 1.4.13 dismissible).
+      onDocKey: function (ev) { if (ev.key === "Escape" || ev.key === "Esc") this.closeTips(); },
+      closeTips: function () {
+        var refs = this.$refs || {};
+        Object.keys(COL_TIPS).forEach(function (c) {
+          var tip = refs["esa-tt-" + c];
+          if (tip && tip.showPopper && tip.setExpectedState && tip.handleClosePopper) {
+            tip.setExpectedState(false);
+            tip.handleClosePopper();
+          }
+        });
+      },
+      // el-tooltip sets aria-describedby to its popper's id when it mounts; point each (i) back at its own text.
+      pointTips: function () {
+        var root = this.$el;
+        if (!root || !root.querySelectorAll) return;
+        Array.prototype.forEach.call(root.querySelectorAll("[data-esa-tip]"), function (b) {
+          var want = H.tipId(b.getAttribute("data-esa-tip"));
+          if (b.getAttribute("aria-describedby") !== want) b.setAttribute("aria-describedby", want);
+        });
       },
       onVisible: function () { if (document.visibilityState === "visible") this.poll(); },
       poll: function () {

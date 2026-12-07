@@ -101,7 +101,7 @@ function render(v) { return component.render.call(v, h); }
 const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "i", "label", "time", "button", "h1", "h2",
   "table", "thead", "tbody", "tr", "th", "td", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip",
-  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
+  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem", "GlCollapse"]);
 
 test("the file evaluates to a component with a render function, like the stock bundles", () => {
   assert.strictEqual(typeof component.render, "function");
@@ -440,6 +440,7 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const r of ["monthly", "30d", "none"]) { used.add("repeat_" + r); used.add("repeat_" + r + "_short"); }
   for (const w of ["very_weak", "weak", "fair", "good", "excellent"]) used.add("signal_" + w);
   for (const c of ["ord", "name", "state", "use", "reset", "sig", "on", "act"]) used.add("col_" + c);
+  for (const c of ["state", "use", "reset", "sig", "on"]) used.add("tip_" + c);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
     "now_using_home", "now_using_roaming", "now_using_roaming_in", "saved", "usage_saved", "home_note_learned", "home_note_config",
@@ -838,7 +839,9 @@ test("T7: h1 then h2 headings in stock title slots; profiles and log are lists; 
   assert.strictEqual(table.data.attrs["aria-labelledby"], "esa-h-profiles");
   assert.strictEqual(find(tree, (n) => n.tag === "h2" && (n.data.attrs || {}).id === "esa-h-profiles").length, 1);
   const cols = find(table, (n) => n.tag === "th");
-  assert.deepStrictEqual(cols.map((n) => [n.data.attrs.role, text(n).trim()]), [["columnheader", "Position"], ["columnheader", "Profile"],
+  // A header's name is its word (aria-labelledby), not its (i) button's name.
+  const named = (n) => text(find(n, (x) => x.data.attrs && x.data.attrs.id === n.data.attrs["aria-labelledby"])).trim();
+  assert.deepStrictEqual(cols.map((n) => [n.data.attrs.role, named(n)]), [["columnheader", "Position"], ["columnheader", "Profile"],
     ["columnheader", "State"], ["columnheader", "Usage"], ["columnheader", "Resets"], ["columnheader", "Last signal"],
     ["columnheader", "Use"], ["columnheader", "Actions"]]);
   const rows = find(table, (n) => n.data.staticClass === "esa-row");
@@ -1054,4 +1057,87 @@ test("P2 header: the state line names the serving network's country when roaming
   assert.deepStrictEqual(H.usingLine("X", true, { iso: "ES" }), { key: "now_using_roaming", values: { name: "X" } });
   assert.deepStrictEqual(H.usingLine("X", true, ES), { key: "now_using_roaming_in", values: { name: "X", country: "Spain" } });
   assert.deepStrictEqual(H.usingLine("X", false, ES), { key: "now_using_home", values: { name: "X" } });
+});
+
+const tipsOf = (tree) => find(tree, (n) => n.tag === "th").map((th) => ({ th, tt: find(th, (n) => n.tag === "el-tooltip")[0],
+  btn: find(th, (n) => n.tag === "button")[0] }));
+
+test("P3 tips: State, Usage, Resets, Last signal and Use headers carry a named (i) button in the stock el-tooltip", () => {
+  const tree = render(ready());
+  const got = tipsOf(tree).filter((x) => x.tt).map((x) => [x.btn.data.attrs["aria-label"], x.tt.data.attrs.content]);
+  const E = EN.esim_autoswitch;
+  assert.deepStrictEqual(got, [["About State", E.tip_state], ["About Usage", E.tip_use], ["About Resets", E.tip_reset],
+    ["About Last signal", E.tip_sig], ["About Use", E.tip_on]]);
+  for (const { th, btn } of tipsOf(tree)) {
+    if (!btn) continue;
+    assert.strictEqual(btn.data.attrs.type, "button");
+    assert.strictEqual(btn.data.attrs.tabindex, undefined, "keyboard reachable: no tabindex -1 as on the stock icon");
+    assert.strictEqual(find(th, (n) => n.tag === "el-tooltip")[0].data.attrs.tabindex, 0, "el-tooltip writes its tabindex prop");
+    assert.ok(find(btn, (n) => n.data.staticClass === "iconfont icon-info" && n.data.attrs["aria-hidden"] === "true").length);
+    // aria-describedby points at an always-present text with the tooltip's words.
+    const target = find(tree, (n) => n.data.attrs && n.data.attrs.id === btn.data.attrs["aria-describedby"]);
+    assert.strictEqual(target.length, 1);
+    assert.strictEqual(text(target), find(th, (n) => n.tag === "el-tooltip")[0].data.attrs.content);
+  }
+  for (const c of ["Position", "Profile", "Actions"]) {
+    const x = tipsOf(tree).find((y) => text(y.th).includes(c));
+    assert.strictEqual(x.tt, undefined, c + " has no tip");
+  }
+});
+
+test("P3 tips: the wording uses the page's own words for states and roaming", () => {
+  const E = EN.esim_autoswitch;
+  for (const k of ["state_active", "state_ready", "state_exhausted", "state_roaming_capped", "state_cooldown_plain",
+    "state_disabled", "state_not_on_card"]) assert.ok(E.tip_state.includes(E[k]), k);
+  assert.ok(E.tip_use.includes(E.roaming_used));
+  assert.ok(E.tip_on.startsWith(E.state_disabled));
+});
+
+test("P3 tips: Escape closes an open tip; el-tooltip's aria-describedby is pointed back at the page's own text", () => {
+  const v = ready();
+  const calls = [];
+  const tip = (open) => ({ showPopper: open, setExpectedState: (x) => calls.push(["expect", x]),
+    handleClosePopper: () => calls.push(["close"]) });
+  v.$refs = { "esa-tt-state": tip(true), "esa-tt-use": tip(false) };
+  v.onDocKey({ key: "Enter" });
+  assert.deepStrictEqual(calls, []);
+  v.onDocKey({ key: "Escape" });
+  assert.deepStrictEqual(calls, [["expect", false], ["close"]], "only the open tip closes");
+  const attrs = { "data-esa-tip": "sig", "aria-describedby": "el-tooltip-1234" };
+  const btn = { getAttribute: (k) => attrs[k], setAttribute: (k, x) => { attrs[k] = x; } };
+  v.$el = { querySelectorAll: (sel) => (sel === "[data-esa-tip]" ? [btn] : []) };
+  v.pointTips();
+  assert.strictEqual(attrs["aria-describedby"], "esa-tip-sig");
+  assert.strictEqual(typeof component.mounted, "function");
+  assert.strictEqual(typeof component.updated, "function");
+});
+
+test("P3 header: the column headers use the stock table's values (14px, bold, --text-subtitle, divider)", () => {
+  const rule = /"\.esa-table th\{([^}]*)\}/.exec(SOURCE.replace(/" \+\s*"/g, ""));
+  assert.ok(rule, "th rule");
+  for (const d of ["font-size:14px", "font-weight:700", "color:var(--text-subtitle)", "text-transform:none",
+    "border-bottom:1px solid var(--divider)", "padding:22px 10px"]) assert.ok(rule[1].includes(d), d);
+});
+
+test("P3 phone: stacked rows show the same explanations in the stock GlCollapse; the clipped header's buttons take no focus", () => {
+  const v = ready();
+  let tree = render(v);
+  const col = find(tree, (n) => n.tag === "GlCollapse")[0];
+  const btn = find(col, (n) => n.tag === "button")[0];
+  assert.strictEqual(btn.data.slot, "title");
+  assert.strictEqual(btn.data.attrs["aria-expanded"], "false");
+  assert.strictEqual(text(btn), "What the columns mean");
+  const E = EN.esim_autoswitch;
+  const items = find(col, (n) => n.tag === "li").map((li) => text(li).replace(/\s+/g, " ").trim());
+  assert.deepStrictEqual(items, ["State " + E.tip_state, "Usage " + E.tip_use, "Resets " + E.tip_reset,
+    "Last signal " + E.tip_sig, "Use " + E.tip_on]);
+  col.data.on.input(["cols"]);
+  assert.strictEqual(v.colsOpen, true);
+  tree = render(v);
+  assert.strictEqual(find(find(tree, (n) => n.tag === "GlCollapse")[0], (n) => n.tag === "button")[0].data.attrs["aria-expanded"], "true");
+  col.data.on.input([]);
+  assert.strictEqual(v.colsOpen, false);
+  const css = SOURCE.replace(/" \+\s*"/g, "");
+  assert.match(css, /\.esa-cols-help\{display:none/);
+  assert.match(css, /\.esa-table thead \.esa-tip\{display:none\}", "\.esa-cols-help\{display:block\}"/);
 });

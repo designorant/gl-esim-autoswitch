@@ -281,7 +281,11 @@ browser tab once to see the menu entry. The page shows:
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
   and the new order is an unsaved change like any other.
 - The profiles on the card that the config does not list yet, each with **Add**.
-- On a phone, or wherever the profiles card is narrower than 760 px, each table row becomes a stacked block.
+- Column headers in the stock table style, with an (i) button beside State, Usage, Resets, Last signal and Use.
+  Its explanation shows on hover and on keyboard focus, Escape hides it, and screen readers get it as the
+  button's description.
+- On a phone, or wherever the profiles card is narrower than 760 px, each table row becomes a stacked block. The
+  header row is hidden there, so a "What the columns mean" list above the rows opens the same explanations.
 - The last 20 events in plain words, newest first.
 
 Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled`, and for each

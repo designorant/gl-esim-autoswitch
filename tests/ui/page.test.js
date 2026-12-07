@@ -42,7 +42,7 @@ function status(over) {
       { active: false, enabled: false, iccid: C, name: "Spare", on_card: true, repeat: "none", roaming_bytes: 0,
         signal_level: 0, state: "disabled", total_bytes: 0, total_limit_bytes: 10000000000, used_percent: 0 }
     ],
-    roaming: true, service_running: true, tick_s: 30, today: "2027-01-15",
+    roaming: true, service_running: true, state_age_s: 10, state_saved_at: 1799999990, tick_s: 30, today: "2027-01-15",
     unconfigured: [{ iccid: D, name: "New plan" }]
   }, over || {});
 }
@@ -455,18 +455,27 @@ test("freshness: counts up between polls, warns past 3 ticks or when stopped, sa
   assert.strictEqual(H.freshness(status({ service_running: false }), 0).key, "fresh_stopped");
   assert.deepStrictEqual(H.freshness(status({ service_running: false, switch: { from: A, to: B, started_at: 1 } }), 0),
     { key: "fresh_switching", tone: "info" });
+  assert.deepStrictEqual(H.freshness(status({ switch: { from: A, to: B, started_at: 1 } }), 5), { key: "fresh_switching", tone: "info" });
+  assert.strictEqual(H.freshness(status(), null).key, "fresh_stopped");
+  assert.strictEqual(H.ageAt(status(), 2.5), 12.5);
+  assert.strictEqual(H.ageAt(status({ state_age_s: undefined }), 2), null);
+  assert.strictEqual(H.ageAt(status({ state_age_s: "x" }), 2), null);
+  assert.strictEqual(H.ageAt(null, 2), null);
   let ms = 1000000;
   const v = vm({ loading: false });
   v.clock = () => ms;
   v.accept(status());
+  assert.match(text(render(v)), /Updated 10 s ago/);
   ms += 12000;
   v.tick();
-  assert.match(text(render(v)), /Updated 12 s ago/);
-  ms += 80000;
+  assert.match(text(render(v)), /Updated 22 s ago/);
+  ms += 70000;
   v.tick();
   assert.match(text(render(v)), /Not updating: the service may be stopped/);
-  v.accept(status());
-  assert.match(text(render(v)), /Updated 0 s ago/);
+  v.accept(status({ state_age_s: 3 }));
+  assert.match(text(render(v)), /Updated 3 s ago/);
+  v.accept(status({ state_age_s: undefined, state_saved_at: undefined }));
+  assert.match(text(render(v)), /Not updating: the service may be stopped/);
 });
 
 // The accessible name of a control in the stub tree: aria-label, aria-labelledby, a dialog title, its own text, or a
@@ -702,7 +711,7 @@ test("T5: one polite live region; the once-a-second counter is outside every liv
   let ms = 1000000;
   const v = vm({ loading: false });
   v.clock = () => ms;
-  v.accept(status());
+  v.accept(status({ state_age_s: 0 }));
   const tree = render(v);
   const live = find(tree, (n) => (n.data.attrs || {})["aria-live"]);
   assert.strictEqual(live.length, 1);

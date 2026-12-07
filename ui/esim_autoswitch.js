@@ -340,14 +340,22 @@ module.exports = (function () {
     return { enabled: d.enabled, now: now, fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
   };
 
-  // How fresh the page's data is. The contract has no save time of the live state, so the stand-in is the
-  // seconds since the last good get_status reply (ageS). Stale past 3 ticks, or when the service is not running;
-  // a switch in progress can block the service for up to 100 s, so then it says so instead.
+  // The age of the router's state copy now: get_status's state_age_s at reply time plus the seconds since the reply
+  // arrived. null when the reply has no state_age_s (no state could be read).
+  H.ageAt = function (s, sinceReplyS) {
+    var a = s ? Number(s.state_age_s) : NaN;
+    if (!s || s.state_age_s == null || !isFinite(a)) return null;
+    return Math.max(0, a) + Math.max(0, Number(sinceReplyS) || 0);
+  };
+
+  // How fresh the page's data is, from the state copy's age (H.ageAt). A switch in progress can block the service for up
+  // to 100 s, so while one is pending it says so. Otherwise stale past 3 ticks, when the service is not running, or when
+  // no state could be read.
   H.freshness = function (s, ageS) {
-    var age = Math.max(0, Math.floor(Number(ageS) || 0)), tick = Number(s.tick_s) || 30;
-    if (s.service_running === false || age > 3 * tick) {
-      return s.switch ? { key: "fresh_switching", tone: "info" } : { key: "fresh_stopped", tone: "warning" };
-    }
+    if (s.switch) return { key: "fresh_switching", tone: "info" };
+    var tick = Number(s.tick_s) || 30;
+    if (ageS == null || s.service_running === false || ageS > 3 * tick) return { key: "fresh_stopped", tone: "warning" };
+    var age = Math.floor(ageS);
     if (age < 60) return { key: "fresh_s", values: { n: age }, tone: "plain" };
     return { key: "fresh_min", values: { n: Math.floor(age / 60) }, tone: "plain" };
   };
@@ -973,7 +981,7 @@ module.exports = (function () {
         this.watched = next;
         if (a) this.say(this.tr(a.key, a.values));
       },
-      ageS: function () { return this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0; },
+      ageS: function () { return H.ageAt(this.status, this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0); },
       rpc: function (method, params) {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
       },

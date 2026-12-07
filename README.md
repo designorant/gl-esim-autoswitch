@@ -164,6 +164,14 @@ The daemon runs one tick every `tick_s` seconds.
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
   roaming cap is still usable at home.
+- **Roaming.** One rule judges the active profile and every candidate.
+  `location home` or `roaming` forces the answer. Otherwise, when the profile
+  has a `home_mcc` and the serving network's MCC is known, the profile roams
+  when they differ, whatever the registration says. Otherwise the registration
+  decides (status 5 is roaming); for a candidate that is the best prediction.
+  After a switch, or a profile you chose by hand, the old profile's roaming
+  state is dropped: until the new profile is registered, its bytes count as
+  not roaming and no roaming cap applies.
 - **Eligible** means: enabled, on the card, not the seed profile, not run out,
   and not in cooldown.
 - **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an

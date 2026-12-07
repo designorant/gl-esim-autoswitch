@@ -32,7 +32,8 @@ end
 -- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them, before resets and
 -- corrections, so both apply to the settled totals). A baseline taken
 -- on another interface (state.last.ifname differs from cfg.ifname) is dropped: the sample only sets a new one.
--- Then adopts the card's active profile and re-reads roaming.
+-- Then adopts the card's active profile and re-reads roaming. On a profile change (adopted or a switch done) the old
+-- flag is dropped: until the new profile has a reading its bytes book as not roaming and no roaming cap applies.
 local function book(ctx)
   local s, obs = ctx.s, ctx.obs
   local base = s.last
@@ -53,6 +54,9 @@ local function book(ctx)
   s.last = last
   s.unsaved_bytes = s.unsaved_bytes + n
   if ctx.card then
+    if ctx.card ~= s.active_iccid then
+      s.roaming = nil -- a new profile: no roaming reading of its own yet
+    end
     if s.active_iccid and ctx.card ~= s.active_iccid and not s.switch then
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
       s.outage_since = nil

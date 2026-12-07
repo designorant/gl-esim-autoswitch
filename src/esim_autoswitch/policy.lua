@@ -24,40 +24,45 @@ local function mcc_roaming(profile_cfg, obs)
   return nil
 end
 
--- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil, for the active profile.
--- location home/roaming forces the answer. auto: registered roaming -> true; serving MCC and the profile's
--- home_mcc both known -> they differ; registered home -> false; otherwise the reading is unknown: last.
-function M.is_roaming(cfg, profile_cfg, obs, last)
+-- roaming(cfg, profile_cfg, obs) -> bool|nil: the one roaming rule, for the active profile and for candidates.
+-- location home/roaming forces the answer. auto: the profile's home_mcc and the serving MCC both known -> they
+-- differ, whatever the registration code says; else registered roaming -> true, registered home -> false; else nil.
+-- For a candidate the registration describes the active profile: the best prediction there is.
+function M.roaming(cfg, profile_cfg, obs)
   obs = obs or {}
   local f = forced(cfg)
   if f ~= nil then
     return f
   end
-  if obs.reg == "roaming" then
-    return true
-  end
   local m = mcc_roaming(profile_cfg, obs)
   if m ~= nil then
     return m
+  end
+  if obs.reg == "roaming" then
+    return true
   end
   if obs.reg == "home" then
     return false
   end
-  return last
+  return nil
 end
 
--- The roaming flag a candidate would have if enabled now. Registration describes only the active profile, so auto
--- uses the MCC comparison alone and falls back to the active profile's flag.
+-- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil, for the active profile: M.roaming, or last when unknown.
+function M.is_roaming(cfg, profile_cfg, obs, last)
+  local r = M.roaming(cfg, profile_cfg, obs)
+  if r == nil then
+    return last
+  end
+  return r
+end
+
+-- A candidate's roaming flag if enabled now: M.roaming, or the active profile's flag when the reading is unknown.
 local function candidate_roaming(cfg, profile_cfg, obs, active_roaming)
-  local f = forced(cfg)
-  if f ~= nil then
-    return f
+  local r = M.roaming(cfg, profile_cfg, obs)
+  if r == nil then
+    return active_roaming
   end
-  local m = mcc_roaming(profile_cfg, obs)
-  if m ~= nil then
-    return m
-  end
-  return active_roaming
+  return r
 end
 
 local function over(used, limit, margin_pct)

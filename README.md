@@ -407,3 +407,7 @@ Findings that shape the design:
 - A power cut at the moment of a switch, followed by an unreadable card after the restart, can make the daemon
   switch sooner than the configured wait, or count data from before a reset against the new allowance.
 - A list of more than 32 profiles cannot be reordered from the page.
+
+## Licence
+
+[MIT](LICENSE)

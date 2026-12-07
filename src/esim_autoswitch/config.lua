@@ -3,21 +3,24 @@
 -- An empty string counts as missing. A bad value falls back as documented below and adds an error naming the option.
 
 local dates = require("esim_autoswitch.dates")
+local util = require("esim_autoswitch.util")
 
 local M = {}
 
 local GB = 1e9
+local MAX_GB = 1e6 -- a larger limit is a typo, not a plan
 
--- {option, default, min, max}. Every number must be finite and >= 0.
+-- {option, default, min, max, clamp}. Every number must be finite and >= 0. Out of range: clamp set, the nearest
+-- bound; otherwise the default. Garbage always gets the default.
 local MAIN_NUMBERS = {
   { "tick_s", 30, 10, 300 },
   { "margin_pct", 5, 0, 50 },
-  { "outage_minutes", 10, 0 },
-  { "cooldown_minutes", 60, 0 },
-  { "switch_timeout_s", 180, 30, 900 }, -- 0 would fail every switch at once
-  { "max_switches_per_hour", 6, 1, 60 }, -- 0 would block all switching
-  { "flush_minutes", 10, 0 },
-  { "flush_mb", 50, 0 },
+  { "outage_minutes", 10, 0 }, -- 0 turns outage failover off
+  { "cooldown_minutes", 60, 1, 1440, true }, -- 0 would end a cooldown in the tick that sets it
+  { "switch_timeout_s", 180, 30, 900, true }, -- 0 would fail every switch at once
+  { "max_switches_per_hour", 6, 1, 60, true }, -- 0 would block all switching
+  { "flush_minutes", 10, 1, 1440, true }, -- 0 would turn periodic saves off
+  { "flush_mb", 50, 0 }, -- 0 turns the byte trigger off
 }
 
 local LOCATIONS = { auto = true, home = true, roaming = true }
@@ -65,10 +68,6 @@ local function parse_bool(s)
   return nil
 end
 
-local function valid_iccid(s)
-  return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22
-end
-
 local function valid_ifname(s)
   return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
 end
@@ -111,13 +110,16 @@ local function validate_main(main, errors)
   end
 
   for _, spec in ipairs(MAIN_NUMBERS) do
-    local key, default, lo, hi = spec[1], spec[2], spec[3], spec[4]
+    local key, default, lo, hi, clamp = spec[1], spec[2], spec[3], spec[4], spec[5]
     local raw = get(main, key)
     cfg[key] = default
     if raw ~= nil then
       local n = parse_number(raw)
       if n and n >= lo and (hi == nil or n <= hi) then
         cfg[key] = n
+      elseif n and clamp then
+        cfg[key] = n < lo and lo or hi
+        err(key, raw, "is outside " .. lo .. "-" .. hi .. "; clamped to " .. cfg[key])
       else
         local range = hi and (lo .. "-" .. hi) or (">= " .. lo)
         err(key, raw, "is not a number " .. range .. "; using " .. default)
@@ -138,16 +140,20 @@ local function validate_main(main, errors)
   return cfg
 end
 
--- A limit in GB as whole bytes. Missing: nil (no limit). Invalid: nil and false.
+-- A limit in GB (0-MAX_GB) as whole bytes. Missing: nil (no limit). Invalid: nil and false.
 local function limit_bytes(value)
   if value == nil then
     return nil, true
   end
   local n = parse_number(value)
-  if not n then
+  if not n or n > MAX_GB then
     return nil, false
   end
-  return math.floor(n * GB + 0.5), true
+  local bytes = math.floor(n * GB + 0.5)
+  if bytes ~= bytes or bytes == math.huge then
+    return nil, false
+  end
+  return bytes, true
 end
 
 local function validate_profile(rp, where, errors)
@@ -177,13 +183,11 @@ local function validate_profile(rp, where, errors)
   local total_gb, roaming_gb = get(rp, "total_gb"), get(rp, "roaming_gb")
   local total, total_ok = limit_bytes(total_gb)
   local roaming, roaming_ok = limit_bytes(roaming_gb)
-  if not total_ok then
-    p.enabled = false
-    err("total_gb", total_gb, "is not a number >= 0; profile disabled")
-  end
-  if not roaming_ok then
-    p.enabled = false
-    err("roaming_gb", roaming_gb, "is not a number >= 0; profile disabled")
+  for _, c in ipairs({ { total_ok, "total_gb", total_gb }, { roaming_ok, "roaming_gb", roaming_gb } }) do
+    if not c[1] then
+      p.enabled = false
+      err(c[2], c[3], "is not a number 0-" .. MAX_GB .. "; profile disabled")
+    end
   end
   if total and roaming and roaming > total then
     roaming = total
@@ -233,7 +237,7 @@ function M.validate(raw)
     local rp = list[i]
     local where = "profile " .. i
     local iccid = type(rp) == "table" and rp.iccid or nil
-    if not valid_iccid(iccid) then
+    if not util.valid_iccid(iccid) then
       errors[#errors + 1] = where .. ".iccid: " .. show(iccid) .. " is not 18-22 digits; profile dropped"
     elseif seen[iccid] then
       errors[#errors + 1] = where .. ".iccid: duplicate of an earlier profile; profile dropped"

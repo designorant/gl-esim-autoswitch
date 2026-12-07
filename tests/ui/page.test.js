@@ -929,6 +929,8 @@ test("L4: narrow widths stack each row from a container query and the panel's 76
   assert.match(stack.replace(/" \+\s+"/g, ""), /grid-template-areas:'ord name on' 'ord state state' 'ord use use' 'ord reset act' 'ord sig act'/);
   for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + "\\{[^}]*width:40px;height:40px"));
   assert.match(css, /\.esa-order-btn\{[^}]*height:40px/);
+  assert.match(css, /\.esa-more-btn\{[^}]*border:0;/);
+  assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
   assert.match(css, /\.esa-table-wrap\{container-type:inline-size;container-name:esa-profiles\}/);
 });
 

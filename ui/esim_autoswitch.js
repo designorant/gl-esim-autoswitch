@@ -520,8 +520,9 @@ module.exports = (function () {
     W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
       "color:var(--icon)}",
     W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
-      "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font:inherit}",
+      "border:0;border-radius:5px;background:none;color:var(--text-weak);cursor:pointer;font:inherit}",
     W + ".esa-more-btn:hover,.esa-more-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-more-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
     // The dropdown's popper is appended to <body>, outside the wrapper.
     ".gl-dropdown-wrapper .esa-menuitem:focus{outline:2px solid var(--primary);outline-offset:2px}",

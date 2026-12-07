@@ -517,7 +517,12 @@ function pageStates() {
   ordering.toggleOrdering();
   const failed = vm({ loading: false });
   failed.accept({ ok: false, errors: ["x"] });
-  return { clean, dirty, edit, usage, confirm, saving, ordering, failed };
+  const removing = ready();
+  removing.openRemove(A);
+  const removed = ready();
+  removed.openRemove(B);
+  removed.confirmRemove();
+  return { clean, dirty, edit, usage, confirm, saving, ordering, failed, removing, removed };
 }
 
 test("T2: every button, switch, field, menu item and dialog in every state has an accessible name", () => {
@@ -588,7 +593,7 @@ test("T3: Tab and Shift+Tab wrap inside a dialog; elsewhere the browser moves fo
   assert.deepStrictEqual(log, ["a"]);
   assert.strictEqual(prevented, 1);
   const dlg = find(render(v), (n) => n.tag === "el-dialog");
-  assert.deepStrictEqual(dlg.map((n) => n.data.ref), ["esa-dlg-edit", "esa-dlg-usage", "esa-dlg-confirm"]);
+  assert.deepStrictEqual(dlg.map((n) => n.data.ref), ["esa-dlg-edit", "esa-dlg-usage", "esa-dlg-confirm", "esa-dlg-remove"]);
   assert.ok(dlg.every((n) => typeof n.data.nativeOn.keydown === "function"));
 });
 
@@ -791,13 +796,15 @@ test("T6: the stock GlDropdown is keyboard operable from outside: named trigger,
   assert.strictEqual(find(dd, (n) => (n.data.attrs || {}).role === "menu")[0].data.attrs["aria-label"], "Actions for Backup");
   const items = find(dd, (n) => (n.data.attrs || {}).role === "menuitem");
   assert.deepStrictEqual(items.map((n) => [text(n), n.data.attrs.tabindex, n.data.attrs["aria-disabled"]]),
-    [["Edit", -1, "false"], ["Set usage", -1, "false"]]);
-  assert.deepStrictEqual(items.map((n) => n.data.attrs["aria-label"]), ["Edit Backup", "Set usage for Backup"]);
+    [["Edit", -1, "false"], ["Set usage", -1, "false"], ["Remove from list", -1, "false"]]);
+  // M1 (owner request) adds the third item, Remove from list; the first two are unchanged.
+  assert.deepStrictEqual(items.map((n) => n.data.attrs["aria-label"]), ["Edit Backup", "Set usage for Backup", "Remove Backup from the list"]);
   const calls = [];
   let clicked = 0;
   v.$refs = { ["esa-dd-" + B]: { doShow: () => calls.push("show"), doClose: () => calls.push("close"), $el: { contains: () => false } },
     ["esa-mi-" + B + "-0"]: fakeEl("up", log, { click: () => clicked++ }), ["esa-mi-" + B + "-1"]: fakeEl("down", log),
-    [H.rowRefs(B).actions]: fakeEl("trigger", log), ["esa-menu-" + B]: { contains: (x) => x && (x.name === "up" || x.name === "down") } };
+    ["esa-mi-" + B + "-2"]: fakeEl("remove", log),
+    [H.rowRefs(B).actions]: fakeEl("trigger", log), ["esa-menu-" + B]: { contains: (x) => x && (x.name === "up" || x.name === "down" || x.name === "remove") } };
   const key = (k) => ({ key: k, preventDefault() { this.prevented = true; } });
   trigger.data.on.keydown(key("ArrowDown"));
   assert.deepStrictEqual(calls, ["show"]);
@@ -808,7 +815,8 @@ test("T6: the stock GlDropdown is keyboard operable from outside: named trigger,
   assert.deepStrictEqual(log, ["up"]);
   items[0].data.on.keydown(key("ArrowDown"));
   items[1].data.on.keydown(key("ArrowDown"));
-  assert.deepStrictEqual(log, ["up", "down", "up"]);
+  items[2].data.on.keydown(key("ArrowDown"));
+  assert.deepStrictEqual(log, ["up", "down", "remove", "up"]);
   items[0].data.on.keydown(key("Enter"));
   assert.strictEqual(clicked, 1);
   const esc = key("Escape");
@@ -1677,4 +1685,120 @@ test("G3 review: a switch leaving the setup profile is spoken as switching, then
   assert.doesNotMatch(off, /Switching to|Waiting/);
   assert.match(headNow(readyWith(seedStatus({ leave_seed: false, recovery_used: true }))), /Automatic recovery is off\./,
     "off wins over a used attempt: no Rearm while recovery is off");
+});
+
+// ---- M1: Remove from list (a draft change; set_config's `remove`) ----
+
+function removeRow(v, iccid) {
+  v.openRemove(iccid);
+  assert.strictEqual(v.dialog.kind, "remove");
+  v.confirmRemove();
+}
+const saveOk = () => ({ set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) });
+
+test("M1 payload: removing one profile sends `remove` with its ICCID and leaves it out of `profiles`", async () => {
+  const v = ready({ replies: saveOk() });
+  removeRow(v, B);
+  assert.deepStrictEqual(v.draft.order, [A, C], "the row leaves the table at once");
+  assert.strictEqual(H.isDirty(v.draft), true);
+  assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: A }, { iccid: C }], remove: [B] });
+  await v.save();
+  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: C }], remove: [B] }]);
+  assert.deepStrictEqual(v.draft.removed, {}, "the saved removal is no longer pending");
+});
+
+test("M1 payload: remove plus a reorder sends both; the removed row is never in `profiles`; a poll keeps the removal", () => {
+  const v = ready();
+  removeRow(v, A);
+  v.move(C, -1);
+  v.accept(status());
+  assert.deepStrictEqual(v.draft.order, [C, B], "a poll does not bring the removed row back");
+  const params = H.toParams(v.draft);
+  assert.deepStrictEqual(params, { profiles: [{ iccid: C }, { iccid: B }], remove: [A] });
+  assert.ok(!params.profiles.some((r) => r.iccid === A));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+});
+
+test("M1 payload: remove then Undo sends nothing; Discard restores; a removed row's edits are dropped", async () => {
+  const v = ready({ replies: saveOk() });
+  v.openEdit(B);
+  v.form.total_gb = "33";
+  v.applyEdit();
+  removeRow(v, B);
+  assert.strictEqual(v.draft.edits[B], undefined, "its edits go with it");
+  v.undoRemove(B);
+  assert.deepStrictEqual(v.draft.order, [A, B, C], "back at its place");
+  assert.deepStrictEqual(v.draft.removed, {});
+  assert.strictEqual(H.isDirty(v.draft), false);
+  await v.save();
+  assert.strictEqual(v.calls.length, 0, "nothing to send");
+  removeRow(v, C);
+  v.discard();
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  assert.deepStrictEqual(v.draft.removed, {});
+  // A profile added in this draft and removed again is only un-added: no dialog, no `remove`.
+  v.add({ iccid: D, name: "New plan" });
+  v.openRemove(D);
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  assert.ok(!("remove" in H.toParams(v.draft)));
+  assert.strictEqual(H.isDirty(v.draft), false);
+});
+
+test("M1 dialog: stock el-dialog with the exact title and body, the in-use sentence only for the profile in use; Cancel changes nothing", () => {
+  const v = ready();
+  v.openRemove(B);
+  let dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+  assert.strictEqual(dlg.data.attrs.title, "Remove Backup from the list?");
+  const body = text(dlg.children[0]);
+  assert.match(body, /The daemon stops managing this profile\. Its limits and reset date are deleted\. Its usage count is kept and comes back if you add the profile again\./);
+  assert.doesNotMatch(body, /profile in use/);
+  assert.deepStrictEqual(find(dlg, (n) => n.tag === "gl-button").map(text), ["Cancel", "Remove"]);
+  assert.strictEqual(H.FIRST_FIELD.remove, "esa-remove-cancel");
+  assert.strictEqual(find(dlg, (n) => n.tag === "gl-button")[0].data.attrs.id, "esa-remove-cancel", "focus starts on Cancel");
+  v.closeDialog();
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  assert.strictEqual(H.isDirty(v.draft), false);
+  assert.strictEqual(v.opener, H.rowRefs(B).actions, "Cancel returns focus to the row's ⋯ trigger");
+  v.openRemove(A);
+  dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+  assert.match(text(dlg.children[0]), /It is the profile in use: the daemon will not switch away from it\./);
+  v.confirmRemove();
+  assert.strictEqual(v.opener, "esa-h-profiles", "after removal focus goes to the profiles heading");
+  assert.match(v.announce, /Travel EU will be removed from the list when you save\./);
+});
+
+test("M1 not managed list: a pending removal shows there with 'Will be removed on Save' and a named Undo, even when the card is unknown", () => {
+  const v = ready();
+  removeRow(v, B);
+  const card = () => find(render(v), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0];
+  const s = text(card());
+  assert.match(s, /Backup/);
+  assert.match(s, /Will be removed on Save/);
+  assert.match(s, /New plan/, "the card's own unmanaged profiles stay listed");
+  const undo = find(card(), (n) => n.tag === "gl-button" && text(n) === "Undo")[0];
+  assert.strictEqual(undo.data.attrs["aria-label"], "Undo removing Backup");
+  assert.strictEqual(find(render(v), (n) => n.tag === "tr" && n.data.key === B).length, 0, "not in the table");
+  undo.data.on.click();
+  assert.match(v.announce, /Backup is back in the list\./);
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  const u = readyWith(status({ card_known: false, unconfigured: [] }));
+  removeRow(u, C);
+  const t = text(find(render(u), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0]);
+  assert.match(t, /Spare/);
+  assert.match(t, /Will be removed on Save/);
+  assert.match(t, /could not be read/);
+});
+
+test("M1 names: the menu's third item is 'Remove from list', named after its profile; the dialog and Undo have names", () => {
+  const tree = render(ready());
+  const dd = find(tree, (n) => n.tag === "GlDropdown")[1];
+  const items = find(dd, (n) => (n.data.attrs || {}).role === "menuitem");
+  assert.deepStrictEqual(items.map(text), ["Edit", "Set usage", "Remove from list"]);
+  assert.strictEqual(items[2].data.attrs["aria-label"], "Remove Backup from the list");
+  const v = ready();
+  removeRow(v, B);
+  v.openRemove(A);
+  const t2 = render(v);
+  for (const n of controls(t2)) assert.ok(nameOf(n, t2), "no name on " + n.tag + " " + JSON.stringify(n.data.attrs || {}));
 });

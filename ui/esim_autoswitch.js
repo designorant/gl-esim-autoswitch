@@ -71,11 +71,12 @@ module.exports = (function () {
 
   // The draft: what the owner changed this session, never a copy of stored values.
   // edits[iccid] holds only the fields changed; seen[iccid][field] the router's value when that edit was made (to
-  // notice a change elsewhere); added[iccid] marks a card profile added to the list; orderMoved: the router's order
-  // changed while the owner's order was unsaved.
+  // notice a change elsewhere); added[iccid] marks a card profile added to the list; removed[iccid] = { name, isSeed }
+  // a configured profile taken off the list (out of `order`, sent as set_config's `remove`); orderMoved: the router's
+  // order changed while the owner's order was unsaved.
   H.makeDraft = function (s) {
     if (!H.usable(s)) return null;
-    var d = { baseOrder: H.order(s), order: H.order(s), edits: {}, seen: {}, added: {}, orderMoved: false };
+    var d = { baseOrder: H.order(s), order: H.order(s), edits: {}, seen: {}, added: {}, removed: {}, orderMoved: false };
     GLOBALS.forEach(function (g) { d[g.field] = d[g.base] = g.read(s); });
     return d;
   };
@@ -88,9 +89,19 @@ module.exports = (function () {
     return sameList(a.filter(inB), b.filter(inA));
   }
 
+  // The order the draft has when the owner did not reorder: the router's order (base) less the removed rows, then the
+  // rows added here, in the draft's own order.
+  function natural(d, base) {
+    var rm = d.removed || {};
+    return base.filter(function (k) { return !rm[k]; }).concat(d.order.filter(function (k) { return base.indexOf(k) < 0; }));
+  }
+  // The owner reordered rows (adding or removing a row is not a reorder).
+  H.orderEdited = function (d) { return !!d && !sameList(d.order, natural(d, d.baseOrder)); };
+
   H.isDirty = function (d) {
     if (!d) return false;
-    if (GLOBALS.some(function (g) { return touched(d, g); }) || !sameList(d.order, d.baseOrder)) return true;
+    if (GLOBALS.some(function (g) { return touched(d, g); }) || H.orderEdited(d)) return true;
+    if (Object.keys(d.removed || {}).length) return true;
     if (Object.keys(d.edits).some(function (k) { return Object.keys(d.edits[k]).length > 0; })) return true;
     return Object.keys(d.added).some(function (k) { return !d.added[k].saved; });
   };
@@ -103,17 +114,19 @@ module.exports = (function () {
     if (!d || !H.isDirty(d)) return H.makeDraft(s);
     var out = copy(d), configured = {};
     out.seen = out.seen || {};
+    out.removed = out.removed || {};
     s.profiles.forEach(function (p) { configured[p.iccid] = true; });
     Object.keys(out.added).forEach(function (k) { if (configured[k] || out.added[k].saved) delete out.added[k]; });
+    Object.keys(out.removed).forEach(function (k) { if (!configured[k]) delete out.removed[k]; });
     out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
-    H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0) out.order.push(k); });
+    H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
     Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
     GLOBALS.forEach(function (g) {
       var v = g.read(s);
       if (!touched(d, g)) out[g.field] = v;
       out[g.base] = v;
     });
-    if (!sameList(d.order, d.baseOrder) && !sameShared(H.order(s), d.baseOrder)) out.orderMoved = true;
+    if (H.orderEdited(d) && !sameShared(H.order(s), d.baseOrder)) out.orderMoved = true;
     if (sameList(out.order, H.order(s))) out.orderMoved = false;
     out.baseOrder = H.order(s);
     return out;
@@ -133,7 +146,7 @@ module.exports = (function () {
         if (!same(f, cur, seen[f]) && !same(f, cur, norm(f, d.edits[k][f]))) out.push({ iccid: k, field: f });
       });
     });
-    if (d.orderMoved && !sameList(d.order, d.baseOrder)) out.push({ field: "order" });
+    if (d.orderMoved && H.orderEdited(d)) out.push({ field: "order" });
     return out;
   };
 
@@ -202,10 +215,12 @@ module.exports = (function () {
   function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
 
   // set_config's params: the order, `enabled` and leave_seed only when the owner changed that switch (an omitted one
-  // keeps the router's stored value), and per row its ICCID plus only the fields changed here (FIELDS only).
+  // keeps the router's stored value), per row its ICCID plus only the fields changed here (FIELDS only), and `remove`
+  // (the ICCIDs taken off the list, never also in `profiles`) only when there is one.
   H.toParams = function (d) {
+    var rm = d.removed || {};
     var out = {
-      profiles: d.order.map(function (iccid) {
+      profiles: d.order.filter(function (k) { return !rm[k]; }).map(function (iccid) {
         var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
         if (a && !a.saved) row.enabled = true;
         Object.keys(e).forEach(function (k) { if (FIELDS.indexOf(k) >= 0) row[k] = param(k, e[k]); });
@@ -213,6 +228,7 @@ module.exports = (function () {
       })
     };
     GLOBALS.forEach(function (g) { if (g.param && touched(d, g) && typeof d[g.field] === "boolean") out[g.param] = d[g.field]; });
+    if (Object.keys(rm).length) out.remove = Object.keys(rm);
     return out;
   };
 
@@ -223,6 +239,8 @@ module.exports = (function () {
     GLOBALS.forEach(function (g) { if (g.param && own(params, g.param)) out[g.base] = params[g.param]; });
     out.baseOrder = params.profiles.map(function (r) { return r.iccid; });
     out.orderMoved = false;
+    out.removed = out.removed || {};
+    (params.remove || []).forEach(function (k) { delete out.removed[k]; });
     params.profiles.forEach(function (r) {
       var e = out.edits[r.iccid], seen = out.seen[r.iccid] || {};
       if (e) {
@@ -231,6 +249,34 @@ module.exports = (function () {
       }
       if (out.added[r.iccid]) out.added[r.iccid].saved = true;
     });
+    return out;
+  };
+
+  // A row taken off the list (pure): it leaves the order and its edits go. A configured row becomes a pending removal
+  // (info: { name, isSeed }, for the not-managed list); a row added in this draft is only un-added.
+  H.removeRow = function (d, iccid, info) {
+    var out = copy(d);
+    out.removed = out.removed || {};
+    out.order = out.order.filter(function (k) { return k !== iccid; });
+    delete out.edits[iccid];
+    if (out.seen) delete out.seen[iccid];
+    var a = out.added[iccid];
+    delete out.added[iccid];
+    if (!(a && !a.saved)) out.removed[iccid] = { name: (info && info.name) || "", isSeed: !!(info && info.isSeed) };
+    return out;
+  };
+
+  // Undo of a removal (pure): the row comes back with its stored values, at its router position (after the nearest row
+  // before it in the router's order that is still listed), so an untouched order is unchanged again.
+  H.restoreRow = function (d, iccid) {
+    if (!d.removed || !d.removed[iccid]) return d;
+    var out = copy(d), base = out.baseOrder, at = 0;
+    delete out.removed[iccid];
+    for (var i = base.indexOf(iccid) - 1; i >= 0; i--) {
+      var j = out.order.indexOf(base[i]);
+      if (j >= 0) { at = j + 1; break; }
+    }
+    out.order.splice(at, 0, iccid);
     return out;
   };
 
@@ -377,7 +423,8 @@ module.exports = (function () {
     var v = { name: name };
     return { toggle: { key: "use_profile", values: v }, edit: { key: "edit_label", values: v },
       usage: { key: "set_usage_label", values: v }, actions: { key: "actions_label", values: v },
-      up: { key: "move_up_label", values: v }, down: { key: "move_down_label", values: v } };
+      up: { key: "move_up_label", values: v }, down: { key: "move_down_label", values: v },
+      remove: { key: "remove_label", values: v } };
   };
 
   // The view model of one profile row: everything a row layout draws, already in words and numbers.
@@ -544,7 +591,7 @@ module.exports = (function () {
 
   // Dialog focus. The stock el-dialog has role=dialog, aria-modal, its title as name and closes on Escape; it does not
   // move, keep or return focus, so the page does. FIRST_FIELD: the field focused on open (none: the first control).
-  H.FIRST_FIELD = { edit: "esa-total", usage: "esa-used-total", confirm: null };
+  H.FIRST_FIELD = { edit: "esa-total", usage: "esa-used-total", confirm: null, remove: "esa-remove-cancel" };
   H.FOCUSABLE = "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])," +
     "[tabindex]:not([tabindex='-1'])";
 
@@ -619,6 +666,19 @@ module.exports = (function () {
   // Card profiles not in the list yet (and not added in this draft).
   H.unmanaged = function (s, d) {
     return (s.unconfigured || []).filter(function (u) { return d.order.indexOf(u.iccid) < 0; });
+  };
+
+  // The "not managed" list: the removals waiting for Save first (removed: true, Undo), then the card's profiles not in
+  // the list (Add) when the card list is known. name: masked, or null for an unnamed card profile.
+  H.notManaged = function (s, d) {
+    var rm = d.removed || {};
+    var pending = Object.keys(rm).map(function (k) {
+      return { iccid: k, name: H.mask(rm[k].name) || H.last4(k), isSeed: rm[k].isSeed === true, removed: true };
+    });
+    var card = s.card_known === false ? [] : H.unmanaged(s, d).filter(function (u) { return !rm[u.iccid]; }).map(function (u) {
+      return { iccid: u.iccid, name: H.mask(u.name) || null, isSeed: u.is_seed === true, removed: false };
+    });
+    return pending.concat(card);
   };
 
   // ---- styles: theme variables only, so the panel's light and dark themes both apply ----
@@ -985,13 +1045,14 @@ module.exports = (function () {
     return h("div", { staticClass: "esa-move" }, [one("up", rv.position === 1), one("down", rv.position === rv.count)]);
   };
 
-  // A row's actions (Edit, Set usage) in the stock GlDropdown, made keyboard operable from outside it: our native button is its reference (Enter/Space click it, the popover toggles), our
+  // A row's actions (Edit, Set usage, Remove from list) in the stock GlDropdown, made keyboard operable from outside it: our native button is its reference (Enter/Space click it, the popover toggles), our
   // menuitems sit inside its items (a click bubbles to the item's own handler), and the page moves focus in and out.
   render.moreMenu = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving, k = rv.iccid, open = vm.menuFor === k;
     var name = t(rv.labels.actions.key, rv.labels.actions.values);
     var items = [{ key: "edit", label: rv.labels.edit, run: function () { vm.openEdit(k); }, off: false },
-      { key: "set_usage", label: rv.labels.usage, run: function () { vm.openUsage(k); }, off: !rv.canSetUsage }];
+      { key: "set_usage", label: rv.labels.usage, run: function () { vm.openUsage(k); }, off: !rv.canSetUsage },
+      { key: "remove_from_list", label: rv.labels.remove, run: function () { vm.openRemove(k); }, off: false }];
     return h("GlDropdown", { staticClass: "esa-more", ref: "esa-dd-" + k, attrs: { disabled: locked },
       on: { show: function () { vm.menuShown(k); }, close: function () { vm.menuClosed(k); } } }, [
       h("button", { slot: "label", ref: rv.refs.actions, staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
@@ -1096,20 +1157,26 @@ module.exports = (function () {
     return render.card(h, t("profiles_title"), [order, body], "esa-h-profiles");
   };
 
+  // Profiles on the card not managed yet (H.notManaged): Add for a card profile; a removal waiting for Save shows here
+  // with a quiet note and Undo, also when the card cannot be read.
   render.unmanaged = function (h, vm) {
-    var t = vm.tr, s = vm.status, list = H.unmanaged(s, vm.draft);
-    var body;
-    if (s.card_known === false) body = h("div", { staticClass: "esa-empty" }, t("card_unknown"));
-    else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
-    else body = h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, list.map(function (u) {
-      var name = H.mask(u.name) || t("unnamed");
+    var t = vm.tr, s = vm.status, list = H.notManaged(s, vm.draft);
+    var items = list.map(function (u) {
+      var name = u.name || t("unnamed"), sub = [h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))];
+      if (u.removed) sub.push(h("div", { staticClass: "esa-sub" }, t("remove_pending_note")));
+      var btn = u.removed
+        ? render.button(h, t("undo"), function () { vm.undoRemove(u.iccid); }, { disabled: vm.saving,
+          "aria-label": t("undo_label", { name: name }) }, { ref: "esa-undo-" + u.iccid })
+        : render.button(h, t("add"), function () { vm.add(u); }, { disabled: vm.saving,
+          "aria-label": u.isSeed ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) });
       return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-name-line" }, [h("span", { staticClass: "esa-strong-sm" }, name)]
-          .concat(render.seedTag(h, vm, u.is_seed === true))),
-        h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]),
-        render.button(h, t("add"), function () { vm.add(u); }, { disabled: vm.saving,
-          "aria-label": u.is_seed === true ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) })]);
-    }));
-    return render.card(h, t("unmanaged_title"), [body]);
+        .concat(render.seedTag(h, vm, u.isSeed)))].concat(sub)), btn]);
+    });
+    var body = [];
+    if (items.length) body.push(h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, items));
+    if (s.card_known === false) body.push(h("div", { staticClass: "esa-empty" }, t("card_unknown")));
+    else if (!items.length) body.push(h("div", { staticClass: "esa-empty" }, t("none_unmanaged")));
+    return render.card(h, t("unmanaged_title"), body);
   };
 
   render.log = function (h, vm) {
@@ -1285,6 +1352,17 @@ module.exports = (function () {
         render.button(h, t("cancel"), vm.closeDialog),
         render.button(h, t("save_and_reset"), function () { vm.closeDialog(); vm.send(); }, { type: "primary" })
       ]);
+  };
+
+  // Remove from list: a stock el-dialog. Focus starts on Cancel (H.FIRST_FIELD.remove); Remove changes the draft only.
+  render.removeDialog = function (h, vm) {
+    var t = vm.tr, dl = vm.dialog, open = !!dl && dl.kind === "remove";
+    var body = !open ? [] : [h("p", { staticClass: "esa-muted" }, t("remove_body"))]
+      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t("remove_in_use"))] : []);
+    return render.dialog(h, vm, "remove", open ? t("remove_title", { name: dl.name }) : t("remove"), body, [
+      render.button(h, t("cancel"), vm.closeDialog, { id: "esa-remove-cancel" }),
+      render.button(h, t("remove"), vm.confirmRemove, { type: "primary" })
+    ]);
   };
 
   render.errorCard = function (h, vm) {
@@ -1570,6 +1648,38 @@ module.exports = (function () {
         this.draft = r.draft;
         this.closeDialog();
       },
+      // Remove from list: asks first (a stock dialog); a row added in this draft is simply un-added.
+      openRemove: function (iccid) {
+        if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
+        var a = this.draft.added[iccid], name = this.nameOf(iccid), vm = this;
+        if (a && !a.saved) {
+          this.draft = H.removeRow(this.draft, iccid);
+          this.say(this.tr("unadded", { name: name }));
+          this.$nextTick(function () { vm.focusOpener(); });
+          return;
+        }
+        this.opener = H.rowRefs(iccid).actions;
+        this.dialog = { kind: "remove", iccid: iccid, name: name, inUse: !!this.status && this.status.active_iccid === iccid };
+      },
+      // Remove in the dialog: a draft change like any other; Save sends it.
+      confirmRemove: function () {
+        var dl = this.dialog;
+        if (!dl || dl.kind !== "remove") return;
+        if (this.draft.order.indexOf(dl.iccid) < 0) { this.checkDialog(); return; }
+        var p = this.liveOf(dl.iccid);
+        this.draft = H.removeRow(this.draft, dl.iccid, { name: (p && p.name) || dl.name, isSeed: !!p && p.is_seed === true });
+        this.opener = "esa-h-profiles";
+        this.closeDialog();
+        this.say(this.tr("removed_pending", { name: dl.name }));
+      },
+      // Undo in the not-managed list: the row returns with its stored values; focus goes to its ⋯ trigger.
+      undoRemove: function (iccid) {
+        if (this.saving || !(this.draft.removed || {})[iccid]) return;
+        var vm = this;
+        this.draft = H.restoreRow(this.draft, iccid);
+        this.say(this.tr("restored", { name: this.nameOf(iccid) }));
+        this.$nextTick(function () { var el = vm.refEl(H.rowRefs(iccid).actions); if (el && el.focus) el.focus(); });
+      },
       openUsage: function (iccid) {
         if (!this.liveOf(iccid) || (this.status && this.status.adjust_pending)) return;
         this.form = { total_gb: "", roaming_gb: "" };
@@ -1665,7 +1775,8 @@ module.exports = (function () {
       } else {
         kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
           render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS(), vm.sinceS())), render.profiles(h, vm), render.unmanaged(h, vm),
-          render.log(h, vm), render.footer(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm)]);
+          render.log(h, vm), render.footer(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm),
+          render.removeDialog(h, vm)]);
       }
       // The page's one polite live region, in every state. The "Updated N s ago" counter is never inside it.
       kids.push(h("div", { staticClass: "esa-sr", attrs: { "aria-live": "polite", role: "status" } }, vm.announce));

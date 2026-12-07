@@ -85,12 +85,13 @@ return {
     t.eq(st.profiles[1].config_next_reset, "2027-02-01")
   end,
 
-  ["get_status: card profiles not in the config are listed from the live copy; the seed profile is not"] =
+  ["get_status: card profiles not in the config are listed from the live copy; the setup profile is marked"] =
   function(t)
     local list = { P.CARD[1], P.CARD[2], { iccid = F.C, class = 2, name = "Gamma", active = false } }
     local st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = list, card_at = C.T0 - 10 }) }))
     t.eq(st.card_known, true)
-    t.eq(st.unconfigured, { { iccid = F.C, name = "Gamma" } })
+    t.eq(st.unconfigured, { { iccid = F.SEED, name = "Seed", is_seed = true }, { iccid = F.C, name = "Gamma" } })
+    t.eq(by_iccid(st.profiles, F.A).is_seed, false)
     t.eq(by_iccid(st.profiles, F.B).on_card, false)
     t.eq(by_iccid(st.profiles, F.A).on_card, true)
   end,
@@ -253,6 +254,18 @@ return {
       list[2]["repeat"] }, { F.A, "Alpha", "10", nil, "2027-03-01", "monthly" })
     t.eq({ list[3].iccid, list[3].enabled, list[3].name }, { F.B, "0", nil })
     t.eq(count_ops(cur, "add"), 1)
+  end,
+
+  ["set_config: the card's setup profile can be added; get_status then marks it is_seed"] = function(t)
+    local p, cur = P.router({})
+    local r = panel.set_config(p, { enabled = true, profiles = { { iccid = F.A }, { iccid = F.B },
+      { iccid = F.SEED, name = "Setup" } } })
+    t.eq(r, { ok = true })
+    t.eq(profiles_of(cur.committed)[3].iccid, F.SEED)
+    local cfg = { main = C.UCI.main, a = C.UCI.a, s = { [".type"] = "profile", [".index"] = 2, iccid = F.SEED } }
+    local p2 = P.router({ [C.LIVE] = C.state({ card = P.CARD, card_at = C.T0 - 10 }) }, nil, { uci = cfg })
+    local st = panel.get_status(p2)
+    t.eq({ st.profiles[1].is_seed, st.profiles[2].is_seed }, { false, true })
   end,
 
   ["set_config: a new ICCID sent without repeat gets none: nothing is written, config.validate's default applies"] =

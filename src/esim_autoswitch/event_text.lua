@@ -13,7 +13,7 @@ M.REASONS = {
   roaming = "its roaming cap is reached",
   disabled = "it is disabled in the settings",
   absent = "it is no longer on the card",
-  seed = "it is the card's built-in setup profile",
+  class = "the card reports no usable class for it",
 }
 
 -- Why the service counts as lost (policy.service).

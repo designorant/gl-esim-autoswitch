@@ -115,12 +115,14 @@ function M.kind(cfg, esim)
   return class == 1 and "seed" or "unmanaged", row
 end
 
--- Operational (class 2) profiles on the card that the config does not list: {{iccid, name}...}.
+-- Profiles on the card that the config does not list: {{iccid, name, is_seed}...}. Operational (class 2) ones, and
+-- the card's setup profile (class 1, is_seed = true), which the owner may add to use it as a data plan.
 function M.unconfigured(cfg, list)
   local out = {}
   for _, r in ipairs(list or {}) do
-    if tonumber(r.class) == 2 and util.valid_iccid(r.iccid) and not util.find_profile(cfg, r.iccid) then
-      out[#out + 1] = { iccid = r.iccid, name = r.name }
+    local class = tonumber(r.class)
+    if (class == 1 or class == 2) and util.valid_iccid(r.iccid) and not util.find_profile(cfg, r.iccid) then
+      out[#out + 1] = { iccid = r.iccid, name = r.name, is_seed = class == 1 or nil }
     end
   end
   return out

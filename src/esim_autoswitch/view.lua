@@ -140,7 +140,8 @@ local function safe_name(s)
   return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- discover(status) -> lines: a `config profile` stanza for every class-2 profile, in card order, full ICCIDs.
+-- discover(status) -> lines: a `config profile` stanza for every class-2 profile, in card order, full ICCIDs. The
+-- card's setup profile (class 1) is listed commented out: it is managed only if the owner adds it.
 function M.discover(status)
   local lines = {
     "# Full ICCIDs below. They identify your eSIM profiles: keep them private.",
@@ -165,6 +166,18 @@ function M.discover(status)
   end
   if n == 0 then
     lines[#lines + 1] = "# No usable (class 2) profiles on the card."
+  end
+  for _, r in ipairs(type(status) == "table" and status.profiles or {}) do
+    if type(r) == "table" and tonumber(r.class) == 1 and util.valid_iccid(r.iccid) then
+      local name = safe_name(r.name)
+      lines[#lines + 1] = ""
+      lines[#lines + 1] = "# The card's setup profile" .. (name ~= "" and (" (" .. name .. ")") or "")
+        .. ": not managed unless you add it. Uncomment to use it as a data plan."
+      lines[#lines + 1] = "#config profile"
+      lines[#lines + 1] = "#\toption iccid '" .. r.iccid .. "'"
+      lines[#lines + 1] = "#\toption name '" .. (name ~= "" and name or "setup profile") .. "'"
+      lines[#lines + 1] = "#\toption enabled '1'"
+    end
   end
   return lines
 end

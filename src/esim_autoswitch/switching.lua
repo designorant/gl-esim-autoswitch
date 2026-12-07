@@ -80,7 +80,7 @@ function M.decide(ctx)
   local active = ctx.card
   local pcfg = util.find_profile(cfg, active)
   local row = util.find_row(obs.esim, active)
-  local managed = pcfg ~= nil and row ~= nil and tonumber(row.class) == 2
+  local managed = pcfg ~= nil and ctx.kind == "managed" -- a configured setup profile (class 1) included
   tick.alert(ctx, "unmanaged", not managed and not (ctx.kind == "seed" and seed.on(cfg)))
 
   -- The stock cap cuts every profile alike, and with no interface nothing can be judged: no failover then.

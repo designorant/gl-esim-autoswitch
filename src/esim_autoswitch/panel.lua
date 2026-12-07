@@ -68,6 +68,8 @@ function M.get_status(p)
   for i, cp in ipairs(cfg.profiles) do
     local e = type(s.profiles[cp.iccid]) == "table" and s.profiles[cp.iccid] or {}
     profiles[i] = rows.row(cfg, cp, e, s, list, now)
+    local r = card.find(list, cp.iccid)
+    profiles[i].is_seed = r ~= nil and tonumber(r.class) == 1 -- the card's setup profile, used as a plan
   end
   return {
     enabled = enabled, config_unreadable = unreadable,

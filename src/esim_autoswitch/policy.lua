@@ -90,7 +90,8 @@ end
 local over = M.over
 
 -- usable(cfg, profile_cfg, pstate, present, roaming) -> ok, reason: whether the active profile may stay.
--- reason: disabled | absent | seed | total | roaming, checked in that order. A cooldown never counts here.
+-- reason: disabled | absent | class | total | roaming, checked in that order. class: the card reports a class
+-- other than 1 (its setup profile, usable once configured) or 2 (operational), or none. A cooldown never counts.
 function M.usable(cfg, profile_cfg, pstate, present, roaming)
   pstate = pstate or {}
   if not profile_cfg or not profile_cfg.enabled then
@@ -99,8 +100,9 @@ function M.usable(cfg, profile_cfg, pstate, present, roaming)
   if not present then
     return false, "absent"
   end
-  if tonumber(present.class) ~= 2 then
-    return false, "seed"
+  local class = tonumber(present.class)
+  if class ~= 1 and class ~= 2 then
+    return false, "class"
   end
   if over(pstate.total, profile_cfg.total_bytes, cfg.margin_pct) then
     return false, "total"

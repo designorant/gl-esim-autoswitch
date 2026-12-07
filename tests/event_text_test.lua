@@ -19,7 +19,7 @@ return {
     t.eq(start("roaming"), "Switching from Alpha to Beta: its roaming cap is reached.")
     t.eq(start("disabled"), "Switching from Alpha to Beta: it is disabled in the settings.")
     t.eq(start("absent"), "Switching from Alpha to Beta: it is no longer on the card.")
-    t.eq(start("seed"), "Switching from Alpha to Beta: it is the card's built-in setup profile.")
+    t.eq(start("class"), "Switching from Alpha to Beta: the card reports no usable class for it.")
     t.eq(start("outage", "no_registration"), "Switching from Alpha to Beta: no service: not registered on a network.")
     t.eq(start("outage", "no_address"), "Switching from Alpha to Beta: no service: no IP address.")
     t.eq(start("outage", "no_data"), "Switching from Alpha to Beta: no service: no data gets through.")

@@ -24,7 +24,7 @@ The unit tests pass on that router's Lua 5.1.5, and a limit-triggered switch com
 - **The card set up and its profiles installed**, following GL.iNet's tutorial:
   [Use eSIM Physical Card with GL.iNet routers](https://docs.gl-inet.com/router/en/4/tutorials/how_to_use_esim_physical_card_with_glinet_routers/).
   This project switches between profiles that are already on the card. It does not buy or install them.
-- **SSH access to the router**, with key access as root, to install. Your computer needs `sh`, `tar` and `ssh`.
+- **SSH access to the router**, as root, to install. Your computer needs `sh`, `tar` and `ssh`.
 - **Stock firmware.** The daemon uses the firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox `timeout`,
   and `curl`. Firmware 4.8.5 has all of them.
 
@@ -283,7 +283,7 @@ browser tab once to see the menu entry. The page shows:
   profile in use is allowed: the daemon then never switches away from it, unless it is the card's Seed Profile.
   As an unmanaged Seed Profile, the daemon leaves it only if Seed Profile recovery is on and it has had no
   mobile connection for `outage_minutes`. The page never deletes the profile from the card.
-- An (i) button beside the column headers that explains each column.
+- An (i) button beside the column headers that explains the column.
 - On a narrow screen each row becomes a stacked block, with the column explanations above the rows.
 - The last 20 events in plain words, newest first.
 - A footer with the project name and version, its licence (MIT), and links to report a problem, the source code

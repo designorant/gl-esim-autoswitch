@@ -1,0 +1,54 @@
+-- Builds the adapters and the daemon from primitive dependencies. No logic beyond wiring.
+-- p: {run (exec.run), read_file, write_file, rename, remove, json (cjson.safe-like), now, date (os.date),
+--     new_cursor (uci.cursor), sleep(seconds), warn(line), print(line)}
+
+local config = require("esim_autoswitch.config")
+local daemon = require("esim_autoswitch.daemon")
+local netdev = require("esim_autoswitch.io.netdev")
+local modem = require("esim_autoswitch.io.modem")
+local esim = require("esim_autoswitch.io.esim")
+local uciconf = require("esim_autoswitch.io.uciconf")
+local observe = require("esim_autoswitch.io.observe")
+local store = require("esim_autoswitch.io.store")
+local eventlog = require("esim_autoswitch.io.eventlog")
+
+local M = {}
+
+function M.adapters(p)
+  local a = {}
+  local files = { read_file = p.read_file, write_file = p.write_file, rename = p.rename, remove = p.remove,
+    json = p.json }
+  a.netdev = netdev.new({ read_file = p.read_file, run = p.run })
+  a.modem = modem.new({ run = p.run })
+  a.esim = esim.new({ run = p.run, json = p.json })
+  a.uciconf = uciconf.new({ new_cursor = p.new_cursor, run = p.run })
+  a.observe = observe.new({ netdev = a.netdev, modem = a.modem, esim = a.esim, uciconf = a.uciconf,
+    read_file = p.read_file, json = p.json, now = p.now, date = p.date })
+  a.store = store.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename,
+    remove = p.remove, json = p.json, now = p.now })
+  function a.new_eventlog(path)
+    local d = { path = path }
+    for k, v in pairs(files) do
+      d[k] = v
+    end
+    return eventlog.new(d)
+  end
+  return a
+end
+
+-- The validated config and its errors.
+function M.config(a)
+  return config.validate(a.uciconf.load())
+end
+
+function M.daemon(p, a, dry_run)
+  return daemon.new({
+    uciconf = a.uciconf, observe = a.observe, store = a.store, esim = a.esim, new_eventlog = a.new_eventlog,
+    remove = p.remove, now = p.now, sleep = p.sleep, warn = p.warn, dry_run = dry_run,
+    should_stop = function(cfg)
+      return p.read_file(daemon.paths(cfg).stop) ~= nil
+    end,
+  })
+end
+
+return M

@@ -19,7 +19,8 @@ The unit tests pass on that router's Lua 5.1.5, and a limit-triggered switch com
 - **A GL.iNet cellular router that supports the card.** GL.iNet lists the supported models on its
   [eSIM Management](https://docs.gl-inet.com/router/en/4/interface_guide/esim_management/) page. In December 2026
   that list was GL-X3000 (Spitz AX), GL-XE3000 (Puli AX), GL-X2000 (Spitz Plus) and GL-E750V2 (Mudi V2), plus some
-  older models depending on their modem. The GL-E5800 (Mudi 7) has a built-in eSIM and treats the card as a regular
+  older models depending on their modem. [Compatibility](#compatibility) says which of them this project was run
+  on. The GL-E5800 (Mudi 7) has a built-in eSIM and treats the card as a regular
   SIM.
 - **The card set up and its profiles installed**, following GL.iNet's tutorial:
   [Use eSIM Physical Card with GL.iNet routers](https://docs.gl-inet.com/router/en/4/tutorials/how_to_use_esim_physical_card_with_glinet_routers/).
@@ -39,11 +40,7 @@ names.
   <img src="docs/admin-edit.png" alt="The Edit dialog for one profile" width="560">
 </p>
 
-Sample data.
-
 ## Features
-
-Built (the daemon, configured in UCI):
 
 - Usage counted per eSIM profile (by ICCID), in total and while roaming.
 - A total limit, a roaming cap inside it, and a reset date for each profile.
@@ -52,18 +49,21 @@ Built (the daemon, configured in UCI):
   after a set time without service.
 - Roaming detected from the modem's registration state and serving network,
   with a manual override.
-- A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
-  (firmware 4.8.5 only; see [Admin page](#admin-page)).
+- A native admin page, Applications > eSIM Auto Switch, next to eSIM Management.
+  Every change applies at once (firmware 4.8.5 only; see [Admin page](#admin-page)).
+- The last signal seen on each profile, read when the profile becomes active.
+- The card's Seed Profile is recognised and left alone unless you add it to the list
+  (see [The Seed Profile](#the-seed-profile)).
 
 ## Compatibility
 
 | Model | Firmware | Status | Notes |
 |---|---|---|---|
-| GL-X3000 (Spitz AX) | 4.8.5 | Tested | Installed and run on the router; a limit-triggered switch completed in 30 s |
+| GL-X3000 (Spitz AX) | 4.8.5 | Tested | Installed and run on the router; see [Switch test](#switch-test) |
 | GL-X3000 (Spitz AX) | other 4.8.x | Should work | Same release line, not tested |
 | GL-XE3000 (Puli AX) | 4.8.x | Should work | Same firmware line and base system as the GL-X3000, not tested |
 | GL-X2000, GL-X300B, GL-XE300, GL-X750, GL-E750V2 | 4.3 to 4.7 | Unknown | Different modem and base system |
-| GL-E5800 (Mudi 7) | any | Not supported | Built-in eSIM; it does not take the physical eSIM card |
+| GL-E5800 (Mudi 7) | any | Not supported | Built-in eSIM; it treats the card as a regular SIM |
 | Any model | 4.10 or later | Unknown | GL.iNet moved eSIM management in 4.10; not tested |
 
 Legend: "Tested" means it was run on the device. "Should work" means the same firmware line, not confirmed. "Unknown" means nobody has tried it.
@@ -450,7 +450,8 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
   stop, is not counted.
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
-- Two admins saving the admin page at once: the last save wins.
+- Two admins changing the admin page at once: each change applies on its own. A new order built from an outdated
+  list is refused.
 - An ordinary switch costs one flash save, before its enable. After a restart
   the card decides: the target active means the switch was sent; the old
   profile active means it was not, and the daemon undoes it.
@@ -505,7 +506,7 @@ Verified on a GL-X3000 (Spitz AX), firmware 4.8.5, Quectel RM520N-GL modem.
 | Need | What exists |
 | --- | --- |
 | List and switch profiles | A local eSIM service on `127.0.0.1:3456`, proxied by nginx at `/sdk/v1`. It takes a JSON POST: `{"txId":"1","method":"status","env":1}` or `{"txId":"2","method":"enable","iccid":"<iccid>"}`. Other methods: `disable`, `nick`, `delete`, `install`, `progress`, `log`. |
-| Byte counters | The cellular interface's counters, `/sys/class/net/rmnet_mhi0/statistics/{rx,tx}_bytes`; the daemon reads these. The modem also has `gl_modem -B <bus> AT AT+QGDCNT?` (LTE) and `AT+QGDNRCNT?` (5G). The stock script `/usr/bin/traffic_statistics` polls those every 10 seconds and keeps one total per SIM slot. |
+| Byte counters | The cellular interface's counters, on the GL-X3000 `/sys/class/net/rmnet_mhi0/statistics/{rx,tx}_bytes`; the daemon reads these. The modem also has `gl_modem -B <bus> AT AT+QGDCNT?` (LTE) and `AT+QGDNRCNT?` (5G). The stock script `/usr/bin/traffic_statistics` polls those every 10 seconds and keeps one total per SIM slot. |
 | Roaming state | `AT+CEREG?` and `AT+C5GREG?` report status `1` (home) or `5` (roaming). `AT+QNWINFO` reports the serving network's MCC and MNC. |
 | Native UI pages | A Vue 2 bundle at `/www/views/gl-sdk4-ui-<name>.common.js.gz` plus a menu entry at `/usr/share/oui/menu.d/<name>.json`. Pages use GL.iNet's `gl-*` components and Element UI. |
 
@@ -519,19 +520,29 @@ link returns without a reboot or a manual Connect.
 | Profile 1 to profile 2 | 16 s | 57 s |
 | Profile 2 back to profile 1 | 16 s | 32 s |
 
-Two findings shape the design:
+A later run switched between four profiles of one carrier 20 times. The card reported the new profile active within
+5 s on most switches and after 15 to 50 s on three. On one switch the data link had no address until 80 s after
+it.
+
+Findings that shape the design:
 
 - The modem's byte counters do not reset on a switch, and the stock counter adds
   every profile to the slot total. The daemon attributes bytes to the profile
   that was active when they were counted.
 - The eSIM service returns empty replies for a few seconds during a switch. The
   daemon waits and reads again on the next tick.
+- An address is not a working link. For the first seconds after a switch the modem holds an address and passes no
+  traffic, and it reports no service. The daemon stores no signal reading until the modem reports service.
+- The eSIM service sometimes ignores an `enable` sent soon after another switch. Of those 20, one did not happen
+  and one needed up to 150 s. The daemon reads the card on every tick, so a switch that did not happen is seen
+  and tried again.
+- Each switch gets a new address and gateway, and the modem can land on a different cell and band. Speed after a
+  switch varied by a factor of three between profiles of the same carrier.
 
 ## Known limits
 
 - GL.iNet has no official SDK for admin panel pages. The page pattern is
   unofficial and a firmware update can break it.
-- Firmware 4.10 redesigns the cellular pages. It is untested.
 - Most eSIM profiles install only once. This project never deletes a profile.
 - A power cut in the moment between recording a switch and sending it leaves that switch unresolved. If the
   eSIM card is also unreadable on the first check after the restart, the daemon can switch sooner than the

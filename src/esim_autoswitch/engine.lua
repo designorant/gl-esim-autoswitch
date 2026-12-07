@@ -197,7 +197,8 @@ function M.tick(cfg, prev, obs)
   local switching_at_start = s.switch ~= nil
 
   -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), resets, adjust (so a
-  -- correction is final), signal, decide (never in a tick that began mid-switch), stock_cap, flush.
+  -- correction is final), signal, decide (never in a tick that began mid-switch, unless progress abandoned a
+  -- resumed switch), stock_cap, flush.
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
@@ -208,7 +209,7 @@ function M.tick(cfg, prev, obs)
   adjust(ctx)
   signal(ctx)
   prune_switch_times(s, obs.now)
-  if ctx.card and not switching_at_start then
+  if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
   end
   if obs.stock_cap ~= nil then

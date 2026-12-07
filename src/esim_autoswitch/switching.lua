@@ -20,6 +20,9 @@ end
 -- the switch's bytes go to the target; failed on enable_result "fail" or after switch_timeout_s, and they go to
 -- from; otherwise wait. A switch dispatched without a byte sample (unsampled) books them to from on done too: the
 -- interval cannot be split, and most of it predates the switch.
+-- A switch resumed after a restart is settled on its first valid eSIM reading: the target active -> done; any
+-- other profile -> abandoned (the enable may never have been sent): its bytes go to from, no cooldown, and
+-- ctx.abandoned lets the same tick decide again.
 function M.progress(ctx)
   local s, obs = ctx.s, ctx.obs
   local sw = s.switch
@@ -28,6 +31,12 @@ function M.progress(ctx)
     tick.log(ctx, "switch_done", { from = sw.from, to = sw.to, seconds = seconds })
     s.outage_since = nil
     finish(ctx, sw.unsampled and sw.from or sw.to)
+    return
+  end
+  if sw.resumed then
+    tick.log(ctx, "switch_abandoned", { from = sw.from, to = sw.to })
+    finish(ctx, sw.from)
+    ctx.abandoned = true
     return
   end
   local why = nil

@@ -2,7 +2,8 @@
 -- M.new(deps) -> {start, step, run}
 --   deps: uciconf, observe, store, esim (adapters from io/*.lua); new_eventlog(path) -> eventlog; remove(path);
 --   now() -> epoch; sleep(seconds); should_stop(cfg) -> bool; warn(line) (optional, stderr); dry_run (bool).
---   start() -> ctx           loads the config and the newest state ({flash, live}); none: a fresh state, logged.
+--   start() -> ctx           loads the config and the newest state ({flash, live}) as M.restarted gives it; none: a
+--                            fresh state, logged.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
 --                            state, tick_no, enable_result, actions, errors_at, dry_events}. step never changes the
 --                            ctx it is given. Config reload: reload.lua.
@@ -42,6 +43,19 @@ local function shallow(t)
     out[k] = v
   end
   return out
+end
+
+-- A loaded state ready for a restart (a copy; the argument is not changed). The counter baseline is dropped, so the
+-- first tick only sets a new one: the time the daemon was down is not booked to anyone. A pending switch is marked
+-- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept.
+function M.restarted(state)
+  local s = shallow(state)
+  s.last = nil
+  if type(s.switch) == "table" then
+    s.switch = shallow(s.switch)
+    s.switch.resumed = true
+  end
+  return s
 end
 
 function M.new(deps)
@@ -144,6 +158,8 @@ function M.new(deps)
     if state == nil then
       state = engine.new_state()
       emit(c, { at = now(), kind = "state", what = "fresh" })
+    else
+      state = M.restarted(state)
     end
     c.state = state
     return c

@@ -199,6 +199,11 @@ The daemon runs one tick every `tick_s` seconds.
   service to enable the target. If the target is not active within
   `switch_timeout_s`, the switch has failed and the target goes into cooldown.
   If the state cannot be saved, the daemon does not switch.
+- **Restarts.** The first tick after a start only reads the byte counters; it
+  books nothing, so the time the daemon was down is never charged to a
+  profile. A switch the restart interrupted is settled on the first good eSIM
+  reading: the target active completes it; any other profile drops it (logged
+  as `switch_abandoned`, no cooldown) and the daemon decides again at once.
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
   Past that the daemon raises the `fuse` alert and stays where it is.
 - **All profiles used up.** The daemon stays on the active profile, keeps
@@ -220,7 +225,7 @@ The daemon runs one tick every `tick_s` seconds.
 - The router's count differs from the carrier's. The router counts the bytes
   on its cellular interface; the carrier bills by its own rules. Keep a margin.
 - A power cut can lose up to `flush_minutes` (10 minutes) or `flush_mb` (50 MB)
-  of counting, whichever comes first. A clean stop or reboot loses nothing: on
+  of counting, whichever comes first. A clean stop or reboot loses no saved count: on
   stop the service runs `esim-autoswitchd flush`, which copies the live state to
   flash when it is newer. If the daemon has not exited after 30 s, the copy is
   skipped and logged to the system log (`logread -e esim_autoswitch`). Flash
@@ -231,7 +236,9 @@ The daemon runs one tick every `tick_s` seconds.
   stock counter adds every eSIM profile on the slot into one total, so its cap
   acts on the combined use of all profiles, not on the active one. The daemon
   raises the `stock_cap` alert while it is on.
-- The daemon counts only while it runs.
+- The daemon counts only while it runs. After a restart it counts from its
+  first tick: traffic while it was stopped, and in the last tick before the
+  stop, is not counted.
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
 

@@ -109,9 +109,11 @@ return {
     t.eq(kinds(h, "state")[1], { at = T0, kind = "state", what = "fresh" })
   end,
 
-  ["a loaded state is used and logs nothing"] = function(t)
+  ["a loaded state is used, less its counter baseline, and logs nothing"] = function(t)
     local h = harness({ state = full_state() })
-    t.eq(h.d.start().state, full_state())
+    local want = full_state()
+    want.last = nil
+    t.eq(h.d.start().state, want)
     t.eq(#h.events, 0)
   end,
 

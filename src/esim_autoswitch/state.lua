@@ -53,6 +53,7 @@ function M.normalize(state)
     sw.bytes = is_bytes(sw.bytes) and sw.bytes or 0
     sw.roaming_bytes = is_bytes(sw.roaming_bytes) and sw.roaming_bytes or 0
     sw.unsampled = sw.unsampled == true or nil
+    sw.resumed = sw.resumed == true or nil
   end
   return s
 end

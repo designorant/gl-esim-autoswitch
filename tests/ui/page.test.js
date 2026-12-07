@@ -1958,3 +1958,15 @@ test("M7: keyboard order on the setup profile is master switch, recovery switch,
   const plain = readyWith(seedStatus({}));
   assert.deepStrictEqual(controls(head(render(plain))).map((n) => nameOf(n, render(plain))), ["Automatic switching", LEAVE, "Save"]);
 });
+
+test("M6: README's Admin page covers Remove from list, what Use off means, the last save wins, and where the recovery switch shows", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const admin = readme.slice(readme.indexOf("## Admin page"), readme.indexOf("\n## ", readme.indexOf("## Admin page") + 1));
+  assert.match(admin, /\*\*Remove from list\*\*/);
+  assert.match(admin, /Will be removed on Save/);
+  assert.match(admin, /\*\*Undo\*\*/);
+  assert.match(admin, /stays in the list and keeps counting, but the daemon never switches to it/);
+  assert.match(admin, /the last save wins\s+if two people save between refreshes/);
+  assert.match(admin, /The switch appears only while the card is on its setup profile/);
+  assert.doesNotMatch(admin, /The page never removes a profile/);
+});

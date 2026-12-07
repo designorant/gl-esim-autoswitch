@@ -164,11 +164,32 @@ return {
       list[2].next_reset, list[2]["repeat"] }, { F.A, "Alpha one", "0", "50", "30", "234", nil, "30d" })
   end,
 
-  ["set_config: an empty profile list removes every profile section"] = function(t)
+  ["set_config: an empty list is refused while the config has profiles; with none it saves"] = function(t)
     local p, cur = P.router({})
-    t.eq(panel.set_config(p, { enabled = true, profiles = {} }), { ok = true })
-    t.eq(#profiles_of(cur.committed), 0)
-    t.eq(cur.committed.main.enabled, "1")
+    local r = panel.set_config(p, { enabled = true, profiles = {} })
+    t.eq(r.ok, false)
+    t.ok(r.errors[1]:find("empty"), r.errors[1])
+    t.eq(count_ops(cur, "set") + count_ops(cur, "delete") + count_ops(cur, "add") + count_ops(cur, "commit"), 0)
+    local sections = { main = { [".type"] = "main", [".index"] = 0 } }
+    local p2, cur2 = P.router({}, nil, { sections = sections })
+    t.eq(panel.set_config(p2, { enabled = true, profiles = {} }), { ok = true })
+    t.eq(cur2.committed.main.enabled, "1")
+  end,
+
+  ["set_config: a list that leaves out a configured profile is refused and writes nothing"] = function(t)
+    local p, cur = P.router({})
+    local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A) } })
+    t.eq(r, { ok = false, errors = { "missing profile ..." .. F.B:sub(-4) } })
+    t.eq(count_ops(cur, "set") + count_ops(cur, "delete") + count_ops(cur, "add") + count_ops(cur, "commit"), 0)
+  end,
+
+  ["set_config: profiles as a keyed object or a non-table is refused before anything is read"] = function(t)
+    for i, list in ipairs({ { x = P.profile(F.A) }, { P.profile(F.A), x = P.profile(F.B) }, "list", 3, true }) do
+      local p, cur = P.router({})
+      local r = panel.set_config(p, { enabled = true, profiles = list })
+      t.eq(r, { ok = false, errors = { "profiles must be a list" } }, "case " .. i)
+      t.eq(#cur.ops, 0, "case " .. i)
+    end
   end,
 
   ["set_config: a config validation error writes nothing"] = function(t)
@@ -182,7 +203,8 @@ return {
 
   ["set_config: roaming above the total is refused by the config validation"] = function(t)
     local p, cur = P.router({})
-    local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A, { total_gb = 10, roaming_gb = 20 }) } })
+    local r = panel.set_config(p, { enabled = true,
+      profiles = { P.profile(F.A, { total_gb = 10, roaming_gb = 20 }), P.profile(F.B) } })
     t.eq(r.ok, false)
     t.ok(r.errors[1]:find("roaming_gb"), r.errors[1])
     t.eq(cur.committed, nil)
@@ -199,7 +221,7 @@ return {
   ["set_config: a failed UCI write is reverted and reported, never committed"] = function(t)
     for _, what in ipairs({ "delete", "set", "add", "commit" }) do
       local p, cur = P.router({}, nil, { fail_uci = { [what] = true } })
-      local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A) } })
+      local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A), P.profile(F.B) } })
       t.eq(r.ok, false, what)
       t.eq(cur.committed, nil, what)
       t.eq(count_ops(cur, "revert"), 1, what)

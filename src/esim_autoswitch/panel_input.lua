@@ -33,6 +33,18 @@ function M.gb_text(n)
   return (string.format("%.3f", milli / 1000):gsub("0+$", ""))
 end
 
+-- A JSON array as decoded: keys 1..n and nothing else. {} counts (cjson decodes [] and {} alike).
+function M.is_list(t)
+  if type(t) ~= "table" then
+    return false
+  end
+  local n = 0
+  for _ in pairs(t) do
+    n = n + 1
+  end
+  return n == #t
+end
+
 local function gb_ok(v)
   return finite(v) and v >= 0 and v <= parse.MAX_GB
 end
@@ -110,7 +122,7 @@ function M.config(params)
     errors[#errors + 1] = "enabled must be true or false"
   end
   local list = params.profiles
-  if type(list) ~= "table" then
+  if not M.is_list(list) then
     list = nil
     errors[#errors + 1] = "profiles must be a list"
   elseif #list > M.MAX_PROFILES then

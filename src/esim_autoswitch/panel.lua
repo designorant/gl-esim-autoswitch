@@ -144,6 +144,24 @@ local function write_uci(cursor, main, new)
   return cursor:commit(pkg) and true or false
 end
 
+-- Refusals for a list that would drop a configured profile: the page never deletes one (only the config file
+-- does). current: the stored profile option tables; new: the checked request's profiles.
+local function dropped(current, new)
+  local sent, errors = {}, {}
+  for _, rp in ipairs(new) do
+    sent[rp.iccid] = true
+  end
+  if #new == 0 and #current > 0 then
+    errors[1] = "the profile list is empty, but the config has " .. #current .. " profiles"
+  end
+  for _, rp in ipairs(current) do
+    if util.valid_iccid(rp.iccid) and not sent[rp.iccid] then
+      errors[#errors + 1] = "missing profile ..." .. rp.iccid:sub(-4)
+    end
+  end
+  return errors
+end
+
 function M.set_config(p, params)
   local new, errors = input.config(params)
   if not new then
@@ -153,6 +171,10 @@ function M.set_config(p, params)
   local raw, err = a.uciconf.load()
   if err ~= nil then
     return fail({ "the config cannot be read, so it was not changed: " .. util.mask(err) })
+  end
+  local gone = dropped(raw.profiles, new.profiles)
+  if #gone > 0 then
+    return fail(gone)
   end
   raw.main.enabled = new.enabled and "1" or "0"
   raw.profiles = new.profiles

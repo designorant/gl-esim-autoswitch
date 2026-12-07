@@ -165,6 +165,9 @@ module.exports = (function () {
     return out;
   };
 
+  // Where focus goes after a save: the master switch when Save is disabled again (saved), else Save to retry.
+  H.focusAfterSave = function (ok) { return ok ? "esa-master" : "esa-save"; };
+
   // Reorder, pure: the item at `from` moves to `to`; out-of-range moves return the list unchanged.
   H.moveTo = function (list, from, to) {
     if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return list.slice();
@@ -612,7 +615,7 @@ module.exports = (function () {
   // gl-switch is a div with role=switch; it gets a tab stop and Enter/Space here.
   render.toggle = function (h, value, label, onChange, opts) {
     opts = opts || {};
-    return h("gl-switch", {
+    return h("gl-switch", { ref: opts.ref,
       attrs: { value: value, disabled: !!opts.disabled, size: opts.size || "medium", tabindex: opts.disabled ? -1 : 0,
         "aria-label": label },
       on: { change: function (v) { onChange(v); } },
@@ -632,7 +635,7 @@ module.exports = (function () {
   // A stock gl-card whose title is an h2; ref: a heading that takes focus when its target is gone (tabindex -1).
   render.card = function (h, title, body, ref) {
     var head = h("h2", { slot: "title", ref: ref, staticClass: "esa-h", attrs: ref ? { id: ref, tabindex: -1 } : {} }, title);
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: title } }, [head].concat(body));
+    return h("gl-card", { staticClass: "esa-block" }, [head].concat(body));
   };
 
   render.button = function (h, text, onClick, attrs, extra) {
@@ -643,7 +646,8 @@ module.exports = (function () {
     var t = vm.tr, locked = vm.saving;
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true), h("div", { staticClass: "esa-head" }, [
       h("div", { staticClass: "esa-head-switch" }, [
-        render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; }, { disabled: locked }),
+        render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; },
+          { disabled: locked, ref: "esa-master" }),
         h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
           h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
       ]),
@@ -1030,6 +1034,7 @@ module.exports = (function () {
         this.ordering = false;
         this.closeDialog();
         this.say(this.tr("discarded"));
+        this.focusAfter("esa-master");
       },
       move: function (iccid, by) {
         if (this.saving) return;
@@ -1209,21 +1214,35 @@ module.exports = (function () {
         vm.saving = true;
         vm.ordering = false;
         vm.refused = null;
+        var ok = false;
         return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
           vm.report(r, "saved", "save");
-          if (r && r.ok) vm.draft = H.afterSave(vm.draft, params);
+          ok = !!(r && r.ok);
+          if (ok) vm.draft = H.afterSave(vm.draft, params);
         }, function () { vm.report(null, "saved", "save"); })
-          .then(function () { vm.saving = false; return vm.fetch(); });
+          .then(function () { vm.saving = false; vm.focusAfter(H.focusAfterSave(ok)); return vm.fetch(); });
+      },
+      // After Save or Discard the pressed button is disabled or gone: focus moves to a control that is still there,
+      // unless the person already moved it elsewhere.
+      focusAfter: function (ref) {
+        var vm = this;
+        vm.$nextTick(function () {
+          var a = typeof document !== "undefined" ? document.activeElement : null, save = vm.refEl("esa-save");
+          var lost = !a || a === document.body || (save && save.contains && save.contains(a)) || !a.isConnected;
+          var el = vm.refEl(ref);
+          if (lost && el && el.focus && !el.disabled) el.focus();
+        });
       },
       report: function (r, okKey, where) {
         this.refused = H.refusal(r, where);
-        if (r && r.ok) { this.$message.success(this.tr(okKey)); this.say(this.tr(okKey)); return; }
+        // The stock message has role=alert, so it is spoken once; the page's own region stays quiet.
+        if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr("not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       }
     },
     render: function (h) {
-      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title"), capitalize: false } },
+      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { capitalize: false } },
         [render.heading(h, 1, t("title"), "title")])];
       if (vm.loading && !vm.status) {
         kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty" }, t("loading"))]));

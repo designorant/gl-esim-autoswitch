@@ -110,8 +110,11 @@ test("the file evaluates to a component with a render function, like the stock b
 });
 
 test("heading: 'eSIM' as written, gl-title told not to capitalize (its default upper-cases the first letter)", () => {
-  const title = find(render(ready()), (n) => n.tag === "gl-title")[0];
-  assert.strictEqual(title.data.attrs.title, "eSIM Auto Switch");
+  const tree = render(ready());
+  const title = find(tree, (n) => n.tag === "gl-title")[0];
+  assert.strictEqual(title.data.attrs.title, undefined);
+  assert.strictEqual(text(find(title, (n) => n.tag === "h1")), "eSIM Auto Switch");
+  assert.ok(find(tree, (n) => n.tag === "gl-card").every((n) => !(n.data.attrs || {}).title), "no title beside the h2 slot");
   assert.strictEqual(title.data.attrs.capitalize, false);
   assert.strictEqual(EN.menu_esim_autoswitch, "eSIM Auto Switch");
   const all = JSON.stringify(EN);
@@ -763,8 +766,10 @@ test("T5: announcements for stale and back, a switch, a drag, Discard and Save; 
   assert.strictEqual(v.announce.trim(), "Changes discarded.");
   assert.notStrictEqual(v.announce, "Changes discarded.");
   v.setEnabled(C, true);
+  const before = v.announce;
   await v.save();
-  assert.match(v.announce, /^Saved\./);
+  assert.strictEqual(v.announce, before, "Saved is spoken by the stock role=alert message only");
+  assert.deepStrictEqual(v.messages[v.messages.length - 1], ["success", "Saved. The router uses the new settings within a minute."]);
 });
 
 test("T6: the stock GlDropdown is keyboard operable from outside: named trigger, menu roles, arrows, Escape, focus return", () => {
@@ -925,4 +930,44 @@ test("L4: narrow widths stack each row from a container query and the panel's 76
   for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + "\\{[^}]*width:40px;height:40px"));
   assert.match(css, /\.esa-order-btn\{[^}]*height:40px/);
   assert.match(css, /\.esa-table-wrap\{container-type:inline-size;container-name:esa-profiles\}/);
+});
+
+test("L5: after Save or Discard, focus moves to a control still there, unless it already moved elsewhere", async () => {
+  assert.strictEqual(H.focusAfterSave(true), "esa-master");
+  assert.strictEqual(H.focusAfterSave(false), "esa-save");
+  const log = [];
+  let reply = { ok: true };
+  const v = ready({ replies: { set_config: () => Promise.resolve(reply), get_status: () => Promise.resolve(status()) } });
+  const master = fakeEl("master", log), save = fakeEl("save", log, { contains: (x) => x === save });
+  v.$refs = { "esa-master": { $el: master }, "esa-save": { $el: save } };
+  assert.strictEqual(find(render(v), (n) => n.tag === "gl-switch")[0].data.ref, "esa-master");
+  const body = {};
+  global.document = { activeElement: body, body };
+  v.setEnabled(C, true);
+  await v.save();
+  assert.deepStrictEqual(log, ["master"]);
+  reply = { ok: false, errors: ["x"] };
+  v.setEnabled(C, true);
+  await v.save();
+  assert.deepStrictEqual(log, ["master", "save"]);
+  v.discard();
+  assert.deepStrictEqual(log, ["master", "save", "master"]);
+  global.document = { activeElement: { name: "elsewhere", isConnected: true }, body };
+  v.setEnabled(C, true);
+  v.discard();
+  delete global.document;
+  assert.strictEqual(log.length, 3);
+});
+
+test("L1: Change order shows only with two or more rows; each state is a dot and a word; signal bars light by level", () => {
+  const one = vm({ loading: false });
+  one.accept(status({ profiles: [status().profiles[0]] }));
+  assert.strictEqual(find(render(one), (n) => n.data.ref === "esa-order").length, 0);
+  const tree = render(ready());
+  const states = find(tree, (n) => n.data.staticClass === "esa-state").map((n) => [n.data.class, text(n)]);
+  assert.deepStrictEqual(states, [["is-success", "In use"], ["is-warning", "Resting until " + hm(1800001800)], ["is-plain", "Off"]]);
+  const bars = find(tree, (n) => n.data.staticClass === "esa-bars").map((n) => n.data.class);
+  assert.deepStrictEqual(bars, ["is-3", "is-0", "is-0"]);
+  assert.deepStrictEqual(find(tree, (n) => n.data.staticClass === "esa-sig").map((n) => n.data.class), ["is-success"]);
+  assert.match(SOURCE, /\.esa-state\.is-success\{color:" \+ INK\("success"\)/);
 });

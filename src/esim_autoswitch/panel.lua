@@ -62,6 +62,8 @@ function M.get_status(p)
   if not unreadable then
     enabled = cfg.enabled
   end
+  -- What the active profile is (card.kind), from the fresh card list only: unknown without one.
+  local kind, active_row = card.kind(cfg, list and { profiles = list } or nil)
   local profiles = {}
   for i, cp in ipairs(cfg.profiles) do
     local e = type(s.profiles[cp.iccid]) == "table" and s.profiles[cp.iccid] or {}
@@ -74,7 +76,8 @@ function M.get_status(p)
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
-    active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil, unconfigured = card.unconfigured(cfg, list),
+    active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
+    active_kind = kind, active_label = active_row and active_row.name or nil, unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),

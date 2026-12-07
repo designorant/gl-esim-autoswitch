@@ -95,6 +95,20 @@ return {
     t.eq(by_iccid(st.profiles, F.A).on_card, true)
   end,
 
+  ["get_status: active_kind and active_label from the fresh card list"] = function(t)
+    local st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = P.CARD, card_at = C.T0 - 10 }) }))
+    t.eq({ st.active_kind, st.active_label }, { "managed", "Alpha" })
+    local seed = { { iccid = F.SEED, class = 1, name = "Data used up", active = true },
+      { iccid = F.A, class = 2, name = "Alpha", active = false } }
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = seed, card_at = C.T0 - 10 }) }))
+    t.eq({ st.active_kind, st.active_label }, { "seed", "Data used up" })
+    local none = { { iccid = F.A, class = 2, name = "Alpha", active = false } }
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = none, card_at = C.T0 - 10 }) }))
+    t.eq({ st.active_kind, st.active_label }, { "none", nil })
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = seed, card_at = C.T0 - 91 }) }))
+    t.eq({ st.active_kind, st.active_label }, { "unknown", nil }, "a stale list")
+  end,
+
   ["get_status: reads files only: no eSIM service call, no shell command"] = function(t)
     local p, _, _, calls = P.router({ [C.LIVE] = C.state({ card = P.CARD, card_at = C.T0 }) })
     p.run = function(cmd) calls[#calls + 1] = { cmd = cmd }; error("ran " .. tostring(cmd)) end

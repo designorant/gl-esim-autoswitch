@@ -3,7 +3,7 @@
 -- the command's "+XXX:" prefix. A reply without that line yields nil. The exit code is not used: the payload line
 -- is the evidence (gl_modem's exit codes are unverified).
 -- M.new({run}) -> {registration, mcc, signal}; each takes the modem bus (cfg.bus), which must match ^[%x:.]+$.
---   registration(bus) -> "home" | "roaming" | "none" | nil
+--   registration(bus) -> "home" | "roaming" | "none" | nil   none needs both CEREG and C5GREG answered
 --   mcc(bus)          -> "234" | nil
 --   signal(bus)       -> {rat = <string>, rsrp = <number|nil>, raw = {<number>...}} | nil
 
@@ -45,13 +45,14 @@ function M.parse_reg(payload)
   return "none"
 end
 
--- Roaming if either says roaming, else home if either says home, else none if one answered, else nil.
+-- Roaming if either says roaming, else home if either says home, else none only when both answered (each "none").
+-- One unanswered query and one "none" is nil (unknown): a silent radio must not read as an outage.
 function M.combine_reg(a, b)
   if a == "roaming" or b == "roaming" then
     return "roaming"
   elseif a == "home" or b == "home" then
     return "home"
-  elseif a or b then
+  elseif a ~= nil and b ~= nil then
     return "none"
   end
   return nil

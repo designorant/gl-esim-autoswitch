@@ -39,10 +39,16 @@ return {
     t.eq(reg(nil, "+C5GREG: 0,5"), "roaming")
   end,
 
-  ["registration: home on either, else none"] = function(t)
+  ["registration: home on either, else none when both answered"] = function(t)
     t.eq(reg("+CEREG: 0,2", "+C5GREG: 0,1"), "home")
+    t.eq(reg("+CEREG: 0,1", nil), "home", "home, 5G silent")
     t.eq(reg("+CEREG: 0,2", "+C5GREG: 0,0"), "none", "searching")
-    t.eq(reg("+CEREG: 0,3", nil), "none", "denied, 5G silent")
+  end,
+
+  ["registration: one 'not registered' with the other unanswered is unknown, not none"] = function(t)
+    t.eq(reg("+CEREG: 0,3", nil), nil, "denied, 5G silent")
+    t.eq(reg(nil, "+C5GREG: 0,0"), nil, "LTE silent, 5G not registered")
+    t.eq(reg("ERROR", "+C5GREG: 0,0"), nil, "LTE error reply")
   end,
 
   ["registration: extended n=2 replies still read the stat"] = function(t)

@@ -137,6 +137,12 @@
         "usage_note": "Use this to match what your carrier reports. A field left empty keeps its count. This applies within a minute and does not wait for Save.",
         "confirm_title": "Reset usage now?",
         "confirm_reset": "The reset date of {names} is today or earlier. Saving resets the counter to zero straight away.",
-        "save_and_reset": "Save and reset"
+        "save_and_reset": "Save and reset",
+        "foot_name": "gl-esim-autoswitch",
+        "foot_licence": "Open source (MIT)",
+        "foot_report": "Report a problem",
+        "foot_source": "Source code",
+        "foot_sponsor": "Sponsor",
+        "new_tab": "(opens in a new tab)"
     }
 }

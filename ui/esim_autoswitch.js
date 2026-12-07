@@ -627,6 +627,12 @@ module.exports = (function () {
       "border-bottom:1px solid var(--divider);font-size:14px;line-height:1.5;color:var(--text-regular);overflow-wrap:anywhere}",
     W + ".esa-log>li:last-child{border-bottom:0}",
     W + ".esa-log time{color:var(--text-weak)}",
+    // Footer: secondary text; links keep the stock .docs-link class with INK colour (plain --primary is 4.11:1 on the
+    // light card, measured) and an underline so they do not rely on colour alone.
+    W + ".esa-foot{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;margin:4px 0 0;padding:0 10px;" +
+      "color:var(--text-weak);font-size:13px;line-height:1.6;text-align:center}",
+    W + ".esa-foot-link{color:" + INK("primary") + ";text-decoration:underline;text-underline-offset:2px;font-size:13px}",
+    W + ".esa-foot-link:focus{outline:0}" + W + ".esa-foot-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:2px}",
     W + ".esa-error-card{padding:24px}",
     W + ".esa-error-card .gl-btn{margin:16px 0 0}",
     W + ".esa-dialog-wrap.dialog-fade-leave-active{pointer-events:none}",
@@ -655,7 +661,8 @@ module.exports = (function () {
       W + ".esa-plain-list>li{padding:12px 0;flex-wrap:wrap}" + "}",
     "@media screen and (max-width:480px){" +
       W + ".esa-form>li{flex-direction:column;align-items:stretch;gap:6px}" +
-      W + ".esa-form>li>div{width:100%;max-width:none}" +
+      // A stock narrow rule gives the field's box margin-left:10px, which put inputs 10 px right of their labels (measured).
+      W + ".esa-form>li>div{width:100%;max-width:none;margin-left:0}" +
       W + ".esa-btns .gl-btn{min-width:0;flex:1}" + "}"
   ].join("");
 
@@ -900,6 +907,25 @@ module.exports = (function () {
         h("span", e.text || t("event_unknown"))]);
     })) : h("div", { staticClass: "esa-empty" }, t("no_events"));
     return render.card(h, t("log_title"), [body]);
+  };
+
+  // The project footer links: plain URLs, never with router data or a query string.
+  H.FOOT_LINKS = [
+    { key: "foot_report", href: "https://github.com/designorant/gl-esim-autoswitch/issues/new" },
+    { key: "foot_source", href: "https://github.com/designorant/gl-esim-autoswitch" },
+    { key: "foot_sponsor", href: "https://github.com/sponsors/designorant" }
+  ];
+
+  // A quiet line under the last card. Links: the stock .docs-link class, opening a new tab (said in hidden text).
+  // No version: get_status does not expose one.
+  render.footer = function (h, vm) {
+    var t = vm.tr, sep = function () { return h("span", { staticClass: "esa-foot-sep", attrs: { "aria-hidden": "true" } }, "·"); };
+    var parts = [h("span", t("foot_name")), sep(), h("span", t("foot_licence"))];
+    H.FOOT_LINKS.forEach(function (l) {
+      parts.push(sep(), h("a", { staticClass: "docs-link esa-foot-link", attrs: { href: l.href, target: "_blank",
+        rel: "noopener noreferrer" } }, [t(l.key), h("span", { staticClass: "esa-sr" }, " " + t("new_tab"))]));
+    });
+    return h("p", { staticClass: "esa-foot" }, parts);
   };
 
   // A stock dialog: el-dialog with .dialog-main (the panel's padding and scrolling) and a .btns footer.
@@ -1385,7 +1411,7 @@ module.exports = (function () {
       } else {
         kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
           render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm), render.unmanaged(h, vm),
-          render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm)]);
+          render.log(h, vm), render.footer(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm)]);
       }
       // The page's one polite live region, in every state. The "Updated N s ago" counter is never inside it.
       kids.push(h("div", { staticClass: "esa-sr", attrs: { "aria-live": "polite", role: "status" } }, vm.announce));

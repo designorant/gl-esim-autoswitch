@@ -287,6 +287,8 @@ browser tab once to see the menu entry. The page shows:
 - On a phone, or wherever the profiles card is narrower than 760 px, each table row becomes a stacked block. The
   header row is hidden there, so a "What the columns mean" list above the rows opens the same explanations.
 - The last 20 events in plain words, newest first.
+- A footer line: the project name, its licence (MIT), and links to report a problem, the source code and
+  sponsoring. They open in a new tab and carry no router data. The page shows no version: `get_status` has none.
 
 Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled`, and for each
 profile its ICCID plus only the options changed in this session; every other option keeps its stored text

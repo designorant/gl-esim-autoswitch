@@ -101,7 +101,7 @@ function render(v) { return component.render.call(v, h); }
 const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "i", "label", "time", "button", "h1", "h2",
   "table", "thead", "tbody", "tr", "th", "td", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip",
-  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem", "GlCollapse"]);
+  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem", "GlCollapse", "a"]);
 
 test("the file evaluates to a component with a render function, like the stock bundles", () => {
   assert.strictEqual(typeof component.render, "function");
@@ -441,6 +441,7 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const w of ["very_weak", "weak", "fair", "good", "excellent"]) used.add("signal_" + w);
   for (const c of ["ord", "name", "state", "use", "reset", "sig", "on", "act"]) used.add("col_" + c);
   for (const c of ["state", "use", "reset", "sig", "on"]) used.add("tip_" + c);
+  for (const k of ["foot_report", "foot_source", "foot_sponsor"]) used.add(k);
   for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
     "fresh_switching",
     "now_using_home", "now_using_roaming", "now_using_roaming_in", "saved", "usage_saved", "home_note_learned", "home_note_config",
@@ -1140,4 +1141,33 @@ test("P3 phone: stacked rows show the same explanations in the stock GlCollapse;
   const css = SOURCE.replace(/" \+\s*"/g, "");
   assert.match(css, /\.esa-cols-help\{display:none/);
   assert.match(css, /\.esa-table thead \.esa-tip\{display:none\}", "\.esa-cols-help\{display:block\}"/);
+});
+
+test("P4: at phone width the dialog fields sit under their labels (a stock rule's 10 px margin is cancelled)", () => {
+  const narrow = /@media screen and \(max-width:480px\)\{(.*?)"\s*\]/s.exec(SOURCE)[1];
+  assert.match(narrow, /\.esa-form>li>div\{width:100%;max-width:none;margin-left:0\}/);
+});
+
+test("P5 footer: name, licence and three links, exact plain URLs, new tab with rel and a spoken new-tab hint", () => {
+  const tree = render(ready());
+  const foot = find(tree, (n) => n.data.staticClass === "esa-foot")[0];
+  assert.ok(foot, "footer");
+  const links = find(foot, (n) => n.tag === "a");
+  assert.deepStrictEqual(links.map((a) => [text(a.children[0]), a.data.attrs.href]), [
+    ["Report a problem", "https://github.com/designorant/gl-esim-autoswitch/issues/new"],
+    ["Source code", "https://github.com/designorant/gl-esim-autoswitch"],
+    ["Sponsor", "https://github.com/sponsors/designorant"]]);
+  for (const a of links) {
+    assert.doesNotMatch(a.data.attrs.href, /[?#]/, "no query string or fragment");
+    assert.strictEqual(a.data.attrs.target, "_blank");
+    assert.strictEqual(a.data.attrs.rel, "noopener noreferrer");
+    assert.match(a.data.staticClass, /\bdocs-link\b/, "stock link class");
+    assert.strictEqual(text(find(a, (n) => n.data.staticClass === "esa-sr")).trim(), "(opens in a new tab)");
+  }
+  const words = text(foot).replace(/\s+/g, " ");
+  assert.match(words, /^gl-esim-autoswitch · Open source \(MIT\) · Report a problem/);
+  assert.doesNotMatch(words, /\d{4}/, "no router data, no invented version");
+  // The last thing before the dialogs: under the switch log card.
+  const kids = tree.children;
+  assert.strictEqual(kids.indexOf(foot), kids.findIndex((n) => n && n.tag === "el-dialog") - 1);
 });

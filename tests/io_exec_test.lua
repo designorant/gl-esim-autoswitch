@@ -1,6 +1,5 @@
 -- io/exec: the command runner with exit codes on Lua 5.1.
 local exec = require("esim_autoswitch.io.exec")
-local F = require("io_fixtures")
 
 -- A fake io.popen returning raw as the command's whole output. seen[1] is the command line it was given.
 local function fake_popen(raw)
@@ -95,8 +94,9 @@ return {
     t.eq(seen[1], [[timeout -s KILL 6 sh -c 'gl_modem -B 0001:01:00.0 AT '\''AT+CEREG?'\''' 2>/dev/null; echo "rc=$?"]])
   end,
 
+  -- A harmless payload: this test runs a real shell (on the router, as root), so a quoting bug must not delete files.
   ["shquote round-trips hostile strings through a real sh"] = function(t)
-    for _, s in ipairs({ F.HOSTILE, "a'b", "''", "$(id) `id` $HOME \\ \" ;|&<>", "line1\nline2" }) do
+    for _, s in ipairs({ "x'; echo pwned; '", "a'b", "''", "$(id) `id` $HOME \\ \" ;|&<>", "line1\nline2" }) do
       local f = io.popen("printf '%s' " .. exec.shquote(s))
       local out = f:read("*a")
       f:close()

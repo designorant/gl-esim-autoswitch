@@ -8,6 +8,7 @@
 --     other ticks leave them nil. enable_result is the last enable's "ok" | "fail" | nil, passed through.
 --     has_ip4 and has_ip6: the cellular interface holds an IPv4 / a global IPv6 address (true | false | nil);
 --     has_ip is has_ip4, kept for the outage rule.
+--     adjust, rearm: <state_dir>/adjust.json and rearm.json decoded (the owner's requests), when they exist.
 --     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
 --     otherwise, and the probe is not run.
 
@@ -49,10 +50,11 @@ function M.new(deps)
     end)
   end
 
-  -- <state_dir>/adjust.json decoded, when it exists and holds an object.
-  local function adjust(state_dir)
+  -- <state_dir>/<name> decoded, when it exists and holds an object; a request file that exists but does not decode
+  -- reads as {} (the engine refuses it, and the daemon deletes it).
+  local function request(state_dir, name, empty)
     return try(function()
-      local text = read_file(state_dir .. "/adjust.json")
+      local text = read_file(state_dir .. "/" .. name)
       if type(text) ~= "string" then
         return nil
       end
@@ -60,7 +62,7 @@ function M.new(deps)
       if type(v) == "table" then
         return v
       end
-      return nil
+      return empty
     end)
   end
 
@@ -78,7 +80,8 @@ function M.new(deps)
       mcc = call(modem, "mcc", cfg.bus),
       has_ip = call(netdev, "has_ip", cfg.ifname),
       has_ip6 = call(netdev, "has_ip6", cfg.ifname),
-      adjust = adjust(cfg.state_dir),
+      adjust = request(cfg.state_dir, "adjust.json", nil),
+      rearm = request(cfg.state_dir, "rearm.json", {}),
       enable_result = enable_result,
     }
     obs.has_ip4 = obs.has_ip

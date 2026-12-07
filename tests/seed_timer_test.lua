@@ -134,10 +134,4 @@ return {
     t.eq({ x.state.seed.iccid, since(x) }, { S2, x.now })
   end,
 
-  ["it never switches before the setup-profile rule is complete"] = function(t)
-    local x = sim()
-    t.eq(F.enables(F.steps(x, 60, { card = S, obs = DEAD })), {})
-    t.eq(x.state.seed.target, A)
-    t.eq(x.state.alerts.unmanaged, true, "today's behaviour until the rule is complete")
-  end,
 }

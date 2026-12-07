@@ -26,7 +26,8 @@ return {
 
   ["G4 alerts that is not a table becomes all false"] = function(t)
     local s = tick(F.state({ alerts = 7 }))
-    t.eq(s.alerts, { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false })
+    t.eq(s.alerts, { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
+      seed_stuck = false })
   end,
 
   ["G4 switch_times that is not a table becomes empty"] = function(t)

@@ -1,6 +1,6 @@
 -- Builds the adapters and the daemon from primitive dependencies. No logic beyond wiring.
 -- p: {run (exec.run), read_file, write_file, rename, remove, json (cjson.safe-like), now, date (os.date),
---     new_cursor (uci.cursor), sleep(seconds), warn(line), print(line)}
+--     new_cursor (uci.cursor), sleep(seconds), warn(line), print(line), create_file (io/plainfile.lua; rearm.lua)}
 
 local config = require("esim_autoswitch.config")
 local util = require("esim_autoswitch.util")

@@ -1,9 +1,9 @@
--- The admin page's backend: the three RPC methods, without the router's RPC plumbing (rpc/esim_autoswitch.lua).
+-- The admin page's backend: the RPC methods, without the router's RPC plumbing (rpc/esim_autoswitch.lua).
 -- Pure apart from the injected primitives; runs under Lua 5.1 and LuaJIT.
 -- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor). run is never
 --   called: get_status reads files only (the config, the state copies, the event log), so it never blocks nginx
 --   on the eSIM service or a shell command.
--- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) -> {ok = true} |
+-- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p) -> {ok = true} |
 --   {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
 --   layer rejects a null in the request, so the page never sends one back).
 -- The card's profile list and whether the service runs come from the daemon's live state copy (card.lua).
@@ -121,6 +121,11 @@ function M.set_usage(p, params)
     return fail({ "the correction could not be saved: " .. util.mask(tostring(werr)) })
   end
   return { ok = true }
+end
+
+-- Asks the daemon to rearm setup-profile recovery (rearm.lua): a request file, never the daemon's state.
+function M.rearm_seed(p)
+  return require("esim_autoswitch.rearm").request(p, app.adapters(p))
 end
 
 return M

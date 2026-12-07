@@ -10,9 +10,20 @@
 --   stock_cap or no_interface alert, a blown hourly fuse, the first tick ever, a gap since the previous tick of more
 --   than 3 ticks, or time going backwards. daemon.restarted drops it too. While it runs, state.seed.target names the
 --   first eligible profile (policy.pick_target), for the admin page. Sets ctx.seed_due when it has run for
---   outage_minutes (10 when that is 0: never at once).
+--   outage_minutes (10 when that is 0: never at once). Raises seed_stuck while the card is on a setup profile, no
+--   switch is pending and the latch is set.
+-- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
+--   timer is due, the latch is clear). latch(ctx, seed, target): one attempt per rearm, set before the switch
+--   starts, so it goes to flash in the switch's own save, before the enable. Only the owner clears it (rearm).
+-- rearm(ctx): applies a rearm request (obs.rearm = {at}, rearm.json): clears the latch and the timer, logs `rearm`
+--   and saves. Refused (logged with the reason) when the request is stale (more than 3 ticks from now either way),
+--   a switch is pending, or the latch is clear. Always emits rearm_done: the daemon deletes the file after a save.
+-- unsent(state) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no pending switch,
+--   and no latch set by that switch, so the attempt is not used up.
 
 local policy = require("esim_autoswitch.policy")
+local tick = require("esim_autoswitch.tick")
+local util = require("esim_autoswitch.util")
 
 local M = {}
 
@@ -63,6 +74,62 @@ function M.track(ctx)
     sd.target = policy.pick_target(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, iccid)
   end
   ctx.seed_due = sd.dead_since ~= nil and now - sd.dead_since >= M.minutes(ctx.cfg) * 60
+  if ctx.kind ~= "unknown" then
+    tick.alert(ctx, "seed_stuck", ctx.kind == "seed" and sd.recovery_used ~= nil and ctx.s.switch == nil
+      and not ctx.switching_at_start)
+  end
+end
+
+-- Whether the rule is on: switching enabled and leave_seed set.
+function M.on(cfg)
+  return cfg.enabled == true and cfg.leave_seed == true
+end
+
+function M.wants(ctx)
+  if M.on(ctx.cfg) and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil and ctx.seed_due then
+    return "seed"
+  end
+  return nil
+end
+
+function M.latch(ctx, from, to)
+  local sd = ctx.s.seed
+  sd.recovery_used = { seed = from, target = to, at = ctx.obs.now }
+  sd.iccid, sd.dead_since, sd.target = nil, nil, nil
+end
+
+function M.rearm(ctx)
+  local r = ctx.obs.rearm
+  if r == nil then
+    return
+  end
+  local s, now, window = ctx.s, ctx.obs.now, 3 * (ctx.cfg.tick_s or 30)
+  local why = nil
+  if type(r) ~= "table" or type(r.at) ~= "number" or math.abs(now - r.at) > window then
+    why = "stale"
+  elseif ctx.switching_at_start or s.switch ~= nil then
+    why = "switch"
+  elseif s.seed.recovery_used == nil then
+    why = "idle"
+  end
+  if why then
+    tick.log(ctx, "rearm", { refused = why })
+  else
+    s.seed.recovery_used, s.seed.iccid, s.seed.dead_since, s.seed.target = nil, nil, nil, nil
+    tick.log(ctx, "rearm", {})
+    tick.save(ctx)
+  end
+  tick.emit(ctx, { type = "rearm_done" })
+end
+
+function M.unsent(state)
+  local s = util.deep_copy(state)
+  local sw, used = s.switch, type(s.seed) == "table" and s.seed.recovery_used or nil
+  s.switch = nil
+  if type(sw) == "table" and type(used) == "table" and used.at == sw.started_at and used.target == sw.to then
+    s.seed.recovery_used = nil
+  end
+  return s
 end
 
 return M

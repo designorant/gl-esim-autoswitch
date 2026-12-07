@@ -3,7 +3,7 @@
 -- p.print, errors to p.warn (stderr).
 -- run, once (without --dry-run) and flush take the lock first: held by another process, they print
 -- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
--- status, log, discover and once --dry-run take no lock.
+-- status, log, discover, rearm and once --dry-run take no lock.
 -- status, once and log never print a full ICCID: status and once mask every line, log prints each event in plain
 -- words, masked (view.event, event_text.lua). discover prints full ICCIDs, because the config needs them.
 
@@ -24,6 +24,7 @@ M.USAGE = {
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",
+  "  rearm             let the service leave the setup profile again after its one attempt (leave_seed)",
 }
 
 local function usage(p, code)
@@ -160,6 +161,20 @@ function commands.log(p, a, args)
   for _, e in ipairs(events) do
     p.print(view.event(e, p.date, names))
   end
+  return 0
+end
+
+-- Leaves a rearm request for the running service (rearm.lua). Exit 1 when refused.
+function commands.rearm(p, a, args)
+  if args[1] ~= nil then
+    return usage(p, 2)
+  end
+  local res = require("esim_autoswitch.rearm").request(p, a)
+  if not res.ok then
+    p.warn("esim-autoswitchd: rearm: " .. table.concat(res.errors, "; "))
+    return 1
+  end
+  p.print("Rearm requested: the service applies it on its next check (see `esim-autoswitchd log`).")
   return 0
 end
 

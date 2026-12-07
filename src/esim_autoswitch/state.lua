@@ -5,13 +5,14 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
-M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface" }
+M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
 local ALERTS = M.ALERTS
 
 function M.new()
   return {
     version = 1, switch_times = {}, profiles = {}, unsaved_bytes = 0,
-    alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false },
+    alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
+      seed_stuck = false },
   }
 end
 

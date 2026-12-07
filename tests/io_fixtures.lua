@@ -204,8 +204,8 @@ function F.runner(replies)
   return run, calls
 end
 
--- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove and the table.
--- fail maps an operation name ("write", "rename") to true to make it fail.
+-- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, create_file and the
+-- table. fail maps an operation name ("write", "rename", "create") to true to make it fail.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
   local fs = { files = files }
@@ -228,6 +228,17 @@ function F.fs(files, fail)
   end
   function fs.remove(path)
     files[path] = nil
+  end
+  -- Exclusive create: fails with exists = true when the path is there.
+  function fs.create_file(path, data)
+    if files[path] ~= nil then
+      return false, path .. ": File exists", true
+    end
+    if fail.create then
+      return false, "create failed"
+    end
+    files[path] = data
+    return true
   end
   return fs
 end

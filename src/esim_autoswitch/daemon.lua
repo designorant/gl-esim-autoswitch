@@ -10,9 +10,10 @@
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
 -- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
--- not sent (failed save, dry run) state.switch is cleared, so the engine decides again on the next tick; the
--- switch time the engine recorded stays, so the hourly fuse also bounds these retries.
--- adjust_done removes adjust.json only after a flash save of this tick's state succeeded; with no save earlier in
+-- not sent (failed save, dry run) state.switch is cleared (with a setup-profile latch it set: seed.unsent), so the
+-- engine decides again on the next tick; the switch time the engine recorded stays, so the hourly fuse also bounds
+-- these retries.
+-- adjust_done (rearm_done) removes adjust.json (rearm.json) only after a flash save of this tick's state succeeded; with no save earlier in
 -- the tick the daemon saves first. The engine records the correction's id, so a file left by a failed save is not
 -- applied twice.
 -- The live copy also holds the card's profile list (card.lua): the last good eSIM reading and its time. Flash
@@ -23,6 +24,7 @@
 local engine = require("esim_autoswitch.engine")
 local reload = require("esim_autoswitch.reload")
 local card = require("esim_autoswitch.card")
+local seed = require("esim_autoswitch.seed")
 
 local M = {}
 
@@ -30,12 +32,16 @@ local unpack = unpack or table.unpack
 
 M.ERROR_EVERY = 600
 
+-- The request files an action deletes once the tick's state is on flash.
+local DONE = { adjust_done = "adjust", rearm_done = "rearm" }
+
 function M.paths(cfg)
   return {
     flash = cfg.state_dir .. "/state.json",
     live = cfg.run_dir .. "/state.json",
     events = cfg.state_dir .. "/events.log",
     adjust = cfg.state_dir .. "/adjust.json",
+    rearm = cfg.state_dir .. "/rearm.json",
     stop = cfg.run_dir .. "/stop",
   }
 end
@@ -147,13 +153,12 @@ function M.new(deps)
         if dry then
           emit(c, { at = now(), kind = "dry_run", iccid = a.iccid })
         end
-        c.state = shallow(c.state)
-        c.state.switch = nil
+        c.state = seed.unsent(c.state)
       end
-    elseif a.type == "adjust_done" and not dry then
+    elseif DONE[a.type] and not dry then
       persisted = persisted or persist(c)
       if persisted then
-        deps.remove(M.paths(c.cfg).adjust)
+        deps.remove(M.paths(c.cfg)[DONE[a.type]])
       end
     end
     return persisted

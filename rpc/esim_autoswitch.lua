@@ -6,7 +6,8 @@
     loads it inside nginx and applies the firmware's own access rule (rpc.access), as for every stock page: a
     logged-in admin session, or a request from the router itself. The logic is in esim_autoswitch.panel; this
     file only wires the router's real I/O into it. No method runs a shell command.
-    Methods: get_status {}, set_config {enabled, profiles}, set_usage {iccid, total_gb?, roaming_gb?}.
+    Methods: get_status {}, set_config {enabled, leave_seed?, profiles}, set_usage {iccid, total_gb?, roaming_gb?},
+    rearm_seed {}.
 --]]
 
 local M = {}
@@ -52,6 +53,7 @@ local function prims()
       error("esim_autoswitch: the page never runs a command")
     end,
     read_file = read_file, write_file = write_file, rename = os.rename, remove = os.remove,
+    create_file = require("esim_autoswitch.io.plainfile").create_file,
     json = require("cjson.safe"), now = os.time, date = os.date,
     new_cursor = function()
       return require("uci").cursor()
@@ -94,6 +96,10 @@ end
 
 M.set_usage = function(params)
   return call("set_usage", params)
+end
+
+M.rearm_seed = function(params)
+  return call("rearm_seed", params)
 end
 
 return M

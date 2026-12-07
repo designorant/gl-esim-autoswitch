@@ -2,7 +2,7 @@
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
 -- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
--- {type="adjust_done"} (delete adjust.json), {type="enable", iccid}. At most one save per tick, always before enable.
+-- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable.
 
 local dates = require("esim_autoswitch.dates")
 local usage = require("esim_autoswitch.usage")
@@ -199,6 +199,7 @@ function M.tick(cfg, prev, obs)
     tick.alert(ctx, "stock_cap", obs.stock_cap == true)
   end
   tick.alert(ctx, "no_interface", obs.bytes == nil)
+  seed.rearm(ctx)
   seed.track(ctx)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)

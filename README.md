@@ -33,16 +33,29 @@ names.
 
 ## Design mockup
 
-![Design mockup of the eSIM Auto Switch page in the GL.iNet admin panel](docs/mockup-desktop.png)
-
-<p>
-  <img src="docs/mockup-phone.png" alt="Design mockup of the page on a phone" width="260">
-  <img src="docs/mockup-edit.png" alt="Design mockup of the Edit dialog" width="560">
+<p align="center">
+  <img src="docs/mockup-desktop.png" alt="Design mockup of the eSIM Auto Switch page in the GL.iNet admin panel" width="100%">
 </p>
 
-These are design mockups of the admin page, not screenshots of working software. The carriers, plans, usage figures and
-dates are sample data: they show a router abroad, where the first profile has used up its roaming allowance and
-the daemon has moved to the next one. The page is being built to this design; real screenshots will replace the mockups.
+<table>
+  <tr>
+    <td width="38%" align="center" valign="top">
+      <img src="docs/mockup-phone.png" alt="Design mockup of the page on a phone" width="300">
+    </td>
+    <td align="center" valign="top">
+      <img src="docs/mockup-edit.png" alt="Design mockup of the Edit dialog" width="520">
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><sub>On a phone</sub></td>
+    <td align="center"><sub>Editing a profile</sub></td>
+  </tr>
+</table>
+
+These are design mockups of the admin page, not screenshots of working software. The carriers, plans, usage figures
+and dates are sample data: they show a router abroad, where the first profile has used up its roaming allowance and
+the daemon has moved to the next one. The page is being built to this design; real screenshots will replace the
+mockups.
 
 ## Features
 

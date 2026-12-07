@@ -6,7 +6,7 @@ local C = {}
 C.T0 = 1800000000 -- 2027-01-15 08:00:00 UTC
 C.FLASH, C.LIVE = "/etc/esim_autoswitch/state.json", "/tmp/esim_autoswitch/state.json"
 C.EVENTS, C.STOP = "/etc/esim_autoswitch/events.log", "/tmp/esim_autoswitch/stop"
-C.ADJUST = "/etc/esim_autoswitch/adjust.json"
+C.ADJUST, C.REARM = "/etc/esim_autoswitch/adjust.json", "/etc/esim_autoswitch/rearm.json"
 
 C.CARD = '{"code":200,"data":{"profile_list":['
   .. '{"iccid":"' .. F.SEED .. '","class":1,"state":0,"sp_name":"Seed"},'
@@ -45,7 +45,8 @@ function C.router(files, replies, o)
   local uci = o.uci == nil and C.UCI or o.uci
   local p = {
     run = run, read_file = fs.read_file, write_file = fs.write_file, rename = fs.rename, remove = fs.remove,
-    json = F.json, now = function() return C.T0 end,
+    sync_dir = fs.sync_dir, link = fs.link, mtime = fs.mtime, list = fs.list, json = F.json, now = function() return C.T0 end,
+    random_id = function() return "00ff00ff00ff00ff00ff00ff" end,
     date = function(fmt, t) return os.date("!" .. fmt, t) end,
     new_cursor = function()
       return { get_all = function() return uci or nil end, get = function() return nil end }

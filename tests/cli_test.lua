@@ -24,6 +24,20 @@ return {
     no_full_iccid(t, out)
   end,
 
+  ["status and log show the card's current name; the config name only without a fresh card list"] = function(t)
+    local list = { { iccid = F.A, class = 2, name = "Renamed", active = true } }
+    local ev = '{"at":' .. T0 .. ',"kind":"switch_done","from":"' .. F.B .. '","to":"' .. F.A .. '","seconds":3}\n'
+    local p, out = router({ [LIVE] = state({ card = list, card_at = T0 - 30 }), [EVENTS] = ev })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.ok(find(out, "^Renamed") and not find(out, "^Alpha"), table.concat(out, "\n"))
+    t.eq(cli.main({ "log" }, p), 0)
+    t.eq(out[#out], "2027-01-15 08:00:00  Switched from ...0022 to Renamed in 3 s.")
+    p, out = router({ [LIVE] = state({ card = list, card_at = T0 - 600 }) })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.ok(find(out, "^Alpha"), table.concat(out, "\n"))
+    no_full_iccid(t, out)
+  end,
+
   ["status falls back to the flash copy and never prints a full ICCID"] = function(t)
     local p, out = router({ [FLASH] = state({ active_iccid = F.D }) })
     t.eq(cli.main({ "status" }, p), 0)
@@ -53,8 +67,10 @@ return {
     t.eq(cli.main({ "discover" }, p), 0)
     t.ok(out[1]:find("^# Full ICCIDs"), out[1])
     local text = table.concat(out, "\n")
-    t.ok(not text:find(F.SEED), "the seed profile is left out")
-    t.eq(select(2, text:gsub("config profile", "")), 2)
+    t.ok(text:find("#\toption iccid '" .. F.SEED .. "'", 1, true), "the setup profile is listed commented out")
+    t.ok(text:find("# The card's Seed Profile (Seed): not managed unless you add it.", 1, true), text)
+    t.ok(not text:find("\n\toption iccid '" .. F.SEED, 1, true), "and never added as a live stanza")
+    t.eq(select(2, ("\n" .. text):gsub("\nconfig profile", "")), 2)
     local ia, ib = text:find("option iccid '" .. F.A .. "'"), text:find("option iccid '" .. F.B .. "'")
     t.ok(ia and ib and ia < ib, text)
     t.ok(text:find("option name 'Alpha'") and text:find("option name 'Betas x'"), text)
@@ -75,8 +91,8 @@ return {
     local p, out = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     t.eq(cli.main({ "log", "2" }, p), 0)
     t.eq(out, {
-      "2027-01-15 08:00:24  switch_start  from=...0011  reason=total  to=...0022",
-      "2027-01-15 08:00:25  switch_start  from=...0011  reason=total  to=...0022",
+      "2027-01-15 08:00:24  Switching from Alpha to ...0022: its data limit is reached.",
+      "2027-01-15 08:00:25  Switching from Alpha to ...0022: its data limit is reached.",
     })
     local p2, out2 = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     cli.main({ "log" }, p2)

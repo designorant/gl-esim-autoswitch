@@ -73,4 +73,23 @@ return {
     t.eq(nd.has_ip(nil), nil)
     t.eq(#calls, 0)
   end,
+
+  ["has_ip6 is true only for a global-scope IPv6 address"] = function(t)
+    local nd, calls = with_reply({ rc = 0,
+      out = "5: rmnet_mhi0    inet6 2a01:4f8::1/64 scope global dynamic noprefixroute \\       valid_lft 7000sec\n" })
+    t.eq(nd.has_ip6("rmnet_mhi0"), true)
+    t.eq(calls[1].cmd, "ip -6 -o addr show dev 'rmnet_mhi0'")
+    t.eq(with_reply({ rc = 0, out = "5: rmnet_mhi0    inet6 fe80::1/64 scope link \\       valid_lft forever\n" })
+      .has_ip6("rmnet_mhi0"), false, "link-local only")
+    t.eq(with_reply({ rc = 0, out = "" }).has_ip6("rmnet_mhi0"), false, "no address")
+    t.eq(with_reply({ rc = 0, out = INET }).has_ip6("rmnet_mhi0"), false, "IPv4 only")
+  end,
+
+  ["has_ip6 is nil when the device is missing, the command failed or the name is invalid"] = function(t)
+    t.eq(with_reply({ rc = 1, out = "" }).has_ip6("nosuch0"), nil)
+    t.eq(with_reply({ rc = 137, out = "" }).has_ip6("rmnet_mhi0"), nil)
+    local nd, calls = with_reply({ rc = 0, out = "" })
+    t.eq(nd.has_ip6(F.HOSTILE), nil)
+    t.eq(#calls, 0)
+  end,
 }

@@ -2,7 +2,8 @@
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
 -- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
--- {type="adjust_done"} (delete adjust.json), {type="enable", iccid}. At most one save per tick, always before enable.
+-- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable. A log action with
+-- with_enable (outage, switch_start) belongs to the enable: the daemon logs it after it sends that enable.
 
 local dates = require("esim_autoswitch.dates")
 local usage = require("esim_autoswitch.usage")
@@ -11,6 +12,11 @@ local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 local switching = require("esim_autoswitch.switching")
 local state = require("esim_autoswitch.state")
+local adjust = require("esim_autoswitch.adjust").apply
+local card = require("esim_autoswitch.card")
+local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
+local dispatch = require("esim_autoswitch.dispatch")
 
 local M = {}
 
@@ -19,12 +25,19 @@ local HOUR = 3600
 
 M.new_state = state.new
 
-local is_bytes = state.is_bytes
-
 local function clear_cooldown(s, iccid)
   local e = s.profiles[iccid]
   if e then
     e.cooldown_until = nil
+  end
+end
+
+-- Records the active profile's home MCC from the card reading (io/esim home_mcc) as its learned_mcc. No save of
+-- its own: it goes to flash with the next one.
+local function learn_home(ctx)
+  local mcc = ctx.obs.esim.home_mcc
+  if util.valid_mcc(mcc) then
+    tick.profile(ctx, ctx.card).learned_mcc = mcc
   end
 end
 
@@ -63,37 +76,10 @@ local function book(ctx)
       clear_cooldown(s, ctx.card) -- the owner chose it
     end
     s.active_iccid = ctx.card
+    learn_home(ctx)
   end
-  s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming)
-end
-
-local function valid_adjust(a)
-  return type(a) == "table" and (type(a.id) == "string" or type(a.id) == "number") and util.valid_iccid(a.iccid)
-    and is_bytes(a.total_bytes) and (a.roaming_bytes == nil or is_bytes(a.roaming_bytes))
-end
-
--- Rule 11: apply a usage correction once per id. A new one: log, the tick's one save, adjust_done (delete only after
--- the save); a save already emitted this tick (switch end, reset) comes before the log. Seen or invalid: adjust_done.
-local function adjust(ctx)
-  local a = ctx.obs.adjust
-  if a == nil then
-    return
-  end
-  if not valid_adjust(a) then
-    tick.log(ctx, "adjust", { error = "invalid" })
-  elseif a.id ~= ctx.s.last_adjust_id then
-    local e = tick.profile(ctx, a.iccid)
-    local total = math.floor(a.total_bytes)
-    local roaming = a.roaming_bytes ~= nil and math.floor(a.roaming_bytes) or (e.roaming or 0)
-    if roaming > total then
-      roaming = total
-    end
-    e.total, e.roaming = total, roaming
-    ctx.s.last_adjust_id = a.id
-    tick.log(ctx, "adjust", { id = a.id, iccid = a.iccid, total = total, roaming = roaming })
-    tick.save(ctx)
-  end
-  tick.emit(ctx, { type = "adjust_done" })
+  s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming,
+    s.active_iccid and s.profiles[s.active_iccid])
 end
 
 -- Rule 7. A config next_reset that differs from the one last seen (cfg_next_reset) replaces the stored date and its
@@ -188,24 +174,51 @@ local function track_outage(ctx)
   end
 end
 
+-- A profile not in the config (never added, or removed by set_config) keeps its usage in state, so adding it again
+-- shows that usage; what is tied to its config goes: its cooldown, and the outage timer while it is active. No save
+-- of its own. Skipped while the config is unreadable (config.unreadable: its empty profile list says nothing).
+local function forget(ctx)
+  if ctx.cfg.unreadable then
+    return
+  end
+  local s = ctx.s
+  for iccid, e in pairs(s.profiles) do
+    if e.cooldown_until ~= nil and not util.find_profile(ctx.cfg, iccid) then
+      e.cooldown_until = nil
+    end
+  end
+  if s.active_iccid ~= nil and not util.find_profile(ctx.cfg, s.active_iccid) then
+    s.outage_since, ctx.outage_fired = nil, false
+  end
+end
+
 function M.tick(cfg, prev, obs)
   if type(obs) ~= "table" or not finite(obs.now) then
     return prev, {}
   end
-  local s = state.normalize(prev)
-  local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
+  local active = util.esim_active(obs.esim)
+  local s, unsent = dispatch.resolve(state.normalize(prev), active) -- a prepared switch: the card decides
+  local ctx = tick.new(cfg, s, obs, active)
+  if unsent then
+    tick.log(ctx, unsent.kind, unsent)
+    tick.save(ctx)
+  end
   local switching_at_start = s.switch ~= nil
+  ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
-  -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), resets, adjust (so a
-  -- correction is final), signal, alerts, decide (never in a tick that began mid-switch, unless progress abandoned a
-  -- resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
-  -- not exist) are set before decide, which pauses outage failover while either is on.
+  -- Order: resolve a prepared switch (before anything reads it), clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
+  -- config), latch.settle, resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
+  -- mid-switch, unless progress abandoned a resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
+  -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
+  -- (seed.track) runs on every tick, after those alerts, and reads ctx.kind (card.kind of this tick's reading).
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
   if ctx.card and switching_at_start then
     switching.progress(ctx)
   end
+  forget(ctx) -- after progress: a failed switch to a removed target leaves no cooldown behind
+  latch.settle(ctx) -- a prepared latch with no switch pending: its enable was never sent
   resets(ctx)
   adjust(ctx)
   signal(ctx)
@@ -214,10 +227,14 @@ function M.tick(cfg, prev, obs)
     tick.alert(ctx, "stock_cap", obs.stock_cap == true)
   end
   tick.alert(ctx, "no_interface", obs.bytes == nil)
+  seed.rearm(ctx)
+  seed.track(ctx)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
   end
   flush(ctx)
+  s.network_mcc = util.valid_mcc(obs.mcc) and obs.mcc or nil -- the serving network, for status; no save of its own
+  s.network_reg = state.REGS[obs.reg] and obs.reg or nil -- its registration, for the countdown (countdown.lua)
   s.last_tick_at = obs.now
   return s, ctx.actions
 end

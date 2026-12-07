@@ -5,13 +5,17 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
-M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface" }
+-- The registration readings io/modem gives (state.network_reg keeps the last one).
+M.REGS = { home = true, roaming = true, none = true, limited = true }
+
+M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
 local ALERTS = M.ALERTS
 
 function M.new()
   return {
     version = 1, switch_times = {}, profiles = {}, unsaved_bytes = 0,
-    alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false },
+    alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
+      seed_stuck = false },
   }
 end
 
@@ -21,8 +25,51 @@ function M.is_bytes(n)
 end
 local is_bytes = M.is_bytes
 
+-- The setup-profile rule's state (seed.lua): {iccid, dead_since, since_mono, last_mono, last_tick, readings, target,
+-- episode, attempts, rearm_id, recovery_used = {seed, target, at, attempt_id, state}}. A timer without its ICCID is dropped,
+-- and the target goes with it. rearm_id: the last rearm request the daemon handled (util.valid_token), so a request
+-- file left by a failed unlink is never applied twice. A recovery_used that is anything but nil or false stays set
+-- (fails closed: no second automatic attempt); its odd fields are dropped, and a latch without a valid attempt_id
+-- (one saved before ids existed) gets "legacy". Its state is "prepared", "dispatching" (latch.lua) or absent
+-- (used): any other value is dropped, so the latch counts as used.
+local function seed_state(v)
+  v = type(v) == "table" and v or {}
+  local out = {}
+  if util.valid_iccid(v.iccid) and type(v.dead_since) == "number" then
+    out.iccid, out.dead_since = v.iccid, v.dead_since
+    out.target = util.valid_iccid(v.target) and v.target or nil
+    for _, k in ipairs({ "since_mono", "last_mono", "last_tick", "readings" }) do
+      out[k] = type(v[k]) == "number" and v[k] or nil
+    end
+  end
+  out.episode = util.valid_iccid(v.episode) and v.episode or nil
+  out.attempts = (type(v.attempts) == "number" and v.attempts >= 0 and v.attempts < 1e15) and v.attempts or nil
+  out.rearm_id = util.valid_token(v.rearm_id) and v.rearm_id or nil
+  local used = v.recovery_used
+  if used ~= nil and used ~= false then
+    used = type(used) == "table" and used or {}
+    out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
+      target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil,
+      attempt_id = util.valid_token(used.attempt_id) and used.attempt_id or "legacy",
+      state = (used.state == "prepared" or used.state == "dispatching") and used.state or nil }
+  end
+  return out
+end
+
+-- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
+-- cooldown_until, attempt, slot} with odd fields dropped. A prepared record keeps an undo table, even an empty one.
+local function undo_state(sw)
+  local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
+  sw.state = u and "prepared" or nil
+  sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
+    cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
+    attempt = util.valid_token(u.attempt) and u.attempt or nil,
+    slot = type(u.slot) == "number" and u.slot or nil } or nil
+end
+
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
--- entries that are not tables dropped.
+-- entries that are not tables dropped. A learned_mcc (the home MCC learned while the profile was active) that is
+-- not 3 digits is dropped.
 function M.normalize(state)
   local s = util.deep_copy(type(state) == "table" and state or {})
   s.version = s.version or 1
@@ -32,6 +79,9 @@ function M.normalize(state)
   local profiles = {}
   for iccid, e in pairs(type(s.profiles) == "table" and s.profiles or {}) do
     profiles[iccid] = type(e) == "table" and e or nil
+    if type(e) == "table" and not util.valid_mcc(e.learned_mcc) then
+      e.learned_mcc = nil
+    end
   end
   s.profiles = profiles
   local alerts = type(s.alerts) == "table" and s.alerts or {}
@@ -41,6 +91,12 @@ function M.normalize(state)
   end
   if type(s.unsaved_bytes) ~= "number" then
     s.unsaved_bytes = 0
+  end
+  if not util.valid_mcc(s.network_mcc) then
+    s.network_mcc = nil
+  end
+  if not M.REGS[s.network_reg] then
+    s.network_reg = nil
   end
   if type(s.last_tick_at) ~= "number" then
     s.last_tick_at = nil
@@ -54,7 +110,9 @@ function M.normalize(state)
     sw.roaming_bytes = is_bytes(sw.roaming_bytes) and sw.roaming_bytes or 0
     sw.unsampled = sw.unsampled == true or nil
     sw.resumed = sw.resumed == true or nil
+    undo_state(sw)
   end
+  s.seed = seed_state(s.seed)
   return s
 end
 

@@ -23,7 +23,8 @@ local function with(over, files)
     end
   end
   local deps = {
-    netdev = { bytes = counted("bytes", { rx = 10, tx = 20 }), has_ip = counted("has_ip", true) },
+    netdev = { bytes = counted("bytes", { rx = 10, tx = 20 }), has_ip = counted("has_ip", true),
+      has_ip6 = counted("has_ip6", false) },
     modem = { registration = counted("registration", "home"), mcc = counted("mcc", "234"),
       signal = counted("signal", { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } }) },
     esim = { status = counted("status", CARD) },
@@ -32,6 +33,7 @@ local function with(over, files)
     json = F.json,
     now = function() return T0 end,
     date = function(fmt, t) return fmt == "%Y-%m-%d" and t == T0 and "2027-01-15" or "wrong" end,
+    uptime = function() return 4321.5 end,
   }
   for k, v in pairs(over or {}) do
     deps[k] = v
@@ -47,12 +49,13 @@ return {
   ["all healthy: every field, slow readings on tick 0"] = function(t)
     local o, calls = with()
     t.eq(o.build(CFG, 0, "ok"), {
-      now = T0, today = "2027-01-15", clock_ok = true, bytes = { rx = 10, tx = 20 }, esim = CARD,
-      reg = "home", mcc = "234", has_ip = true, signal = { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } },
+      now = T0, today = "2027-01-15", clock_ok = true, bytes = { rx = 10, tx = 20 }, esim = CARD, mono = 4321.5, tick_no = 0,
+      reg = "home", mcc = "234", has_ip = true, has_ip4 = true, has_ip6 = false, signal = { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } },
       stock_cap = false, enable_result = "ok",
     })
     t.eq(calls.bytes_args, { "rmnet_mhi0" })
     t.eq(calls.has_ip_args, { "rmnet_mhi0" })
+    t.eq(calls.has_ip6_args, { "rmnet_mhi0" })
     t.eq(calls.registration_args, { "0001:01:00.0" })
     t.eq(calls.signal_args, { "0001:01:00.0" })
     t.eq(calls.stock_cap_args, { 1, "modem_0001_traffic_limit" })
@@ -94,7 +97,7 @@ return {
   ["missing adapters and a failing clock never raise"] = function(t)
     local o = observe.new({})
     local obs = o.build(CFG, 0)
-    t.eq(obs, {}, "nothing known")
+    t.eq(obs, { tick_no = 0 }, "nothing known but the tick number")
     o = with({ now = boom })
     obs = o.build(CFG, 0)
     t.eq(obs.now, nil)
@@ -181,5 +184,33 @@ return {
     t.eq(state.alerts.stock_cap, true)
     t.eq(state.profiles[F.A].signal, { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 }, at = T0 })
     t.ok(type(actions) == "table")
+  end,
+
+  ["parse_uptime: the first field of /proc/uptime, else nil"] = function(t)
+    t.eq(observe.parse_uptime("12345.67 54321.00\n"), 12345.67)
+    t.eq(observe.parse_uptime("12 34\n"), 12)
+    t.eq(observe.parse_uptime(""), nil)
+    t.eq(observe.parse_uptime("garbage here"), nil)
+    t.eq(observe.parse_uptime(nil), nil)
+  end,
+
+  ["an uptime that raises reads as no monotonic time"] = function(t)
+    t.eq(with({ uptime = boom }).build(CFG, 3).mono, nil)
+  end,
+
+  ["a rearm.json that does not decode reads as partial with its mtime; a decoded one as it is"] = function(t)
+    local REARM = "/etc/esim_autoswitch/rearm.json"
+    local seen = {}
+    local function mtime(path)
+      seen[#seen + 1] = path
+      return T0 - 1
+    end
+    t.eq(with({ mtime = mtime }, { [REARM] = "" }).build(CFG, 1).rearm, { partial = true, mtime = T0 - 1 })
+    t.eq(seen, { REARM })
+    t.eq(with({ mtime = mtime }, { [REARM] = '{"id":' }).build(CFG, 1).rearm.partial, true, "cut short")
+    t.eq(with({ mtime = boom }, { [REARM] = "" }).build(CFG, 1).rearm, { partial = true }, "no mtime")
+    t.eq(with({ mtime = mtime }, { [REARM] = '{"id":"r1","attempt_id":"a","at":5}' }).build(CFG, 1).rearm,
+      { id = "r1", attempt_id = "a", at = 5 })
+    t.eq(with({ mtime = mtime }).build(CFG, 1).rearm, nil, "no file")
   end,
 }

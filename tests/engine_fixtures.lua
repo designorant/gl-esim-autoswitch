@@ -1,6 +1,7 @@
 -- Builders shared by the engine suites. Not a suite itself (the runner loads tests/*_test.lua only).
 
 local engine = require("esim_autoswitch.engine")
+local dispatch = require("esim_autoswitch.dispatch")
 
 local F = {}
 
@@ -56,7 +57,7 @@ end
 
 function F.obs(over)
   return F.merge({ now = F.T0, today = F.TODAY, clock_ok = true, bytes = { rx = 0, tx = 0 }, esim = F.esim(F.A),
-    reg = "home", has_ip = true, data_ok = true }, over)
+    reg = "home", has_ip = true, has_ip4 = true, has_ip6 = false, data_ok = true }, over)
 end
 
 -- A running state: A active at home, counter baseline 0, saved at T0.
@@ -65,22 +66,32 @@ function F.state(over)
     roaming = false, last_save_at = F.T0 }), over)
 end
 
--- A simulator: time starts at T0 and the rx counter at 0. sim.all collects every action.
+-- A simulator: time starts at T0, the monotonic clock at 1000, the tick number at 0 and the rx counter at 0.
+-- sim.all collects every action.
 function F.sim(cfg, state)
-  return { cfg = cfg or F.cfg(), state = state or F.state(), now = F.T0, rx = 0, all = {} }
+  return { cfg = cfg or F.cfg(), state = state or F.state(), now = F.T0, mono = 1000, tick_no = 0, rx = 0, all = {} }
 end
 
--- One tick: o.dt seconds later (default 30), o.add more bytes, o.card active (default A), o.obs overrides.
+-- One tick: o.dt seconds later (default 30) on the wall clock, o.mono_dt on the monotonic clock (default o.dt),
+-- the next tick number, o.add more bytes, o.card active (default A), o.obs overrides (mono, tick_no included).
+-- Every enable counts as sent, as the daemon sends it (dispatch.sent): the switch record is no longer prepared and
+-- a setup-profile latch it carries becomes used.
 function F.step(sim, o)
   o = o or {}
   sim.now = sim.now + (o.dt or 30)
+  sim.mono = sim.mono + (o.mono_dt or o.dt or 30)
+  sim.tick_no = sim.tick_no + 1
   sim.rx = sim.rx + (o.add or 0)
-  local ob = F.merge(F.obs({ now = sim.now, bytes = { rx = sim.rx, tx = 0 }, esim = F.esim(o.card or F.A) }), o.obs)
+  local ob = F.merge(F.obs({ now = sim.now, mono = sim.mono, tick_no = sim.tick_no, bytes = { rx = sim.rx, tx = 0 },
+    esim = F.esim(o.card or F.A) }), o.obs)
   local s, actions = engine.tick(sim.cfg, sim.state, ob)
-  sim.state = s
   for _, a in ipairs(actions) do
     sim.all[#sim.all + 1] = a
+    if a.type == "enable" then
+      s = dispatch.sent(s, a.seed_attempt)
+    end
   end
+  sim.state = s
   return actions
 end
 

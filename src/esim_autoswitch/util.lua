@@ -24,6 +24,25 @@ function M.mask(s)
   end))
 end
 
+-- A name for display (the page, an event's label): every run of 12 or more digits (an ICCID used as a nickname)
+-- becomes "…" (U+2026) and its last 4 digits. Non-strings are returned as they are.
+function M.display_name(s)
+  if type(s) ~= "string" then
+    return s
+  end
+  return (s:gsub("%d+", function(d)
+    if #d >= 12 then
+      return "\226\128\166" .. d:sub(-4)
+    end
+    return nil
+  end))
+end
+
+-- A mobile country code: exactly 3 decimal digits, as a string ("234").
+function M.valid_mcc(s)
+  return type(s) == "string" and s:match("^%d%d%d$") ~= nil
+end
+
 -- 18-22 decimal digits, compared as a string.
 function M.valid_iccid(s)
   return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22
@@ -32,6 +51,12 @@ end
 -- A Linux interface name: 1-15 of [A-Za-z0-9._-], not "." or "..". Safe in a path and a shell word.
 function M.valid_ifname(s)
   return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
+end
+
+-- A setup-profile attempt id or a rearm request id (seed.lua, rearm.lua): 1-40 of [A-Za-z0-9._-], starting with a
+-- letter or digit (never read as an option). Safe in a file name and a shell word.
+function M.valid_token(s)
+  return type(s) == "string" and #s <= 40 and s:match("^[A-Za-z0-9][A-Za-z0-9._%-]*$") ~= nil
 end
 
 -- A dotted-quad IPv4 literal: four parts 0-255, no leading zeros (some parsers read 010 as octal). Safe in a
@@ -84,14 +109,15 @@ local function key_count(t)
   return n
 end
 
--- The active ICCID when the reading is valid, else nil. Valid: profiles is a plain list (keys exactly 1..n, so no
--- row hides behind a gap; `#` is not used, it is unspecified on a table with holes); every row is a table with a
--- well-formed, unique ICCID; esim.active is one of them; no other row carries active=true.
-function M.esim_active(esim)
-  if type(esim) ~= "table" or type(esim.profiles) ~= "table" or not M.valid_iccid(esim.active) then
+-- The active rows of a valid reading, in list order, or nil when the reading is not valid. Valid: profiles is a
+-- plain list (keys exactly 1..n, so no row hides behind a gap; `#` is not used, it is unspecified on a table with
+-- holes); every row is a table with a well-formed, unique ICCID; esim.active, when set, is one of them. A row is
+-- active when it is esim.active or carries active=true.
+function M.active_rows(esim)
+  if type(esim) ~= "table" or type(esim.profiles) ~= "table" or (esim.active ~= nil and not M.valid_iccid(esim.active)) then
     return nil
   end
-  local seen, found = {}, false
+  local seen, found, active = {}, esim.active == nil, {}
   for i = 1, key_count(esim.profiles) do
     local row = esim.profiles[i]
     if type(row) ~= "table" or not M.valid_iccid(row.iccid) or seen[row.iccid] then
@@ -100,11 +126,18 @@ function M.esim_active(esim)
     seen[row.iccid] = true
     if row.iccid == esim.active then
       found = true
-    elseif row.active == true then
-      return nil
+    end
+    if row.iccid == esim.active or row.active == true then
+      active[#active + 1] = row
     end
   end
-  if not found then
+  return found and active or nil
+end
+
+-- The active ICCID when the reading is valid (active_rows), esim.active is set and no other row is active, else nil.
+function M.esim_active(esim)
+  local rows = type(esim) == "table" and esim.active ~= nil and M.active_rows(esim) or nil
+  if rows == nil or #rows ~= 1 then
     return nil
   end
   return esim.active

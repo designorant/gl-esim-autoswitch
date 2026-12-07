@@ -51,8 +51,99 @@ return {
     t.eq(reg("ERROR", "+C5GREG: 0,0"), nil, "LTE error reply")
   end,
 
+  -- Ruling H3 flips F9's "limited" for 4 and for codes the manual does not list to nil (unknown), and the
+  -- "unknown LTE and not-registered 5G" pair from limited to nil: only C5GREG's documented 8 is limited.
+  ["registration: an unknown or undocumented stat is unknown (nil), never none or limited"] = function(t)
+    t.eq(modem.parse_reg("0,4"), nil, "4 unknown")
+    t.eq(modem.parse_reg("0,8", "C5GREG"), "limited", "5G emergency only")
+    t.eq(modem.parse_reg("0,99"), nil, "a value the list does not know")
+    t.eq(modem.parse_reg("0,"), nil, "malformed")
+    t.eq(modem.parse_reg("0,0"), "none")
+    t.eq(modem.parse_reg("0,3"), "none", "denied")
+    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,0"), nil, "unknown LTE and not-registered 5G: unknown")
+  end,
+
+  -- Quectel RG520N/RM5x0N AT manual V1.1, 5.4 (+CEREG <stat>) and 5.5 (+C5GREG <stat>).
+  ["registration: each query maps only the codes its manual table lists"] = function(t)
+    local want = { [0] = "none", [1] = "home", [2] = "none", [3] = "none", [5] = "roaming" }
+    for stat = 0, 12 do
+      t.eq(modem.parse_reg("0," .. stat, "CEREG"), want[stat], "CEREG " .. stat)
+      t.eq(modem.parse_reg("0," .. stat, "C5GREG"), stat == 8 and "limited" or want[stat], "C5GREG " .. stat)
+    end
+    t.eq(modem.parse_reg("0,8"), nil, "CEREG lists no 8: unknown")
+    t.eq(reg("+CEREG: 0,8", "+C5GREG: 0,0"), nil, "an LTE 8 is undocumented: unknown")
+    t.eq(reg("+CEREG: 0,0", "+C5GREG: 0,4"), nil, "a 5G 4 is unknown")
+  end,
+
+  ["registration: an undocumented code beside not registered never starts a managed outage"] = function(t)
+    local policy = require("esim_autoswitch.policy")
+    for _, pair in ipairs({ { "+CEREG: 2,999", "+C5GREG: 2,0" }, { "+CEREG: 2,4", "+C5GREG: 2,0" } }) do
+      local r = reg(pair[1], pair[2])
+      t.eq(r, nil, pair[1])
+      t.eq(policy.service({ probe = false }, { reg = r, has_ip = true }), nil, "IPv4 kept, probing off")
+      t.eq((policy.outage({}, { outage_minutes = 1 }, { now = 100, reg = r, has_ip = true })), nil)
+    end
+  end,
+
   ["registration: extended n=2 replies still read the stat"] = function(t)
     t.eq(reg('+CEREG: 2,5,"1A2B","01234567",7', nil), "roaming")
+  end,
+
+  ["registration: only a complete stat token, ended by a comma or the line's end, counts"] = function(t)
+    t.eq(modem.parse_reg("2,3garbage"), nil)
+    t.eq(modem.parse_reg("2,0garbage"), nil)
+    t.eq(modem.parse_reg("2,0.5"), nil)
+    t.eq(modem.parse_reg("2,1x,\"1A2B\""), nil)
+    t.eq(modem.parse_reg("2x,0"), nil)
+    t.eq(modem.parse_reg("2,0 "), "none", "trailing space")
+    t.eq(modem.parse_reg("2,1,\"1A2B\""), "home")
+    t.eq(modem.parse_reg("2 , 5"), "roaming")
+    t.eq(reg("+CEREG: 2,0garbage", "+C5GREG: 2,0"), nil, "a malformed reply beside a valid one is unknown")
+  end,
+
+  ["registration: a command killed by its timeout is discarded, whatever it printed"] = function(t)
+    local m = with({ cereg = { rc = 137, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil)
+    m = with({ cereg = { rc = nil, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil, "no exit code: the shell did not finish")
+    -- Ruling H2 flips these two from "none" to nil: only exit 0 with the final OK line is a completed reply.
+    m = with({ cereg = { rc = 1, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil, "exit 1 is not a completed command")
+    m = with({ cereg = { rc = 255, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil, "exit 255 is not a completed command")
+  end,
+
+  -- gl_modem prints the modem's final "OK" after a complete reply and exits 0 (router-answers.txt Q1, Q5, Q10).
+  ["registration counts only a completed command: exit 0 and the modem's final OK line"] = function(t)
+    local function cereg(r)
+      return with({ cereg = r, c5greg = reply("+C5GREG: 2,0") }).registration(BUS)
+    end
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n\nOK\n" }), "none", "complete")
+    t.eq(cereg({ rc = 0, out = "\r\n+CEREG: 2,0\r\n\r\nOK\r\n" }), "none", "complete, CRLF")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n" }), nil, "exit 0 without OK: cut short")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0,\n\nOK\n" }), nil, "a dangling comma")
+    t.eq(cereg({ rc = 1, out = "\n+CEREG: 2,0,\n" }), nil, "a dangling comma, exit 1")
+    t.eq(cereg({ rc = 1, out = "\n+CEREG: 2,0\n\nOK\n" }), nil, "OK but exit 1")
+    t.eq(cereg({ rc = 143, out = "\n+CEREG: 2,0\n\nOK\n" }), nil, "terminated (143)")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n\nERROR\n" }), nil, "final ERROR")
+    t.eq(cereg({ rc = 0, out = "\nOK\n+CEREG: 2,0\n" }), nil, "OK before the payload is not its final line")
+    t.eq(modem.parse_reg("2,0,"), nil, "a dangling comma alone")
+    t.eq(modem.parse_reg('2,1,"1A2B",,11'), "home", "an empty field inside the line is kept")
+  end,
+
+  ["mcc and signal also need a completed command"] = function(t)
+    t.eq(with({ qnwinfo = { rc = 0, out = '\n+QNWINFO: "FDD LTE","23415","LTE BAND 1",223\n' } }).mcc(BUS), nil)
+    t.eq(with({ qnwinfo = { rc = 1, out = '\n+QNWINFO: "FDD LTE","23415","LTE BAND 1",223\n\nOK\n' } }).mcc(BUS), nil)
+    t.eq(with({ qcsq = { rc = 143, out = '\n+QCSQ: "LTE",-80,-109,2,-10\n\nOK\n' } }).signal(BUS), nil)
+  end,
+
+  ["registration: limited on either, with neither registered, is limited; one unanswered is unknown"] = function(t)
+    t.eq(reg("+CEREG: 0,0", "+C5GREG: 0,8"), "limited", "LTE not registered, 5G emergency only")
+    -- Ruling H3 flips this pair from limited to nil: 4 is unknown on both queries.
+    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,4"), nil)
+    t.eq(reg("+CEREG: 0,1", "+C5GREG: 0,8"), "home")
+    t.eq(reg(nil, "+C5GREG: 0,8"), nil)
+    t.eq(reg("+CEREG: 0,0", "+C5GREG: 0,2"), "none")
   end,
 
   ["registration is nil when neither answers"] = function(t)

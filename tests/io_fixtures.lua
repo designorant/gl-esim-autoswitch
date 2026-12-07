@@ -204,11 +204,12 @@ function F.runner(replies)
   return run, calls
 end
 
--- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove and the table.
--- fail maps an operation name ("write", "rename") to true to make it fail.
+-- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, link, mtime,
+-- list, sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
+-- fail. fs.log lists the writes, renames, links, removes and directory syncs in order. fs.mtimes: path -> epoch.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
-  local fs = { files = files }
+  local fs = { files = files, log = {}, mtimes = {} }
   function fs.read_file(path)
     return files[path]
   end
@@ -216,6 +217,7 @@ function F.fs(files, fail)
     if fail.write then
       return false, "write failed"
     end
+    fs.log[#fs.log + 1] = "write:" .. path
     files[path] = data
     return true
   end
@@ -224,10 +226,51 @@ function F.fs(files, fail)
       return false, "rename failed"
     end
     files[b], files[a] = files[a], nil
+    fs.log[#fs.log + 1] = "rename:" .. b
+    return true
+  end
+  function fs.sync_dir(dir)
+    fs.log[#fs.log + 1] = "sync_dir:" .. dir
+    if fail.sync_dir then
+      return false, "I/O error"
+    end
     return true
   end
   function fs.remove(path)
+    if files[path] ~= nil then
+      fs.log[#fs.log + 1] = "remove:" .. path
+    end
     files[path] = nil
+  end
+  -- A hard link: fails with exists = true when dst is there.
+  function fs.link(src, dst)
+    if files[dst] ~= nil then
+      return false, dst .. ": File exists", true
+    end
+    if fail.link or files[src] == nil then
+      return false, "link failed"
+    end
+    files[dst] = files[src]
+    fs.log[#fs.log + 1] = "link:" .. dst
+    return true
+  end
+  function fs.mtime(path)
+    return fs.mtimes[path]
+  end
+  -- The names of the files directly in dir; fail.list makes it fail.
+  function fs.list(dir)
+    if fail.list then
+      return nil, "cannot open " .. dir
+    end
+    local names = {}
+    for path in pairs(files) do
+      local name = path:sub(1, #dir + 1) == dir .. "/" and path:sub(#dir + 2) or nil
+      if name and not name:find("/") then
+        names[#names + 1] = name
+      end
+    end
+    table.sort(names)
+    return names
   end
   return fs
 end

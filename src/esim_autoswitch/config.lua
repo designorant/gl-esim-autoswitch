@@ -1,5 +1,6 @@
 -- Validates the UCI config (spec "Config (UCI)" and rule 15). Pure: reads only its argument.
--- unreadable() -> cfg   the config to run on when none could be read: the defaults, switching off.
+-- unreadable() -> cfg   the config to run on when none could be read: the defaults, switching off, unreadable =
+--                        true (the engine then forgets nothing about profiles missing from it).
 -- validate(raw) -> cfg, errors. raw = {main = {...}, profiles = {{...}, ...}}, every value a string or missing.
 -- An empty string counts as missing. A bad value falls back as documented below and adds an error naming the option.
 -- Error messages never hold a run of 12 or more digits (util.mask): they reach the event log and the CLI.
@@ -56,23 +57,20 @@ local function validate_main(main, errors)
   end
   local cfg = {}
 
-  local enabled = get(main, "enabled")
-  cfg.enabled = true
-  if enabled ~= nil then
-    cfg.enabled = parse_bool(enabled)
-    if cfg.enabled == nil then
-      cfg.enabled = false
-      err("enabled", enabled, "is not 0 or 1; switching disabled")
-    end
-  end
-
-  local probe = get(main, "probe")
-  cfg.probe = true
-  if probe ~= nil then
-    cfg.probe = parse_bool(probe)
-    if cfg.probe == nil then
-      cfg.probe = true
-      err("probe", probe, "is not 0 or 1; using 1")
+  -- {option, default, value on garbage, error text}.
+  for _, spec in ipairs({
+    { "enabled", true, false, "is not 0 or 1; switching disabled" },
+    { "probe", true, true, "is not 0 or 1; using 1" },
+    { "leave_seed", false, false, "is not 0 or 1; using 0" }, -- opt-in: leave an unconfigured setup profile
+  }) do
+    local key, raw = spec[1], get(main, spec[1])
+    cfg[key] = spec[2]
+    if raw ~= nil then
+      cfg[key] = parse_bool(raw)
+      if cfg[key] == nil then
+        cfg[key] = spec[3]
+        err(key, raw, spec[4])
+      end
     end
   end
 
@@ -163,13 +161,15 @@ local function validate_profile(rp, where, errors)
   end
   if total and roaming and roaming > total then
     roaming = total
-    err("roaming_gb", roaming_gb, "is above total_gb; clamped to " .. show(total_gb))
+    -- Worded for both readers: the daemon caps roaming at the total; the admin page refuses the save.
+    err("roaming_gb", roaming_gb,
+      "is above total_gb " .. show(total_gb) .. ": a roaming cap cannot be more than the total")
   end
   p.total_bytes, p.roaming_bytes = total, roaming
 
   local mcc = get(rp, "home_mcc")
   if mcc ~= nil then
-    if type(mcc) == "string" and mcc:match("^%d%d%d$") then
+    if util.valid_mcc(mcc) then
       p.home_mcc = mcc
     else
       err("home_mcc", mcc, "is not a 3-digit MCC; ignored")
@@ -227,7 +227,7 @@ end
 
 function M.unreadable()
   local cfg = M.validate({})
-  cfg.enabled = false
+  cfg.enabled, cfg.unreadable = false, true
   return cfg
 end
 

@@ -3,13 +3,16 @@
 -- p.print, errors to p.warn (stderr).
 -- run, once (without --dry-run) and flush take the lock first: held by another process, they print
 -- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
--- status, log, discover and once --dry-run take no lock.
--- status, once and log never print a full ICCID: status and once mask every line, log masks each text field
--- (view.event) and leaves numbers, such as byte counts, alone. discover prints full ICCIDs, because the config needs them.
+-- status, log, discover, rearm, version and once --dry-run take no lock.
+-- status, once and log never print a full ICCID: status and once mask every line, log prints each event in plain
+-- words, masked (view.event, event_text.lua). discover prints full ICCIDs, because the config needs them.
 
 local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local view = require("esim_autoswitch.view")
+local card = require("esim_autoswitch.card")
+local dispatch = require("esim_autoswitch.dispatch")
+local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
 
@@ -23,6 +26,9 @@ M.USAGE = {
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",
+  "  rearm             let the service leave the Seed Profile again after its one attempt (leave_seed)",
+  "  rearm --attempt <id>  the same, only for that attempt (get_status's seed.attempt_id); prints one JSON line",
+  "  version           the installed version",
 }
 
 local function usage(p, code)
@@ -84,7 +90,8 @@ function commands.once(p, a, args)
   return 0
 end
 
--- Copies the live state to flash when its saved_at is the greater (or flash has none). Exit 1 on a write error.
+-- Copies the live state to flash when dispatch.newer says so: a greater saved_at (or no flash), or the same and
+-- further along (a sent switch over a prepared one). Exit 1 on a write error.
 function commands.flush(p, a, args)
   if args[1] ~= nil then
     return usage(p, 2)
@@ -95,10 +102,10 @@ function commands.flush(p, a, args)
   end
   local paths = daemon.paths(app.config(a))
   local live, flash = a.store.load({ paths.live }), a.store.load({ paths.flash })
-  if live == nil or (flash ~= nil and flash.saved_at >= live.saved_at) then
+  if not dispatch.newer(live, flash) then
     return 0
   end
-  local ok, err = a.store.save(paths.flash, live)
+  local ok, err = a.store.save(paths.flash, card.strip(live)) -- the card list stays in the live copy
   if not ok then
     p.warn("esim-autoswitchd: flush: " .. tostring(err))
     return 1
@@ -113,7 +120,20 @@ function commands.status(p, a, args)
   local cfg, errors, unreadable = app.config(a)
   local paths = daemon.paths(cfg)
   local state = a.store.load({ paths.live, paths.flash })
-  masked(p, view.status(cfg, state, p.now(), p.date, unreadable))
+  local live = a.store.load({ paths.live })
+  local list = card.known(live, p.now(), cfg.tick_s)
+  local names = card.namer(cfg, list)
+  state = state and card.strip(state)
+  if state and not card.running(live, p.now(), cfg.tick_s) then
+    state.network_mcc, state.network_reg = nil, nil -- a stopped daemon's last network is stale
+  end
+  local lines = view.status(cfg, state, p.now(), p.date, unreadable, names)
+  local kind, row = card.kind(cfg, list and { profiles = list } or nil)
+  if kind == "seed" then
+    lines[#lines + 1] = view.seed_line(cfg, state, row.name, p.date, names, p.now(),
+      observe.parse_uptime(p.read_file("/proc/uptime")), list)
+  end
+  masked(p, lines)
   for _, e in ipairs(errors) do
     p.print(view.mask("Config error: " .. e))
   end
@@ -144,13 +164,43 @@ function commands.log(p, a, args)
     n = tonumber(args[1])
   end
   local cfg = app.config(a)
-  local events = a.new_eventlog(daemon.paths(cfg).events).tail(n)
+  local paths = daemon.paths(cfg)
+  local names = card.namer(cfg, card.known(a.store.load({ paths.live }), p.now(), cfg.tick_s))
+  local events = a.new_eventlog(paths.events).tail(n)
   if #events == 0 then
     p.print("No events yet.")
   end
   for _, e in ipairs(events) do
-    p.print(view.event(e, p.date))
+    p.print(view.event(e, p.date, names))
   end
+  return 0
+end
+
+-- Leaves a rearm request for the running service (rearm.lua). Exit 1 when refused. With --attempt <id> (the admin
+-- page runs this) the answer is one JSON line, {ok} or {ok, errors}, on stdout.
+function commands.rearm(p, a, args)
+  local machine = args[1] == "--attempt"
+  if (args[1] ~= nil and not (machine and args[2] ~= nil)) or args[3] ~= nil then
+    return usage(p, 2)
+  end
+  local res = require("esim_autoswitch.rearm").request(p, a, args[2])
+  if machine then
+    p.print(p.json.encode(res) or '{"ok":false,"errors":["the answer could not be encoded"]}')
+    return res.ok and 0 or 1
+  end
+  if not res.ok then
+    p.warn("esim-autoswitchd: rearm: " .. table.concat(res.errors, "; "))
+    return 1
+  end
+  p.print("Rearm requested: the service applies it on its next check (see `esim-autoswitchd log`).")
+  return 0
+end
+
+function commands.version(p, _, args)
+  if args[1] ~= nil then
+    return usage(p, 2)
+  end
+  p.print("esim-autoswitchd " .. require("esim_autoswitch.version"))
   return 0
 end
 

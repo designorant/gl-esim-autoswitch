@@ -1,9 +1,12 @@
 -- Modem readings over AT: registration (spec rule 5, 8), serving MCC (rule 8) and signal (Decisions: signal).
 -- Every command goes through `gl_modem -B <bus> AT '<command>'`. The reply is lines; the payload line starts with
--- the command's "+XXX:" prefix. A reply without that line yields nil. The exit code is not used: the payload line
--- is the evidence (gl_modem's exit codes are unverified).
+-- the command's "+XXX:" prefix. A reply counts only when the command completed: exit 0 and the modem's final "OK"
+-- as the last non-blank line (gl_modem prints it after a good reply and exits 0, as measured on the router). Any
+-- other exit (1, 137 from the timeout's SIGKILL, 143, none), a missing OK or a final ERROR is nil: the output may
+-- be cut short. A completed reply without the payload line is nil too.
 -- M.new({run}) -> {registration, mcc, signal}; each takes the modem bus (cfg.bus), which must match ^[%x:.]+$.
---   registration(bus) -> "home" | "roaming" | "none" | nil   none needs both CEREG and C5GREG answered
+--   registration(bus) -> "home" | "roaming" | "none" | "limited" | nil   none and limited need both CEREG and
+--                        C5GREG answered
 --   mcc(bus)          -> "234" | nil
 --   signal(bus)       -> {rat = <string>, rsrp = <number|nil>, raw = {<number>...}} | nil
 
@@ -31,29 +34,48 @@ function M.payload(out, prefix)
   return nil
 end
 
--- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming, any other number none. nil without a numeric stat.
-function M.parse_reg(payload)
-  local stat = payload and tonumber(payload:match("^%d+%s*,%s*(%d+)"))
-  if stat == nil then
+-- "+CEREG: <n>,<stat>[,...]" and "+C5GREG: <n>,<stat>[,...]". Only the codes in the module's own <stat> tables
+-- count: Quectel RG520N&RG525F&RG5x0F&RM5x0N Series AT Commands Manual V1.1, 5.4 AT+CEREG (p. 80) and 5.5
+-- AT+C5GREG (p. 82):
+--   both:   0 not registered, not searching; 1 home; 2 not registered, searching; 3 denied; 4 unknown; 5 roaming
+--   C5GREG: 8 registered for emergency services only
+-- So 1 is home, 5 roaming, 0/2/3 none, C5GREG's 8 limited (never none: the setup-profile rule, seed.dead, reads it
+-- as unknown, while the outage rule, policy.service, counts it as out). 4 ("unknown") and every code the table does
+-- not list are nil: unknown, so they never advance a timer. A reply without a numeric stat is nil. Both fields must
+-- be whole numeric tokens, the stat ended by a comma or the line's end ("2,3garbage" is nil); a line that ends in
+-- a comma ("2,0,") is nil.
+local STAT = {
+  CEREG = { [0] = "none", [1] = "home", [2] = "none", [3] = "none", [5] = "roaming" },
+  C5GREG = { [0] = "none", [1] = "home", [2] = "none", [3] = "none", [5] = "roaming", [8] = "limited" },
+}
+
+local function stat_of(payload)
+  if type(payload) ~= "string" then
     return nil
   end
-  if stat == 1 then
-    return "home"
-  elseif stat == 5 then
-    return "roaming"
+  local stat, rest = payload:match("^%d+%s*,%s*(%d+)(.*)$")
+  if stat == nil or not (rest:match("^%s*$") or rest:match("^%s*,")) or payload:match(",%s*$") then
+    return nil
   end
-  return "none"
+  return tonumber(stat)
 end
 
--- Roaming if either says roaming, else home if either says home, else none only when both answered (each "none").
--- One unanswered query and one "none" is nil (unknown): a silent radio must not read as an outage.
+-- parse_reg(payload, query) -> "home" | "roaming" | "none" | "limited" | nil. query: "CEREG" (default) or "C5GREG".
+function M.parse_reg(payload, query)
+  local stat = stat_of(payload)
+  return stat ~= nil and STAT[query or "CEREG"][stat] or nil
+end
+
+-- Roaming if either says roaming, else home if either says home; else, only when both answered, none when both say
+-- none and limited when either says limited. One unanswered or unknown query is nil (unknown): a silent radio must
+-- not read as an outage.
 function M.combine_reg(a, b)
   if a == "roaming" or b == "roaming" then
     return "roaming"
   elseif a == "home" or b == "home" then
     return "home"
   elseif a ~= nil and b ~= nil then
-    return "none"
+    return (a == "none" and b == "none") and "none" or "limited"
   end
   return nil
 end
@@ -94,22 +116,40 @@ function M.parse_signal(payload)
   return { rat = rat, rsrp = rsrp, raw = raw }
 end
 
+-- Whether a run {rc, out} is a completed AT command: exit 0 and "OK" as the last non-blank line.
+function M.completed(r)
+  if type(r) ~= "table" or r.rc ~= 0 or type(r.out) ~= "string" then
+    return false
+  end
+  local last = nil
+  for line in r.out:gmatch("[^\n]+") do
+    local l = (line:gsub("%s+$", ""))
+    if l ~= "" then
+      last = l
+    end
+  end
+  return last == "OK"
+end
+
 function M.new(deps)
   local run = deps.run
   local obj = {}
 
-  -- The payload of one AT command, or nil.
+  -- The payload of one completed AT command, or nil.
   local function at(bus, command, prefix)
     if not valid_bus(bus) then
       return nil
     end
     local r = run("gl_modem -B " .. exec.shquote(bus) .. " AT " .. exec.shquote(command), AT_TIMEOUT_S)
-    return type(r) == "table" and M.payload(r.out, prefix) or nil
+    if not M.completed(r) then
+      return nil
+    end
+    return M.payload(r.out, prefix)
   end
 
   function obj.registration(bus)
-    local lte = M.parse_reg(at(bus, "AT+CEREG?", "+CEREG:"))
-    local nr = M.parse_reg(at(bus, "AT+C5GREG?", "+C5GREG:"))
+    local lte = M.parse_reg(at(bus, "AT+CEREG?", "+CEREG:"), "CEREG")
+    local nr = M.parse_reg(at(bus, "AT+C5GREG?", "+C5GREG:"), "C5GREG")
     return M.combine_reg(lte, nr)
   end
 

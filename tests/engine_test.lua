@@ -81,11 +81,27 @@ return {
     t.eq(sim.state.alerts.unmanaged, true)
   end,
 
-  ["a configured profile with seed class is never switched away from"] = function(t)
+  ["a configured setup profile (class 1) is managed: left at its limit like any profile"] = function(t)
     local rows = { F.row(A, 1), F.row(B) }
     local sim = F.sim(nil, F.state({ profiles = { [A] = FULL } }))
+    t.eq(F.enables(F.steps(sim, 3, { obs = { esim = F.esim(A, rows) } })), { B })
+    t.eq(sim.state.alerts.unmanaged, false)
+  end,
+
+  ["a configured setup profile is a switch target; an unconfigured one never is"] = function(t)
+    local rows = { F.row(S, 1), F.row(A), F.row(B, 1) }
+    local sim = F.sim(F.cfg({ profiles = { F.prof(A), F.prof(B) } }), F.state({ profiles = { [A] = FULL } }))
+    t.eq(F.enables(F.step(sim, { obs = { esim = F.esim(A, rows) } })), { B }, "B is a configured setup profile")
+    sim = F.sim(F.cfg({ profiles = { F.prof(A) } }), F.state({ profiles = { [A] = FULL } }))
+    t.eq(F.enables(F.steps(sim, 3, { obs = { esim = F.esim(A, rows) } })), {}, "S is not in the config")
+    t.eq(sim.state.alerts.exhausted, true)
+  end,
+
+  ["a profile whose class is unknown is never a target"] = function(t)
+    local rows = { F.row(A), { iccid = B, name = "b" }, F.row(C, 3) }
+    local sim = F.sim(nil, F.state({ profiles = { [A] = FULL } }))
     t.eq(F.enables(F.steps(sim, 3, { obs = { esim = F.esim(A, rows) } })), {})
-    t.eq(sim.state.alerts.unmanaged, true)
+    t.eq(sim.state.alerts.exhausted, true)
   end,
 
   ["an active profile removed from the config is kept and not switched away from"] = function(t)

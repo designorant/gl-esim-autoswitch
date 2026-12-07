@@ -34,7 +34,11 @@ fi
 rm -f /etc/init.d/esim_autoswitch /usr/sbin/esim-autoswitchd /lib/upgrade/keep.d/esim_autoswitch
 rm -f /etc/init.d/esim_autoswitch.new /usr/sbin/esim-autoswitchd.new /var/lock/esim_autoswitch.lock
 rm -rf /usr/lib/lua/esim_autoswitch /usr/lib/lua/esim_autoswitch.new /usr/lib/lua/esim_autoswitch.old
-rm -rf /tmp/esim_autoswitch'
+rm -rf /tmp/esim_autoswitch
+for f in /usr/lib/oui-httpd/rpc/esim_autoswitch /www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz \
+	/usr/share/oui/menu.d/esim_autoswitch.json /www/i18n/gl-sdk4-ui-esim_autoswitch.en.json; do
+	rm -f "$f" "$f.new" "$f.old"
+done'
 if [ "$PURGE" -eq 1 ]; then
 	REMOTE="$REMOTE
 rm -f /etc/config/esim_autoswitch

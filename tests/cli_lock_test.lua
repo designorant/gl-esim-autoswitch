@@ -73,6 +73,16 @@ return {
     t.eq(p.locks, 1)
   end,
 
+  ["flush leaves the card list in the live copy: flash never holds it"] = function(t)
+    local live = C.state({ saved_at = C.T0 - 10, card = { { iccid = F.A, class = 2, name = "A", active = true } },
+      card_at = C.T0 - 10 })
+    local p, _, _, fs = C.router({ [LIVE] = live })
+    t.eq(cli.main({ "flush" }, p), 0)
+    local flash = decoded(fs, FLASH)
+    t.eq({ flash.card, flash.card_at }, { nil, nil })
+    t.eq(decoded(fs, LIVE).card[1].name, "A")
+  end,
+
   ["flush leaves flash alone when it is as new as the live copy, or there is no live copy"] = function(t)
     for _, files in ipairs({
       { [FLASH] = C.state({ saved_at = C.T0 }), [LIVE] = C.state({ saved_at = C.T0 - 5, active_iccid = F.B }) },
@@ -85,6 +95,18 @@ return {
       t.eq(cli.main({ "flush" }, p), 0)
       t.eq(fs.files, before)
     end
+  end,
+
+  ["flush on a saved_at tie writes the live copy's sent switch over flash's prepared one"] = function(t)
+    local sw = { from = F.A, to = F.B, started_at = C.T0 - 30, bytes = 0, roaming_bytes = 0 }
+    local prepared = { state = "prepared", undo = { outage_since = C.T0 - 900 } }
+    for k, v in pairs(sw) do
+      prepared[k] = v
+    end
+    local p, _, _, fs = C.router({ [FLASH] = C.state({ saved_at = C.T0 - 30, switch = prepared }),
+      [LIVE] = C.state({ saved_at = C.T0 - 30, switch = sw }) })
+    t.eq(cli.main({ "flush" }, p), 0)
+    t.eq(decoded(fs, FLASH).switch, sw, "flash holds the sent switch")
   end,
 
   ["flush with no flash copy writes the live one"] = function(t)
@@ -100,5 +122,12 @@ return {
     t.eq(cli.main({ "flush" }, p), 1)
     t.eq(fs.files[FLASH], flash)
     t.ok(err[1] and err[1]:find("^esim%-autoswitchd: flush: write failed"), tostring(err[1]))
+  end,
+
+  ["flush exits 1 when the state directory sync fails: the save is not durable"] = function(t)
+    local p, _, _, _, err = C.router({ [FLASH] = C.state({ saved_at = C.T0 - 100 }),
+      [LIVE] = C.state({ saved_at = C.T0 }) }, nil, { fail = { sync_dir = true } })
+    t.eq(cli.main({ "flush" }, p), 1)
+    t.ok(err[1] and err[1]:find("directory sync failed"), tostring(err[1]))
   end,
 }

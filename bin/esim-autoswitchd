@@ -12,6 +12,7 @@ end
 
 local exec = require("esim_autoswitch.io.exec")
 local nixfile = require("esim_autoswitch.io.nixfile")
+local plainfile = require("esim_autoswitch.io.plainfile")
 local cli = require("esim_autoswitch.cli")
 
 local LOCK = "/var/lock/esim_autoswitch.lock"
@@ -68,6 +69,15 @@ local prims = {
   write_file = nix and nix.write_file or plain_write_file,
   rename = os.rename,
   remove = os.remove,
+  sync_dir = nix and nix.sync_dir or nil, -- without nixio the store's save fails: never an undurable state save
+  link = nix and nix.link or function()
+    return false, "nixio is required"
+  end,
+  mtime = nix and nix.mtime or nil,
+  list = nix and nix.list or nil,
+  random_id = function()
+    return plainfile.random_id(io.open)
+  end,
   json = json,
   now = os.time,
   date = os.date,

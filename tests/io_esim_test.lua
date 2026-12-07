@@ -86,6 +86,20 @@ return {
     t.eq(with(body(list)).status().active, nil)
   end,
 
+  ["a row whose state is missing or malformed makes the whole reading unknown"] = function(t)
+    for _, bad in ipairs({ F.json.null or "none", "1x", "on", 2, -1, 0.5, true }) do
+      local list = real_list()
+      list[3].state = bad ~= "none" and bad or nil
+      t.eq(with(body(list)).status(), nil, tostring(bad))
+    end
+    local list = real_list()
+    list[3].state = nil
+    t.eq(with(body(list)).status(), nil, "missing")
+    list = real_list()
+    list[3].state = "0"
+    t.eq(with(body(list)).status().active, F.A, "a numeric string still reads")
+  end,
+
   ["null names fall back cleanly"] = function(t)
     local s = with('{"code":200,"data":{"profile_list":[{"iccid":"' .. F.A
       .. '","sp_name":"Alpha","nk_name":null,"class":2,"state":1}]}}').status()

@@ -103,9 +103,52 @@ return {
     t.eq({ ok, err }, { false, "No such file or directory" })
   end,
 
-  ["write_file: a nixio file without sync still writes"] = function(t)
+  -- Ruling F2 flips the earlier "a nixio file without sync still writes": an unsynced write is not durable.
+  ["write_file: a nixio file without sync is an error"] = function(t)
     local n = fake({ no_sync = true })
-    t.eq(nixfile.new({ nixio = n }).write_file("/etc/x.tmp", "abc"), true)
+    local ok, err = nixfile.new({ nixio = n }).write_file("/etc/x.tmp", "abc")
+    t.eq(ok, false)
+    t.ok(err:find("sync failed"), err)
     t.eq(n.log, { "open:/etc/x.tmp:w", "write:3", "close" })
+  end,
+
+  ["sync_dir: opens the directory read-only, syncs it and closes it"] = function(t)
+    local n = fake()
+    t.eq(nixfile.new({ nixio = n }).sync_dir("/etc/esim_autoswitch"), true)
+    t.eq(n.log, { "open:/etc/esim_autoswitch:r", "sync", "close" })
+  end,
+
+  ["sync_dir: a failed open or sync, or no sync, is an error"] = function(t)
+    for _, o in ipairs({ { open_fail = true }, { sync_fail = true }, { no_sync = true } }) do
+      local ok, err = nixfile.new({ nixio = fake(o) }).sync_dir("/etc/esim_autoswitch")
+      t.eq(ok, false)
+      t.ok(type(err) == "string" and err ~= "", tostring(err))
+    end
+  end,
+
+  ["link: true on success; EEXIST says exists; another error does not"] = function(t)
+    local seen = {}
+    local function fs(result)
+      return { fs = { link = function(a, b)
+        seen[#seen + 1] = { a, b }
+        return result[1], result[2], result[3]
+      end } }
+    end
+    t.eq(nixfile.new({ nixio = fs({ true }) }).link("/s/a.tmp", "/s/a"), true)
+    t.eq(seen[1], { "/s/a.tmp", "/s/a" })
+    local ok, err, exists = nixfile.new({ nixio = fs({ nil, 17, "File exists" }) }).link("/s/a.tmp", "/s/a")
+    t.eq({ ok, exists }, { false, true })
+    t.ok(err:find("File exists"), err)
+    ok, err, exists = nixfile.new({ nixio = fs({ nil, 28, "No space left on device" }) }).link("/s/a.tmp", "/s/a")
+    t.eq({ ok, exists }, { false, false })
+  end,
+
+  ["mtime: the stat field, or nil when stat fails or raises"] = function(t)
+    local function stat(fn) return { fs = { stat = fn } } end
+    t.eq(nixfile.new({ nixio = stat(function(path, field)
+      return (path == "/s/a" and field == "mtime") and 1800000000 or nil
+    end) }).mtime("/s/a"), 1800000000)
+    t.eq(nixfile.new({ nixio = stat(function() return nil, 2, "No such file or directory" end) }).mtime("/s/a"), nil)
+    t.eq(nixfile.new({ nixio = stat(function() error("boom") end) }).mtime("/s/a"), nil)
   end,
 }

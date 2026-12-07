@@ -19,7 +19,8 @@ local ADJ = { id = "j1", iccid = A, total_bytes = 1 * GB, roaming_bytes = 2 * GB
 return {
   ["new_state has the spec's shape"] = function(t)
     t.eq(engine.new_state(), { version = 1, switch_times = {}, profiles = {}, unsaved_bytes = 0,
-      alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false } })
+      alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
+      seed_stuck = false } })
   end,
 
   ["the first sample only sets the baseline"] = function(t)
@@ -34,7 +35,8 @@ return {
     local loaded = { active_iccid = A, last = { rx = 0, tx = 0, ifname = "rmnet_mhi0" } }
     local s = engine.tick(F.cfg(), loaded, F.obs({ bytes = { rx = 9, tx = 1 } }))
     t.eq(s.profiles[A].total, 10)
-    t.eq(s.alerts, { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false })
+    t.eq(s.alerts, { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
+      seed_stuck = false })
     t.eq(s.switch_times, {})
   end,
 
@@ -84,8 +86,14 @@ return {
     t.eq(sim.state.profiles[A], { total = 5, roaming = 3 })
   end,
 
+  ["adjust without total_bytes keeps the total exactly as counted when it is applied"] = function(t)
+    local sim = F.sim(nil, F.state({ profiles = { [A] = { total = 123456789, roaming = 3 } } }))
+    F.step(sim, { obs = { adjust = { id = "j6", iccid = A, roaming_bytes = 1000 } } })
+    t.eq(sim.state.profiles[A], { total = 123456789, roaming = 1000 })
+  end,
+
   ["a malformed adjust is logged, dropped and not applied"] = function(t)
-    local bad = { { id = "j3", iccid = A, total_bytes = "1" }, { id = "j4", total_bytes = 1 }, { iccid = A, total_bytes = 1 },
+    local bad = { { id = "j3", iccid = A, total_bytes = "1" }, { id = "j7", iccid = A }, { id = "j4", total_bytes = 1 }, { iccid = A, total_bytes = 1 },
       { id = "j5", iccid = A, total_bytes = 1, roaming_bytes = -1 }, "x" }
     for i, adj in ipairs(bad) do
       local sim = F.sim(nil, F.state({ profiles = { [A] = { total = 5, roaming = 2 } } }))

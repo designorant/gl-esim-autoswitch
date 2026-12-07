@@ -92,8 +92,10 @@ return {
     t.eq({ elig({ absent = true }) }, { false, "absent" })
   end,
 
-  ["eligibility: seed profile (class not 2)"] = function(t)
-    t.eq({ elig({ present = row(A, 1) }) }, { false, "seed" })
+  ["eligibility: a configured setup profile (class 1) is eligible; an unknown class never is"] = function(t)
+    t.eq({ elig({ present = row(A, 1) }) }, { true }, "a configured setup profile")
+    t.eq({ elig({ present = { iccid = A } }) }, { false, "class" }, "class nil")
+    t.eq({ elig({ present = row(A, 3) }) }, { false, "class" })
     t.eq({ elig({ present = row(A, "2") }) }, { true }, "class as a string")
   end,
 
@@ -135,8 +137,8 @@ return {
     t.eq(policy.pick_target(three(), { profiles = {} }, at(ESIM), false, A), B)
   end,
 
-  ["pick_target: skips absent and seed profiles"] = function(t)
-    local esim = { active = C, profiles = { row(B, 1), row(C) } }
+  ["pick_target: skips absent and unknown-class profiles"] = function(t)
+    local esim = { active = C, profiles = { { iccid = B }, row(C) } }
     t.eq(policy.pick_target(three(), { profiles = {} }, at(esim), false), C)
   end,
 
@@ -174,6 +176,14 @@ return {
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "none", has_ip = true })), NOW)
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "home", has_ip = false })), NOW)
     t.eq((policy.outage({ outage_since = NOW - 5 }, cfg(), { now = NOW, reg = "none" })), NOW - 5, "kept")
+  end,
+
+  ["outage: limited registration (emergency only, unknown) is out, as on the base branch"] = function(t)
+    -- 5G emergency-only, LTE not registered, an IPv4 address kept and the probe off: the outage is timed.
+    t.eq({ policy.service(cfg(), { reg = "limited", has_ip = true }) }, { "out", "no_registration" })
+    t.eq((policy.outage({}, cfg(), { now = NOW, reg = "limited", has_ip = true })), NOW)
+    local _, fired = policy.outage({ outage_since = NOW - 600 }, cfg(), { now = NOW, reg = "limited", has_ip = true })
+    t.eq(fired, true)
   end,
 
   ["outage: service clears the timer"] = function(t)

@@ -89,14 +89,33 @@ return {
     t.eq(sim.state.last_adjust_id, "r1")
   end,
 
-  ["F10 removing next_reset clears the schedule; restoring the date re-arms it"] = function(t)
+  ["G3 removing and restoring a recurring date keeps the advanced date and the usage"] = function(t)
+    for _, rule in ipairs({ "monthly", "30d" }) do
+      local sim = on_day(resetting("2027-01-15", rule), F.state({ profiles = { [A] = FULL } }), "2027-01-15")
+      local advanced = sim.state.profiles[A].next_reset
+      local schedule = { next_reset = advanced, reset_day = sim.state.profiles[A].reset_day, cfg_next_reset = "2027-01-15" }
+      sim = on_day(F.cfg(), F.merge(sim.state, { profiles = { [A] = F.merge(schedule, { total = 800, roaming = 0 }) } }),
+        "2027-01-20")
+      t.eq(sim.state.profiles[A], F.merge(schedule, { total = 800, roaming = 0 }), rule .. ": removal changes nothing")
+      t.eq(sim.state.profiles[B], nil, rule .. ": no entry created for a profile without a schedule")
+      local actions
+      sim, actions = on_day(resetting("2027-01-15", rule), sim.state, "2027-01-20")
+      t.eq(#F.events(actions, "reset"), 0, rule .. ": the restored date does not replay")
+      t.eq(sim.state.profiles[A], F.merge(schedule, { total = 800, roaming = 0 }), rule .. ": usage and date kept")
+    end
+  end,
+
+  ["G3 a fired one-time date does not re-arm when restored; a different date re-arms it"] = function(t)
     local sim = on_day(resetting("2027-01-15", "none"), F.state({ profiles = { [A] = FULL } }), "2027-01-15")
-    t.eq(sim.state.profiles[A].cfg_next_reset, "2027-01-15", "fired once")
-    sim = on_day(F.cfg(), F.merge(sim.state, { profiles = F.merge(sim.state.profiles, { [A] = { total = 7, roaming = 0,
-      next_reset = "2027-02-14", reset_day = 15, cfg_next_reset = "2027-01-15" } }) }), "2027-01-20")
-    t.eq(sim.state.profiles[A], { total = 7, roaming = 0 }, "schedule cleared, usage kept")
-    t.eq(sim.state.profiles[B], nil, "no entry created for a profile without a schedule")
-    local _, actions = on_day(resetting("2027-01-15", "none"), sim.state, "2027-01-20")
-    t.eq(#F.events(actions, "reset"), 1, "the restored date fires again")
+    local fired = { total = 7, roaming = 0, cfg_next_reset = "2027-01-15" }
+    sim = on_day(F.cfg(), F.merge(sim.state, { profiles = { [A] = fired } }), "2027-01-20")
+    t.eq(sim.state.profiles[A], fired, "removal changes nothing")
+    local actions
+    sim, actions = on_day(resetting("2027-01-15", "none"), sim.state, "2027-01-20")
+    t.eq(#F.events(actions, "reset"), 0, "the same date stays spent")
+    t.eq(sim.state.profiles[A], fired)
+    sim, actions = on_day(resetting("2027-01-18", "none"), sim.state, "2027-01-20")
+    t.eq(#F.events(actions, "reset"), 1, "a new date fires")
+    t.eq(sim.state.profiles[A], { total = 0, roaming = 0, cfg_next_reset = "2027-01-18" })
   end,
 }

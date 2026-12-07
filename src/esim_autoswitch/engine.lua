@@ -123,18 +123,14 @@ local function adjust(ctx)
   tick.emit(ctx, { type = "adjust_done" })
 end
 
--- Rule 7. Every tick syncs the config's next_reset into state: a changed date replaces the stored one (and its
--- reset_day); a removed one clears the schedule, so restoring the same date re-arms it. Resets fire only with a
--- sane clock. A "none" reset leaves next_reset nil, so it fires once per configured date.
+-- Rule 7. A config next_reset that differs from the one last seen (cfg_next_reset) replaces the stored date and its
+-- reset_day. With no config date the profile gets no reset and its schedule in state stays as it is, so restoring
+-- the same date neither replays an advanced recurring reset nor re-arms a spent one-time ("none") reset, whose
+-- next_reset stays nil. Resets fire only with a sane clock.
 local function resets(ctx)
   for _, p in ipairs(ctx.cfg.profiles or {}) do
-    local e = ctx.s.profiles[p.iccid]
-    if not p.next_reset then
-      if e then
-        e.next_reset, e.reset_day, e.cfg_next_reset = nil, nil, nil
-      end
-    else
-      e = tick.profile(ctx, p.iccid)
+    if p.next_reset then
+      local e = tick.profile(ctx, p.iccid)
       if e.cfg_next_reset ~= p.next_reset then
         e.next_reset, e.reset_day, e.cfg_next_reset = p.next_reset, nil, p.next_reset
       end

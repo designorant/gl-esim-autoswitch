@@ -2094,3 +2094,25 @@ test("V1: after a write whose follow-up get_status fails, reversing it at once s
   o.land(o.fetchSeq + 1, status(), false);
   assert.deepStrictEqual([o.view().order, o.loadError], [[A, B, C], false]);
 });
+
+test("V2: Done sends nothing when the working order is the entry order, whatever polls reported; it sends only the owner's change", async () => {
+  const bac = () => status({ profiles: [1, 0, 2].map((i) => status().profiles[i]) });
+  const v = ready({ replies: okReplies() });
+  v.startOrder();
+  v.accept(bac());
+  await v.doneOrder();
+  assert.deepStrictEqual([v.ordering, v.calls], [false, []], "moved nothing: nothing sent over B-A-C");
+  v.accept(status());
+  v.startOrder();
+  v.moveRow(C, "up");
+  v.moveRow(C, "down");
+  v.accept(bac());
+  await v.doneOrder();
+  assert.deepStrictEqual([v.ordering, v.calls], [false, []], "moves the owner undid: nothing sent");
+  v.accept(status());
+  v.startOrder();
+  v.moveRow(C, "up");
+  v.accept(bac());
+  await v.doneOrder();
+  assert.deepStrictEqual(sets(v), [{ partial: true, order: [A, C, B] }], "a real change goes as the owner's order");
+});

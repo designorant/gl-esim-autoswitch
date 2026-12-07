@@ -1366,11 +1366,12 @@ module.exports = (function () {
       // overlay: the optimistic value of the request in flight (H.overlayOf), shown until a get_status issued after
       // the write (number overlayUntil or later) is accepted. fetchSeq / acceptedSeq number the get_status calls;
       // held: a reply that landed while a request was in flight. pending: what is in flight ("use", "add:<iccid>", ...).
-      // work: the order mode's working order.
+      // work: the order mode's working order; entry: the order when the mode started.
       return { status: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
         announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false, rearming: false,
-        colsOpen: false, overlay: null, overlayUntil: 0, fetchSeq: 0, acceptedSeq: 0, held: null, pending: null, work: null };
+        colsOpen: false, overlay: null, overlayUntil: 0, fetchSeq: 0, acceptedSeq: 0, held: null, pending: null, work: null,
+        entry: null };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -1682,6 +1683,7 @@ module.exports = (function () {
       startOrder: function () {
         if (this.saving || !this.canEdit) return;
         this.work = H.order(this.status);
+        this.entry = this.work.slice();
         this.ordering = true;
         this.menuFor = null;
         this.focusAfter("esa-order");
@@ -1690,6 +1692,7 @@ module.exports = (function () {
       leaveOrder: function (changed) {
         this.ordering = false;
         this.work = null;
+        this.entry = null;
         if (changed) this.$message.warning(this.tr("list_changed"));
         this.focusAfter("esa-order", "esa-h-profiles");
       },
@@ -1698,12 +1701,14 @@ module.exports = (function () {
         if (!this.ordering || this.saving) return;
         this.leaveOrder();
       },
-      // Done: the order goes once when it changed. A refusal keeps the mode, unless it says the list changed.
+      // Done: the order goes once when the owner changed it from the order at entry (moves undone count as none, and
+      // an order a poll reported meanwhile is never overwritten by an untouched list). A refusal keeps the mode, unless
+      // it says the list changed.
       doneOrder: function () {
         var vm = this;
         if (!vm.ordering || vm.saving) return;
         if (!H.sameSet(H.order(vm.status), vm.work)) { vm.leaveOrder(true); return; }
-        var req = H.reqOrder(vm.status, vm.work);
+        var req = sameList(vm.work, vm.entry || []) ? null : H.reqOrder(vm.status, vm.work);
         if (!req) { vm.cancelOrder(); return; }
         return vm.apply(req, "order", { focus: "esa-order",
           done: function () { vm.leaveOrder(); vm.say(vm.tr("order_saved")); },

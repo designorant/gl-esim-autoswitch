@@ -16,6 +16,7 @@ local adjust = require("esim_autoswitch.adjust").apply
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
+local signal_rule = require("esim_autoswitch.signal_rule")
 local dispatch = require("esim_autoswitch.dispatch")
 
 local M = {}
@@ -110,9 +111,11 @@ end
 local function signal(ctx)
   local sig = ctx.obs.signal
   if ctx.card and type(sig) == "table" then
-    local copy = util.deep_copy(sig)
-    copy.at = ctx.obs.now
-    tick.profile(ctx, ctx.card).signal = copy
+    local row = tick.profile(ctx, ctx.card)
+    if signal_rule.keep(row.signal, sig) then
+      row.signal = util.deep_copy(sig)
+      row.signal.at = ctx.obs.now
+    end
   end
 end
 

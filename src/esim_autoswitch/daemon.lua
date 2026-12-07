@@ -8,7 +8,8 @@
 --                            Outside a dry run it first removes abandoned rearm temp files.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
 --                            state, tick_no, enable_result, actions, errors_at, dry_events, card, card_at,
---                            undo}. step never changes the ctx it is given. Config reload: reload.lua.
+--                            undo, prev_active (the last valid active ICCID), signal_due (the activation has no reading that shows
+--                            service yet): both signal_rule.track}. step never changes the ctx it is given. Config reload: reload.lua.
 -- A tick whose actions start a switch (an enable) asks daemon_act's veto (the settings read again, the target
 -- revalidated) before its result is adopted: when it vetoes, the tick runs again on the same state and reading with
 -- obs.switch_veto set, so no switch, setup-profile attempt, fuse slot or switch_start is recorded, and a running
@@ -38,6 +39,7 @@ local latch = require("esim_autoswitch.latch")
 local act_mod = require("esim_autoswitch.daemon_act")
 local dispatch = require("esim_autoswitch.dispatch")
 local scavenge = require("esim_autoswitch.scavenge")
+local signal_rule = require("esim_autoswitch.signal_rule")
 
 local M = {}
 
@@ -125,7 +127,7 @@ function M.new(deps)
   end
 
   function obj.start()
-    local c = { tick_no = 0, errors_at = {}, actions = {}, dry_events = {} }
+    local c = { tick_no = 0, errors_at = {}, actions = {}, dry_events = {}, signal_due = true }
     load_config(c)
     if not dry then
       scavenge.rearm_temps({ list = deps.list_dir, mtime = deps.file_mtime, remove = deps.remove }, c.cfg.state_dir,
@@ -156,7 +158,13 @@ function M.new(deps)
     c.errors_at = shallow(ctx.errors_at)
     c.dry_events = { unpack(ctx.dry_events or {}) }
     load_config(c)
-    local obs = deps.observe.build(c.cfg, c.tick_no, c.enable_result)
+    local prev_active, due, profiles = c.prev_active, c.signal_due, c.state.profiles
+    local obs = deps.observe.build(c.cfg, c.tick_no, c.enable_result, function(active)
+      return signal_rule.want(profiles, active, prev_active, due)
+    end)
+    if type(obs) == "table" then
+      c.prev_active, c.signal_due = signal_rule.track(prev_active, due, obs.esim, obs.signal)
+    end
     local rows = card.rows(type(obs) == "table" and obs.esim or nil)
     if rows then
       c.card, c.card_at = rows, obs.now

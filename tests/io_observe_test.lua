@@ -75,6 +75,33 @@ return {
     t.eq(o.build(CFG, nil).signal, nil, "no tick number: no slow readings")
   end,
 
+  ["a want_signal answer of true reads signal on any tick, once, with the active ICCID; stock_cap stays slow"] = function(t)
+    local o, calls = with()
+    local seen
+    local obs = o.build(CFG, 3, nil, function(active)
+      seen = active
+      return true
+    end)
+    t.eq(seen, F.A, "the caller is asked about the active profile")
+    t.eq(obs.signal ~= nil, true)
+    t.eq(calls.signal, 1, "one signal read")
+    t.eq(obs.stock_cap, nil, "stock_cap is still every 10th tick")
+    obs = o.build(CFG, 10, nil, function() return true end)
+    t.eq(calls.signal, 2, "a slow tick that also wants one still reads once")
+    t.eq(obs.stock_cap ~= nil, true)
+  end,
+
+  ["want_signal false or missing or throwing adds no read; the 10th tick still reads"] = function(t)
+    local o, calls = with()
+    o.build(CFG, 3, nil, function() return false end)
+    o.build(CFG, 3, nil, nil)
+    o.build(CFG, 3, nil, function() error("boom") end)
+    o.build(CFG, 3, nil, function() return "yes" end)
+    t.eq(calls.signal, nil, "no read")
+    o.build(CFG, 10, nil, function() return false end)
+    t.eq(calls.signal, 1, "the slow tick reads regardless")
+  end,
+
   ["each adapter failing gives nil for its field only"] = function(t)
     local cases = {
       { "bytes", { netdev = { bytes = boom, has_ip = function() return true end } } },

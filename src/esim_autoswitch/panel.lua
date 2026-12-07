@@ -111,6 +111,7 @@ function M.get_status(p)
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),
+    version = require("esim_autoswitch.version"),
   }
 end
 

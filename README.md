@@ -406,14 +406,15 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd discover` | A config section for each class-2 profile on the card, with full ICCIDs. The card's setup profile is listed commented out: uncomment it to use it as a plan. |
 | `esim-autoswitchd rearm` | Allows one more setup-profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`: a random id, the attempt it rearms and the time) that the running service applies on its next tick and logs as `rearm`. The file is written whole, then published by a hard link, so it never replaces a waiting request. Refused (exit 1) while the service is stopping or stopped, while a switch is pending, when no attempt has been used, or while a request waits. The service applies a request once, and only for the attempt it names. |
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt (`get_status`'s `seed.attempt_id`); prints one JSON line, `{"ok":true}` or `{"ok":false,"errors":[...]}`. The admin page's Rearm button runs this. |
+| `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`), from `src/esim_autoswitch/version.lua`. The admin page shows the same in its footer (`get_status`'s `version`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
 only one of them runs at a time. Without `nixio` they refuse to start
-(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`
-and `once --dry-run` still work, and `rearm` refuses (it publishes its request
+(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`,
+`version` and `once --dry-run` still work, and `rearm` refuses (it publishes its request
 with `nixio`). `once` runs a real tick: stop the service
 first (`/etc/init.d/esim_autoswitch stop`).
 

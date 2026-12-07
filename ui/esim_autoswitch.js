@@ -577,6 +577,9 @@ module.exports = (function () {
     ".gl-dropdown-wrapper .esa-menuitem:focus{outline:0}" +
       ".gl-dropdown-wrapper .esa-menuitem:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-h:focus:not(:focus-visible){outline:0}",
+    // The stock gl-button shows no focus at all (outline none, same look focused; measured on Cancel/Apply), so the
+    // page's own buttons (Save, Discard, Change order, Add, dialog buttons) get a keyboard ring.
+    W + ".gl-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     // The position: a light filled disc with the number in the regular text colour (the design's stock .num look).
     W + ".esa-pos{width:24px;height:24px;border-radius:50%;background:" + WASH(9, "var(--background-card)") + ";" +
       "color:var(--text-regular);display:inline-flex;align-items:center;justify-content:center;font-weight:400;font-size:13px;flex:none}",
@@ -762,10 +765,13 @@ module.exports = (function () {
     };
     if (!sg) return h("span", { staticClass: "esa-sig is-none" }, [bars(0), h("span", t("no_signal"))]);
     var detail = (sg.rat ? sg.rat + " · " : "") + sg.time;
-    return h("el-tooltip", { attrs: { content: sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none"),
-      placement: "top" } }, [h("span", { staticClass: "esa-sig", class: "is-" + sg.tone, attrs: { tabindex: 0 } }, [
+    var tip = sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none");
+    // tabindex 0 on el-tooltip: it writes its own tabindex prop onto the span (the panel's gave -1, so the figure was
+    // out of the Tab order). The figure is also in hidden text: el-tooltip's popper is absent until the first show.
+    return h("el-tooltip", { attrs: { content: tip, placement: "top", tabindex: 0 } }, [
+      h("span", { staticClass: "esa-sig", class: "is-" + sg.tone, attrs: { tabindex: 0 } }, [
       bars(sg.bars), h("span", [h("span", { staticClass: "esa-sig-w" }, t("signal_" + sg.word)),
-        h("span", { staticClass: "esa-sig-s" }, detail)])])]);
+        h("span", { staticClass: "esa-sig-s" }, detail), h("span", { staticClass: "esa-sr" }, " " + tip)])])]);
   };
 
   // Reorder mode: "Move <name> up" / "Move <name> down" at the front of each row. Hand-made native buttons: gl-button

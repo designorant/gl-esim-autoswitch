@@ -990,6 +990,9 @@ test("focus rings: the page's own CSS styles keyboard focus with :focus-visible,
   assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
   assert.match(css, /\.esa-move-btn:focus-visible \.esa-move-ico\{outline:2px solid/);
   assert.match(css, /\.esa-menuitem:focus-visible\{outline:2px solid/);
+  assert.match(css, /\.gl-btn:focus-visible\{outline:2px solid/, "stock gl-button has no ring of its own");
+  assert.match(css, /\.esa-tip:focus-visible\{outline:2px solid/);
+  assert.match(css, /\.esa-foot-link:focus-visible\{outline:2px solid/);
 });
 
 // The status's home_mcc is the effective value (config or learned): sending it back would pin a learned code as a
@@ -1170,4 +1173,14 @@ test("P5 footer: name, licence and three links, exact plain URLs, new tab with r
   // The last thing before the dialogs: under the switch log card.
   const kids = tree.children;
   assert.strictEqual(kids.indexOf(foot), kids.findIndex((n) => n && n.tag === "el-dialog") - 1);
+});
+
+test("P4 keyboard: the last-signal tooltip stays in the Tab order (el-tooltip gets tabindex 0) and its figure is in text", () => {
+  const tree = render(ready());
+  const tips = find(tree, (n) => n.tag === "el-tooltip" && find(n, (x) => x.data.staticClass === "esa-sig").length);
+  assert.ok(tips.length >= 1);
+  for (const tt of tips) {
+    assert.strictEqual(tt.data.attrs.tabindex, 0);
+    assert.strictEqual(text(find(tt, (x) => x.data.staticClass === "esa-sr")).trim(), tt.data.attrs.content);
+  }
 });

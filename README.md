@@ -78,11 +78,12 @@ service, and prints `esim-autoswitchd status`. On an upgrade it unpacks the new
 modules beside the old ones (`/usr/lib/lua/esim_autoswitch.new`) and checks
 them before it stops the service and swaps them in. If anything fails before
 the swap, the old installation keeps running untouched. The swap moves the
-modules, the launcher and the init script together: if any move fails, all
-three old ones are put back and the service restarts. `scripts/install.sh --dry-run
-root@<router>` prints what it would install and connects to nothing. `--no-ui` installs the
-daemon without the admin page; admin page files already on the router stay as they are. The admin page files
-swap in with the daemon, all or nothing.
+modules, the launcher, the init script and the admin page files aside together and keeps those old copies until
+the new service has started and `/etc/init.d/esim_autoswitch running` succeeds (it waits up to 10 s). Only then
+is the service enabled and are the old copies removed. If any step fails, every old item is put back, the old
+service restarts if it ran, and the script exits non-zero. The router side is `scripts/install-remote.sh`.
+`scripts/install.sh --dry-run root@<router>` prints what it would install and connects to nothing. `--no-ui`
+installs the daemon without the admin page; admin page files already on the router stay as they are.
 
 It installs:
 

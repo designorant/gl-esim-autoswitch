@@ -2069,3 +2069,36 @@ test("Q1: two removals from an edited order come back to it in either Undo order
     assert.deepStrictEqual(ids(v.draft), [B, A, C]);
   }
 });
+
+const P4 = { active: false, enabled: true, iccid: D, name: "Fourth", on_card: true, repeat: "none", roaming_bytes: 0,
+  signal_level: 0, state: "ready", total_bytes: 0, used_percent: 0 };
+function four(order) {
+  const all = status().profiles.concat([P4]);
+  return status({ profiles: (order || [A, B, C, D]).map((k) => all.find((p) => p.iccid === k)), unconfigured: [] });
+}
+
+test("Q2 (Astra): a remote move of a row pending removal is not an order conflict (remove C, swap A/B; C moved to the front)", () => {
+  const p = status().profiles;
+  const v = ready();
+  removeRow(v, C);
+  v.move(B, -1);
+  v.accept(status({ profiles: [p[2], p[0], p[1]] }));
+  assert.deepStrictEqual(v.draft.order, [B, A]);
+  assert.strictEqual(v.draft.orderMoved, false);
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+});
+
+test("Q2 (Sol): swap A/B and remove D; another admin moves only D to the front: Save is not blocked; a real move of a kept row still is", async () => {
+  const v = readyWith(four(), { replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(four([D, A, B, C])) } });
+  v.move(B, -1);
+  removeRow(v, D);
+  v.accept(four([D, A, B, C]));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+  await v.save();
+  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: B }, { iccid: A }, { iccid: C }], remove: [D] }]);
+  const w = readyWith(four());
+  w.move(B, -1);
+  removeRow(w, D);
+  w.accept(four([C, A, B, D]));
+  assert.deepStrictEqual(H.conflicts(w.draft, w.status), [{ field: "order" }], "C moved among the kept rows: a conflict");
+});

@@ -138,8 +138,10 @@ module.exports = (function () {
       if (!touched(d, g)) out[g.field] = v;
       out[g.base] = v;
     });
-    if (H.orderEdited(d) && !sameShared(H.order(s), d.baseOrder)) out.orderMoved = true;
-    if (sameList(out.order, H.order(s))) out.orderMoved = false;
+    // Only the rows the owner keeps count: a row pending removal moved elsewhere is not an order conflict.
+    var kept = function (k) { return !out.removed[k]; }, router = H.order(s).filter(kept);
+    if (H.orderEdited(d) && !sameShared(router, d.baseOrder.filter(kept))) out.orderMoved = true;
+    if (sameList(out.order, router)) out.orderMoved = false;
     out.baseOrder = H.order(s);
     return out;
   };

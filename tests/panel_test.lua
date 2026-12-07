@@ -1,0 +1,276 @@
+-- panel: get_status assembly, set_config's validation and exact UCI writes, set_usage's correction file.
+local panel = require("esim_autoswitch.panel")
+local P = require("panel_fixtures")
+local F, C = P.F, P.C
+
+local function by_iccid(list, iccid)
+  for _, r in ipairs(list) do
+    if r.iccid == iccid then
+      return r
+    end
+  end
+end
+
+local function count_ops(cur, name)
+  local n = 0
+  for _, op in ipairs(cur.ops) do
+    if op[1] == name then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function profiles_of(sections)
+  local list = {}
+  for _, s in pairs(sections) do
+    if s[".type"] == "profile" then
+      list[#list + 1] = s
+    end
+  end
+  table.sort(list, function(a, b) return a[".index"] < b[".index"] end)
+  return list
+end
+
+local EV = '{"at":1799990000,"kind":"switch_done","from":"' .. F.A .. '","to":"' .. F.B .. '","seconds":41}\n'
+
+return {
+  ["get_status: profiles in config order with usage, limits, flags and the card"] = function(t)
+    local s = C.state({ profiles = { [F.A] = { total = 1234567890, roaming = 500000000,
+      signal = { rat = "LTE", rsrp = -100, at = C.T0 - 5, raw = { 1 } } },
+      [F.B] = { total = 0, roaming = 0, cooldown_until = C.T0 + 600 } } })
+    local p = P.router({ [C.LIVE] = s, [C.EVENTS] = EV })
+    local st = panel.get_status(p)
+    t.eq(st.enabled, true)
+    t.eq(st.service_running, true)
+    t.eq(st.card_read, true)
+    t.eq(st.active_iccid, F.A)
+    t.eq(#st.profiles, 2)
+    local a, b = st.profiles[1], st.profiles[2]
+    t.eq(a.iccid, F.A)
+    t.eq(a.name, "Alpha")
+    t.eq({ a.active, a.on_card, a.enabled }, { true, true, true })
+    t.eq({ a.total_bytes, a.total_limit_bytes, a.roaming_bytes, a.roaming_limit_bytes },
+      { 1234567890, 10e9, 500000000, 4e9 })
+    t.eq({ a.next_reset, a.config_next_reset, a["repeat"] }, { "2027-02-01", "2027-02-01", "monthly" })
+    t.eq(a.signal, { rat = "LTE", rsrp = -100, at = C.T0 - 5 })
+    t.eq(b.cooldown_until, C.T0 + 600)
+    t.eq(b.total_limit_bytes, nil)
+    t.eq(b.name, F.B)
+    t.eq(st.alerts.fuse, true)
+    t.eq(st.alerts.exhausted, false)
+    t.eq(st.today, "2027-01-15")
+    t.eq(st.now, C.T0)
+    t.eq(#st.events, 1)
+    t.eq(st.events[1].kind, "switch_done")
+  end,
+
+  ["get_status: the effective reset date comes from the state once the daemon took the config date over"] = function(t)
+    local s = C.state({ profiles = { [F.A] = { total = 0, roaming = 0, cfg_next_reset = "2027-02-01",
+      next_reset = "2027-03-01" } } })
+    local st = panel.get_status(P.router({ [C.LIVE] = s }))
+    t.eq(st.profiles[1].next_reset, "2027-03-01")
+    t.eq(st.profiles[1].config_next_reset, "2027-02-01")
+  end,
+
+  ["get_status: card profiles not in the config are listed; the seed profile is not"] = function(t)
+    local card = '{"code":200,"data":{"profile_list":['
+      .. '{"iccid":"' .. F.SEED .. '","class":1,"state":0,"sp_name":"Seed"},'
+      .. '{"iccid":"' .. F.A .. '","class":2,"state":1,"nk_name":"Alpha"},'
+      .. '{"iccid":"' .. F.C .. '","class":2,"state":0,"sp_name":"Gamma"}]}}'
+    local p = P.router({ [C.LIVE] = C.state() }, { { '"status"', { rc = 0, out = card } } })
+    local st = panel.get_status(p)
+    t.eq(st.unconfigured, { { iccid = F.C, name = "Gamma" } })
+    t.eq(by_iccid(st.profiles, F.B).on_card, false)
+  end,
+
+  ["get_status: asks the eSIM service once and never to enable anything"] = function(t)
+    local p, _, _, calls = P.router({ [C.LIVE] = C.state() })
+    panel.get_status(p)
+    t.eq(#calls, 1)
+    t.ok(calls[1].cmd:find('"status"'), calls[1].cmd)
+    t.eq(calls[1].cmd:find("enable"), nil)
+  end,
+
+  ["get_status: no card reading leaves on_card unknown, not false"] = function(t)
+    local p = P.router({ [C.LIVE] = C.state() }, { { '"status"', { rc = 1, out = "" } } })
+    local st = panel.get_status(p)
+    t.eq(st.card_read, false)
+    t.eq(st.profiles[1].on_card, nil)
+    t.eq(st.unconfigured, {})
+  end,
+
+  ["get_status: falls back to the flash copy; no state at all still answers"] = function(t)
+    local st = panel.get_status(P.router({ [C.FLASH] = C.state({ active_iccid = F.B }) }))
+    t.eq(st.active_iccid, F.B)
+    t.eq(st.has_state, true)
+    st = panel.get_status(P.router({}))
+    t.eq(st.has_state, false)
+    t.eq(st.profiles[1].total_bytes, 0)
+    t.eq(st.alerts.exhausted, false)
+  end,
+
+  ["get_status: an unreadable config leaves enabled unknown and reports why"] = function(t)
+    local st = panel.get_status(P.router({}, nil, { uci = false }))
+    t.eq(st.enabled, nil)
+    t.eq(st.config_unreadable, true)
+    t.ok(st.config_errors[1]:find("cannot read"), st.config_errors[1])
+  end,
+
+  ["get_status: switching off reads false, config errors are masked, pending switch and correction shown"] = function(t)
+    local sections = { main = { [".type"] = "main", [".index"] = 0, enabled = "0" },
+      a = { [".type"] = "profile", [".index"] = 1, iccid = F.A, total_gb = "lots" } }
+    local files = { [C.LIVE] = C.state({ switch = { from = F.A, to = F.B, started_at = C.T0 - 9 } }),
+      [C.ADJUST] = "{}" }
+    local st = panel.get_status(P.router(files, nil, { sections = sections, running = false }))
+    t.eq(st.enabled, false)
+    t.eq(st.service_running, false)
+    t.eq(st.switch, { from = F.A, to = F.B, started_at = C.T0 - 9 })
+    t.eq(st.adjust_pending, true)
+    t.eq(#st.config_errors, 1)
+    t.eq(st.config_errors[1]:find("%d%d%d%d%d%d%d%d%d%d%d%d"), nil)
+  end,
+
+  ["get_status: keeps only the last 20 events"] = function(t)
+    local lines = {}
+    for i = 1, 30 do
+      lines[i] = '{"at":' .. (1799990000 + i) .. ',"kind":"alert","alert":"fuse"}'
+    end
+    local st = panel.get_status(P.router({ [C.EVENTS] = table.concat(lines, "\n") .. "\n" }))
+    t.eq(#st.events, 20)
+    t.eq(st.events[20].at, 1799990030)
+  end,
+
+  ["set_config: rewrites the profile sections in the new order and main.enabled, keeps other main options"] = function(t)
+    local sections = { main = { [".type"] = "main", [".index"] = 0, enabled = "1", tick_s = "45" },
+      a = { [".type"] = "profile", [".index"] = 1, iccid = F.A }, b = { [".type"] = "profile", [".index"] = 2,
+      iccid = F.B } }
+    local p, cur = P.router({}, nil, { sections = sections })
+    local beta = P.profile(F.B, { name = "Beta", total_gb = 30.5 })
+    beta.roaming_gb, beta.home_mcc = nil, nil
+    local alpha = P.profile(F.A, { name = "Alpha one", enabled = false, ["repeat"] = "30d" })
+    alpha.next_reset = nil
+    local r = panel.set_config(p, { enabled = false, profiles = { beta, alpha } })
+    t.eq(r, { ok = true })
+    t.eq(count_ops(cur, "commit"), 1)
+    t.eq(cur.committed.main, { [".type"] = "main", [".index"] = 0, enabled = "0", tick_s = "45" })
+    local list = profiles_of(cur.committed)
+    t.eq(#list, 2)
+    t.eq(list[1].iccid, F.B)
+    t.eq({ list[1].name, list[1].total_gb, list[1].roaming_gb, list[1].home_mcc, list[1].next_reset,
+      list[1]["repeat"], list[1].enabled }, { "Beta", "30.5", nil, nil, "2027-02-06", "monthly", "1" })
+    t.eq({ list[2].iccid, list[2].name, list[2].enabled, list[2].total_gb, list[2].roaming_gb, list[2].home_mcc,
+      list[2].next_reset, list[2]["repeat"] }, { F.A, "Alpha one", "0", "50", "30", "234", nil, "30d" })
+  end,
+
+  ["set_config: an empty profile list removes every profile section"] = function(t)
+    local p, cur = P.router({})
+    t.eq(panel.set_config(p, { enabled = true, profiles = {} }), { ok = true })
+    t.eq(#profiles_of(cur.committed), 0)
+    t.eq(cur.committed.main.enabled, "1")
+  end,
+
+  ["set_config: a config validation error writes nothing"] = function(t)
+    local sections = { main = { [".type"] = "main", [".index"] = 0, tick_s = "fast" } }
+    local p, cur = P.router({}, nil, { sections = sections })
+    local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A) } })
+    t.eq(r.ok, false)
+    t.ok(r.errors[1]:find("tick_s"), r.errors[1])
+    t.eq(count_ops(cur, "set") + count_ops(cur, "delete") + count_ops(cur, "commit"), 0)
+  end,
+
+  ["set_config: roaming above the total is refused by the config validation"] = function(t)
+    local p, cur = P.router({})
+    local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A, { total_gb = 10, roaming_gb = 20 }) } })
+    t.eq(r.ok, false)
+    t.ok(r.errors[1]:find("roaming_gb"), r.errors[1])
+    t.eq(cur.committed, nil)
+  end,
+
+  ["set_config: an unreadable config or one without main is not touched"] = function(t)
+    local p = P.router({}, nil, { uci = false })
+    t.eq(panel.set_config(p, { enabled = true, profiles = {} }).ok, false)
+    local p2, cur = P.router({}, nil, { sections = { a = { [".type"] = "profile", [".index"] = 0, iccid = F.A } } })
+    t.eq(panel.set_config(p2, { enabled = true, profiles = {} }).ok, false)
+    t.eq(cur.committed, nil)
+  end,
+
+  ["set_config: a failed UCI write is reverted and reported, never committed"] = function(t)
+    for _, what in ipairs({ "delete", "set", "add", "commit" }) do
+      local p, cur = P.router({}, nil, { fail_uci = { [what] = true } })
+      local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A) } })
+      t.eq(r.ok, false, what)
+      t.eq(cur.committed, nil, what)
+      t.eq(count_ops(cur, "revert"), 1, what)
+    end
+  end,
+
+  ["set_config: hostile input is refused before anything is read or written"] = function(t)
+    local bad = {
+      "not a table",
+      { enabled = "1", profiles = {} },
+      { enabled = true },
+      { enabled = true, profiles = { P.profile(F.HOSTILE) } },
+      { enabled = true, profiles = { P.profile(F.A, { name = F.HOSTILE }) } },
+      { enabled = true, profiles = { P.profile(F.A, { name = "two\nlines" }) } },
+      { enabled = true, profiles = { P.profile(F.A, { total_gb = -1 }) } },
+      { enabled = true, profiles = { P.profile(F.A, { total_gb = 1 / 0 }) } },
+      { enabled = true, profiles = { P.profile(F.A, { total_gb = "5" }) } },
+      { enabled = true, profiles = { P.profile(F.A, { next_reset = "2027-02-30" }) } },
+      { enabled = true, profiles = { P.profile(F.A, { ["repeat"] = "weekly" }) } },
+      { enabled = true, profiles = { P.profile(F.A, { home_mcc = "23" }) } },
+      { enabled = true, profiles = { P.profile(F.A, { extra = "x" }) } },
+      { enabled = true, profiles = { P.profile(F.A), P.profile(F.A) } },
+    }
+    for i, params in ipairs(bad) do
+      local p, cur = P.router({})
+      local r = panel.set_config(p, params)
+      t.eq(r.ok, false, "case " .. i)
+      t.ok(#r.errors > 0, "case " .. i)
+      t.eq(#cur.ops, 0, "case " .. i)
+      for _, e in ipairs(r.errors) do
+        t.eq(e:find("%d%d%d%d%d%d%d%d%d%d%d%d"), nil, e)
+      end
+    end
+  end,
+
+  ["set_usage: writes adjust.json atomically with the daemon's shape"] = function(t)
+    local p, _, fs = P.router({})
+    t.eq(panel.set_usage(p, { iccid = F.A, total_gb = 12.5, roaming_gb = 2 }), { ok = true })
+    local a = F.json.decode(fs.files[C.ADJUST])
+    t.eq({ a.iccid, a.total_bytes, a.roaming_bytes }, { F.A, 12.5e9, 2e9 })
+    t.eq(type(a.id), "string")
+    t.eq(fs.files[C.ADJUST .. ".tmp"], nil)
+  end,
+
+  ["set_usage: roaming may be left out; the daemon then keeps its roaming count"] = function(t)
+    local p, _, fs = P.router({})
+    t.eq(panel.set_usage(p, { iccid = F.A, total_gb = 0 }), { ok = true })
+    local a = F.json.decode(fs.files[C.ADJUST])
+    t.eq({ a.total_bytes, a.roaming_bytes }, { 0, nil })
+  end,
+
+  ["set_usage: a correction still waiting is never overwritten"] = function(t)
+    local p, _, fs = P.router({ [C.ADJUST] = '{"id":"x"}' })
+    local r = panel.set_usage(p, { iccid = F.A, total_gb = 1 })
+    t.eq(r.ok, false)
+    t.eq(fs.files[C.ADJUST], '{"id":"x"}')
+  end,
+
+  ["set_usage: a failed write leaves no file and reports"] = function(t)
+    local p, _, fs = P.router({}, nil, { fail = { write = true } })
+    t.eq(panel.set_usage(p, { iccid = F.A, total_gb = 1 }).ok, false)
+    t.eq(fs.files[C.ADJUST], nil)
+  end,
+
+  ["set_usage: hostile or out-of-range input writes nothing"] = function(t)
+    local bad = { "x", { iccid = F.HOSTILE, total_gb = 1 }, { iccid = F.A }, { iccid = F.A, total_gb = -2 },
+      { iccid = F.A, total_gb = 2e6 }, { iccid = F.A, total_gb = 1, roaming_gb = 2 },
+      { iccid = F.A, total_gb = "1" }, { iccid = F.A, total_gb = 0 / 0 } }
+    for i, params in ipairs(bad) do
+      local p, _, fs = P.router({})
+      t.eq(panel.set_usage(p, params).ok, false, "case " .. i)
+      t.eq(fs.files[C.ADJUST], nil, "case " .. i)
+    end
+  end,
+}

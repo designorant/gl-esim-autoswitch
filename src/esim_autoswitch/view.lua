@@ -36,14 +36,15 @@ local function used_of(used, limit)
   return gb(used) .. " / " .. (limit and gb(limit) or "none")
 end
 
--- The next scheduled reset, or "-". The engine resets only profiles with a config date; once it has taken that
--- date over (cfg_next_reset), the state's date rules, and a spent one-time reset has none.
-local function next_reset(p, e)
+-- The next scheduled reset (YYYY-MM-DD), or nil. The engine resets only profiles with a config date; once it has
+-- taken that date over (cfg_next_reset), the state's date rules, and a spent one-time reset has none.
+-- p: a validated config profile; e: its state entry. Shared with the admin page (panel.lua).
+function M.next_reset(p, e)
   if p.next_reset == nil then
-    return "-"
+    return nil
   end
   if e.cfg_next_reset == p.next_reset then
-    return e.next_reset or "-"
+    return e.next_reset
   end
   return p.next_reset
 end
@@ -62,7 +63,7 @@ local function row(p, e, state, now)
   -- Masked before padding: a cut ICCID used as a name would be too short for the caller's mask.
   return pad(M.mask(p.name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
     .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
-    .. pad(next_reset(p, e), 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
+    .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
 -- status(cfg, state, now, date, unreadable) -> lines. state may be nil (nothing saved yet). Callers mask the

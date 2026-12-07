@@ -10,6 +10,7 @@
         "auto_switching": "Automatic switching",
         "auto_on": "Moves to the next profile when one runs out or loses service.",
         "auto_off": "Off: usage is still counted, but nothing switches.",
+        "status_title": "Status",
         "now": "Now",
         "now_using_home": "Using {name}, at home",
         "now_using_roaming": "Using {name}, roaming",

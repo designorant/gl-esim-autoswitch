@@ -97,7 +97,7 @@ function ready(over) {
 }
 function render(v) { return component.render.call(v, h); }
 
-const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "button", "gl-title", "gl-card", "gl-button",
+const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "button", "h1", "h2", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip", "GlDraggableSort",
   "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
 
@@ -797,6 +797,23 @@ test("T6: the stock GlDropdown is keyboard operable from outside: named trigger,
   run();
   delete global.document;
   assert.notStrictEqual(log[log.length - 1], "trigger");
+});
+
+test("T7: h1 then h2 headings in stock title slots; profiles and log are lists; log times carry datetime", () => {
+  const tree = render(ready());
+  const heads = find(tree, (n) => /^h[1-6]$/.test(n.tag)).map((n) => [n.tag, text(n)]);
+  assert.deepStrictEqual(heads, [["h1", "eSIM Auto Switch"], ["h2", "Status"], ["h2", "Profiles, in switching order"],
+    ["h2", "Profiles on the card not in the list"], ["h2", "Switch log"]]);
+  assert.strictEqual(find(tree, (n) => n.tag === "h1")[0].data.slot, "title");
+  assert.ok(find(tree, (n) => n.tag === "h2" && n.data.slot !== "title").every((n) => /esa-sr/.test(n.data.staticClass)));
+  const list = find(tree, (n) => n.tag === "GlDraggableSort")[0];
+  assert.strictEqual(list.data.attrs.tag, "ul");
+  assert.strictEqual(list.data.attrs.role, "list");
+  assert.deepStrictEqual(list.children.map((n) => n.tag), ["li", "li", "li"]);
+  const times = find(find(tree, (n) => n.data.staticClass === "esa-log"), (n) => n.tag === "time");
+  assert.deepStrictEqual(times.map((n) => n.data.attrs.datetime), ["2027-01-15T07:00:41.000Z", "2027-01-15T07:00:00.000Z"]);
+  assert.strictEqual(H.isoTime("x"), "");
+  assert.strictEqual(find(tree, (n) => n.data.ref === "esa-h-profiles")[0].data.attrs.tabindex, -1);
 });
 
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {

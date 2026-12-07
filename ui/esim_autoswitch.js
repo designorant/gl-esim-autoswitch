@@ -216,6 +216,12 @@ module.exports = (function () {
     return String(today || "").slice(0, 4) === m[1] ? out : out + " " + m[1];
   };
 
+  // A machine-readable time for <time datetime>, "" for a bad epoch.
+  H.isoTime = function (epoch) {
+    var d = new Date(Number(epoch) * 1000);
+    return isNaN(d.getTime()) ? "" : d.toISOString();
+  };
+
   H.clock = function (epoch) {
     var d = new Date(epoch * 1000);
     return isNaN(d.getTime()) ? "" : pad2(d.getHours()) + ":" + pad2(d.getMinutes());
@@ -457,6 +463,8 @@ module.exports = (function () {
     W + ".esa-handle{cursor:move}",
     W + ".esa-handle:hover,.esa-handle:focus{background:var(--icon-active);color:var(--icon-hover)}",
     W + ".esa-handle-off{color:var(--icon-disabled)}",
+    W + ".esa-h{font:inherit;color:inherit;margin:0;padding:0;letter-spacing:inherit;text-transform:inherit}",
+    W + ".esa-list,.esa-plain-list,.esa-log{margin:0;padding:0;list-style:none}",
     W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
     W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
       "color:var(--icon)}",
@@ -553,13 +561,24 @@ module.exports = (function () {
     });
   };
 
+  // A real heading inside a stock title slot, in the stock look (the slot's own font and colour); sr: visually hidden.
+  render.heading = function (h, level, text, slot, sr) {
+    return h("h" + level, { slot: slot || undefined, staticClass: sr ? "esa-h esa-sr" : "esa-h" }, text);
+  };
+
+  // A stock gl-card whose title is an h2; ref: a heading that takes focus when its target is gone (tabindex -1).
+  render.card = function (h, title, body, ref) {
+    var head = h("h2", { slot: "title", ref: ref, staticClass: "esa-h", attrs: ref ? { tabindex: -1 } : {} }, title);
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: title } }, [head].concat(body));
+  };
+
   render.button = function (h, text, onClick, attrs, extra) {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
-    return h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-head" }, [
+    return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true), h("div", { staticClass: "esa-head" }, [
       h("div", { staticClass: "esa-head-switch" }, [
         render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; }, { disabled: locked }),
         h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
@@ -656,7 +675,7 @@ module.exports = (function () {
     var t = vm.tr, locked = vm.saving;
     var when = rv.reset.key === "resets_on" ? t("resets_on", rv.reset.values) + ", " + t("repeat_" + rv.reset.repeat + "_short")
       : t("no_reset");
-    return h("div", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
+    return h("li", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
       h("div", { staticClass: "esa-id" }, [
         render.handle(h, vm, rv),
         h("span", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: rv.position }) } }, String(rv.position)),
@@ -684,9 +703,9 @@ module.exports = (function () {
   render.profiles = function (h, vm) {
     var d = vm.draft, s = vm.status, t = vm.tr;
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
-    var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "div",
+    var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "ul", role: "list",
       handle: ".esa-handle" }, on: { change: vm.reorder } }, rows) : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body]);
+    return render.card(h, t("profiles_title"), [body], "esa-h-profiles");
   };
 
   render.unmanaged = function (h, vm) {
@@ -694,21 +713,22 @@ module.exports = (function () {
     var body;
     if (s.card_known === false) body = h("div", { staticClass: "esa-empty" }, t("card_unknown"));
     else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
-    else body = h("ul", { staticClass: "esa-plain-list" }, list.map(function (u) {
+    else body = h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, list.map(function (u) {
       var name = u.name || t("unnamed");
       return h("li", { key: u.iccid }, [h("span", name + " · " + t("iccid_end", { last4: H.last4(u.iccid) })),
         render.button(h, t("add"), function () { vm.add(u); }, { type: "primary", disabled: vm.saving,
           "aria-label": t("add_label", { name: name }) })]);
     }));
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("unmanaged_title") } }, [body]);
+    return render.card(h, t("unmanaged_title"), [body]);
   };
 
   render.log = function (h, vm) {
     var t = vm.tr, events = vm.status.events || [];
-    var body = events.length ? h("ul", { staticClass: "esa-log" }, events.map(function (e, i) {
-      return h("li", { key: i }, [h("time", H.time(e.at)), h("span", e.text || t("event_unknown"))]);
+    var body = events.length ? h("ul", { staticClass: "esa-log", attrs: { role: "list" } }, events.map(function (e, i) {
+      return h("li", { key: i }, [h("time", { attrs: { datetime: H.isoTime(e.at) } }, H.time(e.at)),
+        h("span", e.text || t("event_unknown"))]);
     })) : h("div", { staticClass: "esa-empty" }, t("no_events"));
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("log_title") } }, [body]);
+    return render.card(h, t("log_title"), [body]);
   };
 
   // A stock dialog: el-dialog with .dialog-main (the panel's padding and scrolling) and a .btns footer.
@@ -1123,7 +1143,8 @@ module.exports = (function () {
       }
     },
     render: function (h) {
-      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title"), capitalize: false } })];
+      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title"), capitalize: false } },
+        [render.heading(h, 1, t("title"), "title")])];
       if (vm.loading && !vm.status) {
         kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty" }, t("loading"))]));
       } else if (!vm.canEdit) {

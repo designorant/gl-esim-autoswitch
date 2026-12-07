@@ -40,8 +40,9 @@ names.
   <img src="docs/mockup-edit.png" alt="Design mockup of the Edit dialog" width="560">
 </p>
 
-These are design mockups of the admin page, not screenshots of working software. The profiles, usage figures and
-dates are sample data. The page is being built to this design; real screenshots will replace the mockups.
+These are design mockups of the admin page, not screenshots of working software. The carriers, plans, usage figures and
+dates are sample data: they show a router abroad, where the first profile has used up its roaming allowance and
+the daemon has moved to the next one. The page is being built to this design; real screenshots will replace the mockups.
 
 ## Features
 

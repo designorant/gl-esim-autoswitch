@@ -393,7 +393,8 @@ changes: a switch sends its one setting, Edit sends only the fields you changed 
 option keeps its stored text exactly. While a request is on its way the other controls wait; when the router
 accepts it, the page reads the status again at once and shows the router's values. If the router refuses a
 change, the control goes back to the router's value and the router's reason shows once. A dialog stays open
-with the reason inside it, an error about a field under that field. The router saves nothing if the result
+with the reason inside it; in Edit, an error about that field of the profile being edited shows under the field
+(errors about another profile stay in the dialog's list). The router saves nothing if the result
 would have any config error, including an error already in a `main` option. A reset date of today or earlier
 asks first ("Reset usage now?"), because the daemon then resets that counter at once; **Cancel** returns to the
 Edit dialog. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes

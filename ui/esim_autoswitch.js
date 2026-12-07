@@ -587,20 +587,37 @@ module.exports = (function () {
 
   // aria-describedby and aria-invalid of a field: its error text first (if any), then its help texts.
   // A reply from set_config, set_usage or rearm_seed as a refusal to keep on screen: null when it was accepted. For the
-  // Edit dialog an error about one of its fields goes under that field (fields), the rest stay in errors.
-  H.refusal = function (r, where) {
+  // Edit dialog (scope: H.editScope of its request) an error about the profile being edited and one of its fields goes
+  // under that field (fields); every other error stays in errors, as does each one when the scope is unknown.
+  H.refusal = function (r, where, scope) {
     if (r && r.ok) return null;
     var out = { where: where, errors: [], fields: {} };
     ((r && r.errors) || []).map(String).forEach(function (e) {
-      var f = where === "edit" ? H.errorField(e) : null;
+      var at = where === "edit" && scope ? H.errorTarget(e, scope) : null;
+      var f = at && at.iccid === scope.iccid ? at.field : null;
       if (f && !out.fields[f]) out.fields[f] = e;
       else out.errors.push(e);
     });
     return out;
   };
 
-  // The Edit field a router error names (its option word, or "reset date"), or null. Never by the profile's position:
-  // with partial, a validation error numbers the stored order.
+  // What an Edit request's errors are numbered by (ui-contract.md, set_config with partial): input errors
+  // ("profile N: …") by the request's profiles (rows), config validation errors ("profile N.field: …") by the stored
+  // order when the request went (order: the page's last status, taken before the send).
+  H.editScope = function (s, req, iccid) {
+    return { iccid: iccid, order: H.order(s), rows: ((req && req.profiles) || []).map(function (r) { return r.iccid; }) };
+  };
+
+  // The profile and Edit field a router error is about, as { iccid, field }, or null when it names neither.
+  H.errorTarget = function (e, scope) {
+    var m = /^profile (\d+)\.(total_gb|roaming_gb|next_reset|repeat)\b/.exec(e);
+    if (m) return { iccid: scope.order[Number(m[1]) - 1], field: m[2] };
+    m = /^profile (\d+): (.*)$/.exec(e);
+    var f = m ? H.errorField(m[2]) : null;
+    return f ? { iccid: scope.rows[Number(m[1]) - 1], field: f } : null;
+  };
+
+  // The Edit field an error's text names (its option word, or "reset date"), or null.
   H.errorField = function (e) {
     var m = /\b(total_gb|roaming_gb|next_reset|repeat)\b/.exec(String(e));
     return m ? m[1] : /reset date/.test(String(e)) ? "next_reset" : null;
@@ -1523,7 +1540,7 @@ module.exports = (function () {
       // fails; the next reply replaces it.
       // opts: { focus: the ref that keeps focus on failure, done(reply): after a success and its re-poll,
       // refused(reply): true when it handled the refusal itself, dialog: the dialog that sent it (a refusal marks it and
-      // takes focus back only while that same dialog is open) }.
+      // takes focus back only while that same dialog is open), scope: what its errors are numbered by (H.editScope) }.
       apply: function (req, what, opts) {
         var vm = this, reply = null;
         opts = opts || {};
@@ -1551,7 +1568,7 @@ module.exports = (function () {
             vm.release();
             if (ok) { if (opts.done) opts.done(reply); }
             else if (!(opts.refused && opts.refused(reply))) {
-              vm.report(reply, what, opts.dialog);
+              vm.report(reply, what, opts.dialog, opts.scope);
               if (opts.focus && (!opts.dialog || vm.dialog === opts.dialog)) vm.focusAfter(opts.focus);
             }
             vm.checkDialog();
@@ -1799,10 +1816,11 @@ module.exports = (function () {
       // dl: the Edit dialog that sends; a late reply closes or marks only that dialog, while it is open.
       sendEdit: function (req, dl) {
         var vm = this;
-        return vm.apply(req, "edit", { focus: "esa-edit-save", dialog: dl, done: function () {
-          if (vm.dialog === dl) vm.closeDialog();
-          vm.$message.success(vm.tr("saved"));
-        } });
+        return vm.apply(req, "edit", { focus: "esa-edit-save", dialog: dl, scope: H.editScope(vm.status, req, dl.iccid),
+          done: function () {
+            if (vm.dialog === dl) vm.closeDialog();
+            vm.$message.success(vm.tr("saved"));
+          } });
       },
       // "Reset usage now?": Save and reset sends from the Edit dialog; Cancel returns to it with its form.
       confirmReset: function () {
@@ -1888,9 +1906,9 @@ module.exports = (function () {
       },
       // A refusal: the stock message (role=alert) says it once; in a dialog and by Rearm it also stays on screen as a
       // block without a live role (render.refused), an Edit error under its field.
-      // dialog: the dialog that sent the request; its block shows only in that same dialog.
-      report: function (r, where, dialog) {
-        this.refused = H.refusal(r, where);
+      // dialog: the dialog that sent the request; its block shows only in that same dialog. scope: H.refusal's.
+      report: function (r, where, dialog, scope) {
+        this.refused = H.refusal(r, where, scope);
         if (this.refused) this.refused.dialog = dialog || null;
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr(where === "rearm" ? "not_rearmed" : "not_saved") + (errs.length ? " " + errs.join("; ") : ""));
@@ -1899,7 +1917,7 @@ module.exports = (function () {
       fieldErr: function (key) {
         var e = (this.formErrors || {})[key], r = this.refused;
         if (e) return this.tr(e);
-        return r && r.where === "edit" && r.dialog === this.dialog && r.fields[key] ? r.fields[key] : "";
+        return r && r.where === "edit" && (!r.dialog || r.dialog === this.dialog) && r.fields[key] ? r.fields[key] : "";
       }
     },
     render: function (h) {

@@ -391,7 +391,8 @@ function pageStates() {
   removing.openRemove(A);
   const refused = ready();
   refused.openEdit(A);
-  refused.report({ ok: false, errors: ["profile 1: total_gb must be a number from 0 to 1000000, or \"\" for none", "x"] }, "edit");
+  refused.report({ ok: false, errors: ["profile 1: total_gb must be a number from 0 to 1000000, or \"\" for none", "x"] }, "edit",
+    refused.dialog, { iccid: A, order: [A, B, C], rows: [A] });
   return { clean, edit, usage, confirm, saving, ordering, failed, removing, refused };
 }
 
@@ -556,7 +557,8 @@ test("T4: a refusal is said once by the stock message; a dialog keeps it on scre
   assert.deepStrictEqual(H.refusal(null, "usage"), { where: "usage", errors: [], fields: {} });
   const above = "profile 2.roaming_gb: '30' is above total_gb '10': a roaming cap cannot be more than the total";
   const date = "profile 1: the reset date is not a valid YYYY-MM-DD date", rep = "profile 1: repeat must be monthly, 30d or none";
-  assert.deepStrictEqual(H.refusal({ ok: false, errors: [above, date, rep, "the config could not be saved"] }, "edit"),
+  // Editing B (stored position 2, the request's only row): V6 matches by the contract's numbering, so the scope is given.
+  assert.deepStrictEqual(H.refusal({ ok: false, errors: [above, date, rep, "the config could not be saved"] }, "edit", { iccid: B, order: [A, B, C], rows: [B] }),
     { where: "edit", errors: ["the config could not be saved"], fields: { roaming_gb: above, next_reset: date, repeat: rep } });
   const v = ready({ replies: { set_usage: () => Promise.resolve({ ok: false, errors: ["used total must be a number from 0 to 1000000"] }) } });
   v.openUsage(A);
@@ -2321,4 +2323,40 @@ test("V5: Rearm stays locked until its refresh settles (one send per attempt); f
   } finally {
     delete global.document;
   }
+});
+
+test("V6: a router error marks an Edit field only when its profile (by the contract's numbering) and field are the ones edited", async () => {
+  const capB = "profile 2.roaming_gb: '30' is above total_gb '10': a roaming cap cannot be more than the total";
+  const invalid = (v, id) => find(visibleDialog(v), (n) => n.tag === "el-input" && n.data.attrs.id === id)[0].data.attrs["aria-invalid"];
+  const summary = (v) => find(visibleDialog(v), (n) => n.tag === "gl-tips").map(text);
+  const a = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: [capB] }) } });
+  a.openEdit(A);
+  a.form.roaming_gb = "5";
+  await a.saveEdit();
+  assert.strictEqual(invalid(a, "esa-roaming"), "false", "B's cap is not A's field");
+  assert.deepStrictEqual(summary(a), ["Not saved. " + capB]);
+  const b = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: [capB, "profile 1: total_gb must be a number from 0 to 1000000, or \"\" for none"] }) } });
+  b.openEdit(B);
+  b.form.roaming_gb = "10";
+  await b.saveEdit();
+  assert.deepStrictEqual([invalid(b, "esa-roaming"), invalid(b, "esa-total")], ["true", "true"], "stored position 2 and request row 1 are B");
+  assert.deepStrictEqual(summary(b), []);
+  // Numbered by the stored order when the request went: a poll that reorders meanwhile does not move the error.
+  const w = deferred(), poll = deferred();
+  const capA = "profile 1.roaming_gb: '45' is above total_gb '40': a roaming cap cannot be more than the total";
+  const c = ready({ replies: { set_config: () => w.p, get_status: () => poll.p } });
+  c.fetch();
+  c.openEdit(A);
+  c.form.roaming_gb = "45";
+  const pending = c.saveEdit();
+  poll.resolve(status({ profiles: [1, 0, 2].map((i) => status().profiles[i]) }));
+  await flush();
+  w.resolve({ ok: false, errors: [capA, "profile 3.total_gb: 'x' is not a number 0-1000000; profile disabled"] });
+  await pending;
+  assert.deepStrictEqual(H.order(c.status), [B, A, C], "the held poll was applied");
+  assert.strictEqual(invalid(c, "esa-roaming"), "true");
+  assert.strictEqual(invalid(c, "esa-total"), "false");
+  assert.deepStrictEqual(summary(c), ["Not saved. profile 3.total_gb: 'x' is not a number 0-1000000; profile disabled"]);
+  // Without knowing the request, nothing is matched: every error stays in the summary.
+  assert.deepStrictEqual(H.refusal({ ok: false, errors: [capB] }, "edit"), { where: "edit", errors: [capB], fields: {} });
 });

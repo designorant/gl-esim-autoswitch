@@ -15,26 +15,40 @@ local function forced(cfg)
   return nil
 end
 
--- The serving MCC against the profile's home_mcc when both are known, else nil.
-local function mcc_roaming(profile_cfg, obs)
-  local home_mcc = profile_cfg and profile_cfg.home_mcc
+-- home(profile_cfg, pstate) -> mcc|nil, source: a profile's effective home MCC. The config home_mcc is an override
+-- (source "config"); else the MCC learned while the profile was active, pstate.learned_mcc ("learned"); else nil
+-- ("unknown"). Shared with the admin page (panel_rows.lua).
+function M.home(profile_cfg, pstate)
+  if profile_cfg and util.valid_mcc(profile_cfg.home_mcc) then
+    return profile_cfg.home_mcc, "config"
+  end
+  if type(pstate) == "table" and util.valid_mcc(pstate.learned_mcc) then
+    return pstate.learned_mcc, "learned"
+  end
+  return nil, "unknown"
+end
+
+-- The serving MCC against the profile's effective home MCC when both are known, else nil.
+local function mcc_roaming(profile_cfg, pstate, obs)
+  local home_mcc = M.home(profile_cfg, pstate)
   if type(obs.mcc) == "string" and obs.mcc ~= "" and home_mcc then
     return obs.mcc ~= home_mcc
   end
   return nil
 end
 
--- roaming(cfg, profile_cfg, obs) -> bool|nil: the one roaming rule, for the active profile and for candidates.
--- location home/roaming forces the answer. auto: the profile's home_mcc and the serving MCC both known -> they
--- differ, whatever the registration code says; else registered roaming -> true, registered home -> false; else nil.
--- For a candidate the registration describes the active profile: the best prediction there is.
-function M.roaming(cfg, profile_cfg, obs)
+-- roaming(cfg, profile_cfg, obs, pstate) -> bool|nil: the one roaming rule, for the active profile and for
+-- candidates. pstate: the profile's state entry (its learned_mcc), may be nil.
+-- location home/roaming forces the answer. auto: the effective home MCC (M.home) and the serving MCC both known ->
+-- they differ, whatever the registration code says; else registered roaming -> true, registered home -> false; else
+-- nil. For a candidate the registration describes the active profile: the best prediction there is.
+function M.roaming(cfg, profile_cfg, obs, pstate)
   obs = obs or {}
   local f = forced(cfg)
   if f ~= nil then
     return f
   end
-  local m = mcc_roaming(profile_cfg, obs)
+  local m = mcc_roaming(profile_cfg, pstate, obs)
   if m ~= nil then
     return m
   end
@@ -47,9 +61,10 @@ function M.roaming(cfg, profile_cfg, obs)
   return nil
 end
 
--- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil, for the active profile: M.roaming, or last when unknown.
-function M.is_roaming(cfg, profile_cfg, obs, last)
-  local r = M.roaming(cfg, profile_cfg, obs)
+-- is_roaming(cfg, profile_cfg, obs, last, pstate) -> bool|nil, for the active profile: M.roaming, or last when
+-- unknown.
+function M.is_roaming(cfg, profile_cfg, obs, last, pstate)
+  local r = M.roaming(cfg, profile_cfg, obs, pstate)
   if r == nil then
     return last
   end
@@ -57,8 +72,8 @@ function M.is_roaming(cfg, profile_cfg, obs, last)
 end
 
 -- A candidate's roaming flag if enabled now: M.roaming, or the active profile's flag when the reading is unknown.
-local function candidate_roaming(cfg, profile_cfg, obs, active_roaming)
-  local r = M.roaming(cfg, profile_cfg, obs)
+local function candidate_roaming(cfg, profile_cfg, pstate, obs, active_roaming)
+  local r = M.roaming(cfg, profile_cfg, obs, pstate)
   if r == nil then
     return active_roaming
   end
@@ -116,7 +131,7 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   local profiles = (state and state.profiles) or {}
   for _, p in ipairs(cfg.profiles or {}) do
     if p.iccid ~= exclude_iccid then
-      local roaming = candidate_roaming(cfg, p, obs, active_roaming)
+      local roaming = candidate_roaming(cfg, p, profiles[p.iccid], obs, active_roaming)
       local ok = M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now)
       if ok then
         return p.iccid

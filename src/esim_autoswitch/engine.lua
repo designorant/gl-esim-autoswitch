@@ -74,7 +74,8 @@ local function book(ctx)
     s.active_iccid = ctx.card
     learn_home(ctx)
   end
-  s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming)
+  s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming,
+    s.active_iccid and s.profiles[s.active_iccid])
 end
 
 -- A correction sets total_bytes, roaming_bytes or both; a counter it leaves out keeps its value at apply time.

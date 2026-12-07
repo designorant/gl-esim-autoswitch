@@ -165,7 +165,7 @@ If you change `state_dir` or `run_dir`, change the same paths in
 | `enabled` | `1` | `0` keeps the profile out of switching. Its usage is still counted. |
 | `total_gb` | empty | Total limit in GB (10^9 bytes). Empty means no limit. A bad value disables the profile. |
 | `roaming_gb` | empty | Roaming cap in GB, inside the total limit. Empty means no separate cap. Above `total_gb` it is cut to `total_gb`. |
-| `home_mcc` | empty | The profile's home country code (3 digits), for roaming detection. |
+| `home_mcc` | empty | The profile's home country code (3 digits), for roaming detection. Optional: the daemon learns it the first time the profile is active. Set it only to override the learned value. |
 | `next_reset` | empty | The next reset date, `YYYY-MM-DD`, at local midnight. Empty means no reset. |
 | `repeat` | `none` | `monthly`, `30d` or `none`. |
 
@@ -190,11 +190,18 @@ The daemon runs one tick every `tick_s` seconds.
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
   roaming cap is still usable at home.
+- **Home country.** Each profile's home country code (MCC) is the first three
+  digits of its IMSI. The eSIM service reports the IMSI of the active profile
+  only, so the daemon learns a profile's home MCC the first time it is active
+  and keeps it in its state. It keeps only those three digits, never the IMSI.
+  A `home_mcc` in the config overrides the learned value. A profile that has
+  never been active has no known home country yet.
 - **Roaming.** One rule judges the active profile and every candidate.
-  `location home` or `roaming` forces the answer. Otherwise, when the profile
-  has a `home_mcc` and the serving network's MCC is known, the profile roams
-  when they differ, whatever the registration says. Otherwise the registration
-  decides (status 5 is roaming); for a candidate that is the best prediction.
+  `location home` or `roaming` forces the answer. Otherwise, when the profile's
+  home MCC (set or learned) and the serving network's MCC are both known, the
+  profile roams when they differ, whatever the registration says. Otherwise the
+  registration decides (status 5 is roaming); for a candidate that is the best
+  prediction.
   After a switch, or a profile you chose by hand, the old profile's roaming
   state is dropped: until the new profile is registered, its bytes count as
   not roaming and no roaming cap applies.

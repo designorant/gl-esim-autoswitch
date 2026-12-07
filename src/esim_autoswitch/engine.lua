@@ -56,12 +56,14 @@ local function normalize(state)
   else
     sw.bytes = is_bytes(sw.bytes) and sw.bytes or 0
     sw.roaming_bytes = is_bytes(sw.roaming_bytes) and sw.roaming_bytes or 0
+    sw.unsampled = sw.unsampled == true or nil
   end
   return s
 end
 
 -- Books the tick's bytes, with the roaming flag from the start of the tick, to the profile active at the previous
--- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them). A baseline taken
+-- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them, before resets and
+-- corrections, so both apply to the settled totals). A baseline taken
 -- on another interface (state.last.ifname differs from cfg.ifname) is dropped: the sample only sets a new one.
 -- Then adopts the card's active profile and re-reads roaming.
 local function book(ctx)
@@ -218,19 +220,20 @@ function M.tick(cfg, state, obs)
   local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
   local switching_at_start = s.switch ~= nil
 
+  -- Order: book bytes, switch progress (settles the pending bytes), resets, adjust (so a correction on a reset day
+  -- or at switch end is the final value), signal, decide. No decision in a tick that began mid-switch.
   clock_step(ctx)
   book(ctx)
-  resets(ctx) -- before adjust, so a correction made on a reset day survives the reset
+  track_outage(ctx)
+  if ctx.card and switching_at_start then
+    switching.progress(ctx)
+  end
+  resets(ctx)
   adjust(ctx)
   signal(ctx)
   prune_switch_times(s, obs.now)
-  track_outage(ctx)
-  if ctx.card then
-    if switching_at_start then
-      switching.progress(ctx)
-    else
-      switching.decide(ctx)
-    end
+  if ctx.card and not switching_at_start then
+    switching.decide(ctx)
   end
   if obs.stock_cap ~= nil then
     tick.alert(ctx, "stock_cap", obs.stock_cap == true)

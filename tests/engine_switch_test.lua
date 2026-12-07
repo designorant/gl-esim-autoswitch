@@ -67,6 +67,51 @@ return {
     t.eq(sim.state.profiles[A], { total = 350, roaming = 300 }, "roaming by the flag at the start of each tick")
   end,
 
+  ["G1 a switch dispatched without a byte sample books its pending bytes to from on done"] = function(t)
+    local sim = F.sim(nil, F.state({ profiles = { [A] = FULL } }))
+    F.step(sim, { add = 500, obs = { bytes = F.NONE } })
+    t.eq(sim.state.switch, { from = A, to = B, started_at = T0 + 30, bytes = 0, roaming_bytes = 0, unsampled = true })
+    F.step(sim, { card = B })
+    t.eq(sim.state.switch, nil)
+    t.eq(F.total(sim, A), 10 * GB + 500, "the interval cannot be split, so from pays")
+    t.eq(F.total(sim, B), nil, "B pays nothing for it")
+    F.step(sim, { add = 70, card = B })
+    t.eq(F.total(sim, B), 70, "the next tick books normally")
+  end,
+
+  ["G1 an unsampled switch books its pending bytes to from on failure"] = function(t)
+    local sim = F.sim(nil, F.state({ profiles = { [A] = FULL } }))
+    F.step(sim, { add = 500, obs = { bytes = F.NONE } })
+    F.step(sim, { add = 40, obs = { enable_result = "fail" } })
+    t.eq(sim.state.switch, nil)
+    t.eq(F.total(sim, A), 10 * GB + 540)
+  end,
+
+  ["G1 a loaded unsampled mark survives a restart; any other value is dropped"] = function(t)
+    for _, case in ipairs({ { true, A }, { "yes", B } }) do
+      local sim = F.sim(nil, switching({ switch = { from = A, to = B, started_at = T0, bytes = 500, roaming_bytes = 0,
+        unsampled = case[1] } }))
+      F.step(sim, { card = B })
+      t.eq(F.total(sim, case[2]), 500, tostring(case[1]))
+    end
+  end,
+
+  ["G2 a reset on the confirmation tick leaves the target at 0"] = function(t)
+    local cfg = F.cfg({ profiles = { F.prof(A), F.prof(B, { next_reset = F.TODAY, repeat_rule = "30d" }), F.prof(C) } })
+    local sim = F.sim(cfg, switching({ profiles = { [B] = { total = 7, roaming = 0 } },
+      switch = { from = A, to = B, started_at = T0, bytes = 500, roaming_bytes = 0 } }))
+    local actions = F.step(sim, { card = B })
+    t.eq(F.total(sim, B), 0, "the pending bytes belong to the old period")
+    t.eq(F.types(actions), { "log:switch_done", "save", "log:reset" })
+  end,
+
+  ["G2 an absolute correction on the confirmation tick wins"] = function(t)
+    local sim = F.sim(nil, switching({ switch = { from = A, to = B, started_at = T0, bytes = 500, roaming_bytes = 0 } }))
+    local actions = F.step(sim, { card = B, obs = { adjust = { id = "c1", iccid = B, total_bytes = 123 } } })
+    t.eq(sim.state.profiles[B], { total = 123, roaming = 0 }, "the correction is absolute")
+    t.eq(F.types(actions), { "log:switch_done", "save", "log:adjust", "adjust_done" })
+  end,
+
   ["no new decision in a tick that ends a switch"] = function(t)
     local sim = F.sim(nil, switching({ profiles = { [A] = FULL, [B] = FULL } }))
     local actions = F.step(sim, { card = B })

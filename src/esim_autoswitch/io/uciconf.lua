@@ -16,8 +16,8 @@ M.PACKAGE = "esim_autoswitch"
 M.PATH = "/etc/config/esim_autoswitch"
 local DATE_TIMEOUT_S = 5
 
--- The section's options without UCI's ".type", ".name", ".index" and ".anonymous".
-local function options(section)
+-- The section's options without UCI's ".type", ".name", ".index" and ".anonymous". Shared with panel_config.
+function M.options(section)
   local out = {}
   for k, v in pairs(section) do
     if type(k) == "string" and k:sub(1, 1) ~= "." then
@@ -27,8 +27,9 @@ local function options(section)
   return out
 end
 
--- Sections of one type in file order (.index; .name breaks ties for a cursor without .index).
-local function of_type(all, kind)
+-- Sections of one type in file order (.index; .name breaks ties for a cursor without .index):
+-- {{index, name, section}...}. Shared with panel_config.
+function M.of_type(all, kind)
   local list = {}
   for name, s in pairs(all) do
     if type(s) == "table" and s[".type"] == kind then
@@ -50,12 +51,12 @@ function M.shape(all)
   if type(all) ~= "table" then
     return raw, false
   end
-  local mains = of_type(all, "main")
+  local mains = M.of_type(all, "main")
   if mains[1] then
-    raw.main = options(mains[1].section)
+    raw.main = M.options(mains[1].section)
   end
-  for _, p in ipairs(of_type(all, "profile")) do
-    raw.profiles[#raw.profiles + 1] = options(p.section)
+  for _, p in ipairs(M.of_type(all, "profile")) do
+    raw.profiles[#raw.profiles + 1] = M.options(p.section)
   end
   return raw, mains[1] ~= nil
 end

@@ -257,9 +257,11 @@ browser tab once to see the menu entry. The page shows:
 - The profiles on the card that the config does not list yet, each with **Add**.
 - The last 20 events in plain words.
 
-Edits, moves and adds change nothing until **Save**. Save rewrites only the `profile` sections and
-`main.enabled` of `/etc/config/esim_autoswitch`; other `main` options stay. It saves nothing if the result
-would have any config error, including an error already in a `main` option. A reset date of today or earlier
+Edits, moves and adds change nothing until **Save**. Save changes only what the page sent: the options it
+edited in each `profile` section, the profile order, new profiles and `main.enabled` of
+`/etc/config/esim_autoswitch`. Every other option keeps its stored text exactly. The page never removes a
+profile: a save that leaves out a configured profile is refused (edit the file to remove one). It saves
+nothing if the result would have any config error, including an error already in a `main` option. A reset date of today or earlier
 asks first, because the daemon then resets that counter at once. **Set usage** writes `adjust.json`, which the
 daemon applies on its next tick; one correction waits at a time. Names take letters, digits, spaces, dots,
 dashes and underscores, up to 32: the router's RPC layer refuses other characters.

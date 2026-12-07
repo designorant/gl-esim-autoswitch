@@ -149,8 +149,7 @@ return {
     local p, cur = P.router({}, nil, { sections = sections })
     local beta = P.profile(F.B, { name = "Beta", total_gb = 30.5 })
     beta.roaming_gb, beta.home_mcc = nil, nil
-    local alpha = P.profile(F.A, { name = "Alpha one", enabled = false, ["repeat"] = "30d" })
-    alpha.next_reset = nil
+    local alpha = P.profile(F.A, { name = "Alpha one", enabled = false, ["repeat"] = "30d", next_reset = "" })
     local r = panel.set_config(p, { enabled = false, profiles = { beta, alpha } })
     t.eq(r, { ok = true })
     t.eq(count_ops(cur, "commit"), 1)
@@ -162,6 +161,48 @@ return {
       list[1]["repeat"], list[1].enabled }, { "Beta", "30.5", nil, nil, "2027-02-06", "monthly", "1" })
     t.eq({ list[2].iccid, list[2].name, list[2].enabled, list[2].total_gb, list[2].roaming_gb, list[2].home_mcc,
       list[2].next_reset, list[2]["repeat"] }, { F.A, "Alpha one", "0", "50", "30", "234", nil, "30d" })
+  end,
+
+  ["set_config: a row with only its ICCID keeps every stored option byte for byte; the order still changes"] =
+  function(t)
+    local sections = { main = { [".type"] = "main", [".index"] = 0, enabled = "1" },
+      a = { [".type"] = "profile", [".index"] = 1, iccid = F.A, name = "Bob's plan", total_gb = "0.0004",
+        roaming_gb = "0.00040", note = "kept" },
+      x = { [".type"] = "other", [".index"] = 2, foo = "bar" },
+      b = { [".type"] = "profile", [".index"] = 3, iccid = F.B, total_gb = "007.50", enabled = "1" } }
+    local p, cur = P.router({}, nil, { sections = sections })
+    t.eq(panel.set_config(p, { enabled = true, profiles = { { iccid = F.B }, { iccid = F.A } } }), { ok = true })
+    t.eq(count_ops(cur, "set") + count_ops(cur, "delete") + count_ops(cur, "add"), 0)
+    local list = profiles_of(cur.committed)
+    t.eq({ list[1].iccid, list[1].total_gb, list[1].enabled }, { F.B, "007.50", "1" })
+    t.eq({ list[2].iccid, list[2].name, list[2].total_gb, list[2].roaming_gb, list[2].note },
+      { F.A, "Bob's plan", "0.0004", "0.00040", "kept" })
+    t.eq(cur.committed.x.foo, "bar")
+    t.eq(cur.committed.main.enabled, "1")
+  end,
+
+  ["set_config: sent options change, \"\" deletes one, a new ICCID gets a section; the rest stays"] = function(t)
+    local p, cur = P.router({})
+    local r = panel.set_config(p, { enabled = true, profiles = { { iccid = F.C, name = "Gamma", total_gb = 2 },
+      { iccid = F.A, roaming_gb = "", next_reset = "2027-03-01" }, { iccid = F.B, enabled = false } } })
+    t.eq(r, { ok = true })
+    local list = profiles_of(cur.committed)
+    t.eq({ list[1].iccid, list[1].name, list[1].total_gb, list[1].enabled }, { F.C, "Gamma", "2", nil })
+    t.eq({ list[2].iccid, list[2].name, list[2].total_gb, list[2].roaming_gb, list[2].next_reset,
+      list[2]["repeat"] }, { F.A, "Alpha", "10", nil, "2027-03-01", "monthly" })
+    t.eq({ list[3].iccid, list[3].enabled, list[3].name }, { F.B, "0", nil })
+    t.eq(count_ops(cur, "add"), 1)
+  end,
+
+  ["set_config: a config file with a repeated or invalid ICCID is not touched"] = function(t)
+    local sections = { main = { [".type"] = "main", [".index"] = 0 },
+      a = { [".type"] = "profile", [".index"] = 1, iccid = F.A }, b = { [".type"] = "profile", [".index"] = 2,
+      iccid = F.A } }
+    local p, cur = P.router({}, nil, { sections = sections })
+    local r = panel.set_config(p, { enabled = true, profiles = { { iccid = F.A } } })
+    t.eq(r.ok, false)
+    t.ok(r.errors[1]:find("profile 2"), r.errors[1])
+    t.eq(cur.committed, nil)
   end,
 
   ["set_config: an empty list is refused while the config has profiles; with none it saves"] = function(t)
@@ -219,9 +260,10 @@ return {
   end,
 
   ["set_config: a failed UCI write is reverted and reported, never committed"] = function(t)
-    for _, what in ipairs({ "delete", "set", "add", "commit" }) do
+    for _, what in ipairs({ "delete", "set", "add", "reorder", "commit" }) do
       local p, cur = P.router({}, nil, { fail_uci = { [what] = true } })
-      local r = panel.set_config(p, { enabled = true, profiles = { P.profile(F.A), P.profile(F.B) } })
+      local list = { P.profile(F.A, { total_gb = "" }), P.profile(F.B), P.profile(F.C) }
+      local r = panel.set_config(p, { enabled = true, profiles = list })
       t.eq(r.ok, false, what)
       t.eq(cur.committed, nil, what)
       t.eq(count_ops(cur, "revert"), 1, what)

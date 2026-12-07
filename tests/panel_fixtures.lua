@@ -13,7 +13,9 @@ local function copy(t)
 end
 
 -- A fake uci cursor over a package table (name -> section). Records every call in ops; fail = {method = true}
--- makes that method return false. Commit copies the working tree into committed.
+-- makes that method return false. Commit copies the working tree into committed. Behaves as the router's libuci
+-- did when probed: deleting a missing option returns false; add appends; reorder(pkg, sec, pos) moves a section to
+-- the 0-based position pos and renumbers .index.
 function P.cursor(sections, fail)
   fail = fail or {}
   local c = { ops = {}, work = copy(sections), committed = nil, n = 0 }
@@ -25,10 +27,39 @@ function P.cursor(sections, fail)
     return pkg == "esim_autoswitch" and copy(self.work) or nil
   end
   function c:get() return nil end
-  function c:delete(pkg, name)
-    op("delete", pkg, name)
-    if fail.delete then return false end
+  local function ordered(work)
+    local list = {}
+    for name, sec in pairs(work) do
+      list[#list + 1] = { name = name, index = sec[".index"] }
+    end
+    table.sort(list, function(a, b) return a.index < b.index end)
+    return list
+  end
+  function c:delete(pkg, name, option)
+    op("delete", pkg, name, option)
+    if fail.delete or self.work[name] == nil then return false end
+    if option ~= nil then
+      if self.work[name][option] == nil then return false end
+      self.work[name][option] = nil
+      return true
+    end
     self.work[name] = nil
+    return true
+  end
+  function c:reorder(pkg, name, pos)
+    op("reorder", pkg, name, pos)
+    if fail.reorder or self.work[name] == nil then return false end
+    local list = ordered(self.work)
+    for i, e in ipairs(list) do
+      if e.name == name then
+        table.remove(list, i)
+        break
+      end
+    end
+    table.insert(list, math.min(pos + 1, #list + 1), { name = name })
+    for i, e in ipairs(list) do
+      self.work[e.name][".index"] = i - 1
+    end
     return true
   end
   function c:set(pkg, sec, key, value)
@@ -42,7 +73,8 @@ function P.cursor(sections, fail)
     if fail.add then return nil end
     self.n = self.n + 1
     local name = "cfg" .. self.n
-    self.work[name] = { [".type"] = kind, [".index"] = 100 + self.n }
+    local list = ordered(self.work)
+    self.work[name] = { [".type"] = kind, [".index"] = #list > 0 and list[#list].index + 1 or 0 }
     return name
   end
   function c:commit(pkg)

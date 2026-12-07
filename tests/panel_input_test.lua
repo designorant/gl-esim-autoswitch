@@ -21,7 +21,8 @@ return {
 
   ["config: names allow letters, digits, spaces, dots, dashes and underscores only"] = function(t)
     t.ok(input.config({ enabled = true, profiles = { P.profile(F.A, { name = "EE 100GB_v1.2-x" }) } }))
-    for _, name in ipairs({ "", "   ", "a'b", "a;b", "a$b", "tab\there", string.rep("x", 33), 5 }) do
+    t.eq(input.config({ enabled = true, profiles = { { iccid = F.A, name = "" } } }).profiles[1].name, "")
+    for _, name in ipairs({ "   ", "a'b", "a;b", "a$b", "tab\there", string.rep("x", 33), 5 }) do
       t.eq(input.config({ enabled = true, profiles = { P.profile(F.A, { name = name }) } }), nil, tostring(name))
     end
   end,

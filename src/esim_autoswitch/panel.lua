@@ -12,10 +12,8 @@ local daemon = require("esim_autoswitch.daemon")
 local state_mod = require("esim_autoswitch.state")
 local util = require("esim_autoswitch.util")
 local view = require("esim_autoswitch.view")
-local config = require("esim_autoswitch.config")
 local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
-local uciconf = require("esim_autoswitch.io.uciconf")
 
 local M = {}
 
@@ -101,100 +99,8 @@ function M.get_status(p)
   }
 end
 
--- The `main` section's name (found by type, not by name), or nil.
-local function main_name(all)
-  local found
-  for name, sec in pairs(all) do
-    if type(sec) == "table" and sec[".type"] == "main" then
-      local idx = tonumber(sec[".index"]) or math.huge
-      if found == nil or idx < found.idx then
-        found = { name = name, idx = idx }
-      end
-    end
-  end
-  return found and found.name
-end
-
--- Replaces every `profile` section and main.enabled, then commits. Anything else in the file stays.
-local function write_uci(cursor, main, new)
-  local pkg = uciconf.PACKAGE
-  local all = cursor:get_all(pkg)
-  for name, sec in pairs(all) do
-    if type(sec) == "table" and sec[".type"] == "profile" then
-      if not cursor:delete(pkg, name) then
-        return false
-      end
-    end
-  end
-  if not cursor:set(pkg, main, "enabled", new.enabled and "1" or "0") then
-    return false
-  end
-  local order = { "iccid", "name", "enabled", "total_gb", "roaming_gb", "home_mcc", "next_reset", "repeat" }
-  for _, rp in ipairs(new.profiles) do
-    local sec = cursor:add(pkg, "profile")
-    if not sec then
-      return false
-    end
-    for _, key in ipairs(order) do
-      if rp[key] ~= nil and not cursor:set(pkg, sec, key, rp[key]) then
-        return false
-      end
-    end
-  end
-  return cursor:commit(pkg) and true or false
-end
-
--- Refusals for a list that would drop a configured profile: the page never deletes one (only the config file
--- does). current: the stored profile option tables; new: the checked request's profiles.
-local function dropped(current, new)
-  local sent, errors = {}, {}
-  for _, rp in ipairs(new) do
-    sent[rp.iccid] = true
-  end
-  if #new == 0 and #current > 0 then
-    errors[1] = "the profile list is empty, but the config has " .. #current .. " profiles"
-  end
-  for _, rp in ipairs(current) do
-    if util.valid_iccid(rp.iccid) and not sent[rp.iccid] then
-      errors[#errors + 1] = "missing profile ..." .. rp.iccid:sub(-4)
-    end
-  end
-  return errors
-end
-
-function M.set_config(p, params)
-  local new, errors = input.config(params)
-  if not new then
-    return fail(errors)
-  end
-  local a = app.adapters(p)
-  local raw, err = a.uciconf.load()
-  if err ~= nil then
-    return fail({ "the config cannot be read, so it was not changed: " .. util.mask(err) })
-  end
-  local gone = dropped(raw.profiles, new.profiles)
-  if #gone > 0 then
-    return fail(gone)
-  end
-  raw.main.enabled = new.enabled and "1" or "0"
-  raw.profiles = new.profiles
-  local _, check = config.validate(raw)
-  if #check > 0 then
-    return fail(check)
-  end
-  local cursor = p.new_cursor()
-  local ok, all = pcall(cursor.get_all, cursor, uciconf.PACKAGE)
-  local main = ok and type(all) == "table" and main_name(all) or nil
-  if not main then
-    return fail({ "the config has no main section, so it was not changed" })
-  end
-  local wrote, werr = pcall(write_uci, cursor, main, new)
-  if not wrote or not werr then
-    pcall(cursor.revert, cursor, uciconf.PACKAGE)
-    return fail({ "the config could not be saved" .. (wrote and "" or ": " .. util.mask(tostring(werr))) })
-  end
-  return { ok = true }
-end
+-- set_config: panel_config.lua (saves only what was sent).
+M.set_config = require("esim_autoswitch.panel_config").set_config
 
 -- Writes the daemon's correction file (adjust.json); the daemon applies it on its next tick. One correction waits
 -- at a time: a second one is refused until the first is applied, so none is lost.

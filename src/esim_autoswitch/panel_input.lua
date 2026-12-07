@@ -1,8 +1,9 @@
 -- Checks the admin page's input before anything is written. Pure: reads only its arguments.
--- config(params) -> {enabled, profiles = {raw UCI option tables}} | nil, errors
+-- config(params) -> {enabled, profiles = {{iccid, <option> = string}...}} | nil, errors
 --   params: {enabled = bool, profiles = {{iccid, name, enabled, total_gb, roaming_gb, next_reset, repeat,
---   home_mcc}...}} in priority order. Every option comes back as the string UCI stores; an absent option is left
---   out (UCI does not store ''). The result still goes through config.validate before a write.
+--   home_mcc}...}} in priority order; profiles must be a JSON array. Only iccid is required. A sent option comes
+--   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
+--   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
 -- usage(params) -> {iccid, total_bytes, roaming_bytes} | nil, errors
 -- Error texts never hold a run of 12 or more digits (util.mask): profiles are named by position.
 
@@ -69,47 +70,42 @@ local function profile(rp, where, errors)
     out.iccid = rp.iccid
   end
   local name = rp.name
-  if type(name) ~= "string" or #name > M.MAX_NAME or not name:match(M.NAME_PATTERN) or not name:match("%S") then
+  if name ~= nil and name ~= "" and (type(name) ~= "string" or #name > M.MAX_NAME
+    or not name:match(M.NAME_PATTERN) or not name:match("%S")) then
     err("the name must be 1-" .. M.MAX_NAME .. " letters, digits, spaces, dots, dashes or underscores")
   else
     out.name = name
   end
-  if type(rp.enabled) ~= "boolean" then
-    err("enabled must be true or false")
-  else
-    out.enabled = rp.enabled and "1" or "0"
+  if rp.enabled ~= nil then
+    if type(rp.enabled) ~= "boolean" then
+      err("enabled must be true or false")
+    else
+      out.enabled = rp.enabled and "1" or "0"
+    end
   end
   for _, key in ipairs({ "total_gb", "roaming_gb" }) do
     local v = rp[key]
-    if v ~= nil then
+    if v == "" then
+      out[key] = ""
+    elseif v ~= nil then
       if gb_ok(v) then
         out[key] = M.gb_text(v)
       else
-        err(key .. " must be a number from 0 to " .. string.format("%.0f", parse.MAX_GB))
+        err(key .. " must be a number from 0 to " .. string.format("%.0f", parse.MAX_GB) .. ", or \"\" for none")
       end
     end
   end
-  if rp.next_reset ~= nil then
-    if type(rp.next_reset) == "string" and dates.parse(rp.next_reset) then
-      out.next_reset = rp.next_reset
-    else
-      err("the reset date is not a valid YYYY-MM-DD date")
+  local function text(key, ok, what)
+    local v = rp[key]
+    if v == "" or (v ~= nil and type(v) == "string" and ok(v)) then
+      out[key] = v
+    elseif v ~= nil then
+      err(what)
     end
   end
-  if rp["repeat"] ~= nil then
-    if REPEATS[rp["repeat"]] then
-      out["repeat"] = rp["repeat"]
-    else
-      err("repeat must be monthly, 30d or none")
-    end
-  end
-  if rp.home_mcc ~= nil then
-    if type(rp.home_mcc) == "string" and rp.home_mcc:match("^%d%d%d$") then
-      out.home_mcc = rp.home_mcc
-    else
-      err("the home country code must be 3 digits")
-    end
-  end
+  text("next_reset", dates.parse, "the reset date is not a valid YYYY-MM-DD date")
+  text("repeat", function(v) return REPEATS[v] end, "repeat must be monthly, 30d or none")
+  text("home_mcc", function(v) return v:match("^%d%d%d$") end, "the home country code must be 3 digits")
   return out
 end
 

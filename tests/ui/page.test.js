@@ -927,7 +927,11 @@ test("L4: narrow widths stack each row from a container query and the panel's 76
   assert.match(stack, /\.esa-table thead\{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect/);
   assert.doesNotMatch(stack, /thead\{display:none/);
   assert.match(stack.replace(/" \+\s+"/g, ""), /grid-template-areas:'ord name on' 'ord state state' 'ord use use' 'ord reset act' 'ord sig act'/);
-  for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + "\\{[^}]*width:40px;height:40px"));
+  assert.match(css, /\.esa-more-btn\{[^}]*width:40px;height:40px/);
+  assert.match(css, /\.esa-move\{display:flex;flex-direction:column;gap:6px/);
+  assert.match(css, /\.esa-move-btn\{[^}]*width:24px;height:18px/, "24 px wide, 18 px tall, 6 px apart: 24 px circles do not overlap");
+  assert.match(stack, /"\.esa-move\{gap:0\}", "\.esa-move-btn\{width:40px;height:40px\}"/, "40 px targets when stacked");
+  assert.match(css, /\.esa-pos\{width:24px;height:24px;border-radius:50%;background:" \+ WASH\(9, "var\(--background-card\)"\)/);
   assert.match(css, /\.esa-order-btn\{[^}]*height:40px/);
   assert.match(css, /\.esa-more-btn\{[^}]*border:0;/);
   assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
@@ -982,6 +986,7 @@ test("focus rings: the page's own CSS styles keyboard focus with :focus-visible,
     const bare = /:focus(?![-\w(])/.test(r.split("{")[0]);
     if (bare) assert.match(r, /\{outline:0\}$/, "bare :focus may only remove the ring: " + r);
   }
-  for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + ":focus-visible\\{outline:2px solid"));
+  assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
+  assert.match(css, /\.esa-move-btn:focus-visible \.esa-move-ico\{outline:2px solid/);
   assert.match(css, /\.esa-menuitem:focus-visible\{outline:2px solid/);
 });

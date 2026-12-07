@@ -450,6 +450,9 @@ module.exports = (function () {
   // 4.5:1 in the dark theme (measured). Small coloured text (badges, warnings, errors): the theme colour mixed half with the theme's regular text colour,
   // which is dark in the light theme and light in the dark one, so it reaches 4.5:1 in both. Fills keep the bright colour.
   function INK(tone) { return "color-mix(in srgb,var(--" + tone + ") 50%,var(--text-regular))"; }
+  // A faint wash of the theme's text colour: hover backgrounds and the position disc. It is light on the light card
+  // and a little lighter than the dark card, so --text-regular on it keeps its contrast in both themes.
+  function WASH(pct, over) { return "color-mix(in srgb,var(--text-regular) " + pct + "%," + (over || "transparent") + ")"; }
   // Narrow: each table row becomes a stacked block (identity and Use; state; bars; resets and signal beside the menu).
   // Explicit table roles in the markup keep the row/cell semantics when display changes; the header row stays for
   // screen readers, clipped. Applied by a container query on the profiles card (the sidebar makes the viewport a poor
@@ -465,6 +468,7 @@ module.exports = (function () {
     ".esa-c-reset{grid-area:reset}", ".esa-c-sig{grid-area:sig}", ".esa-c-on{grid-area:on}",
     ".esa-c-act{grid-area:act;align-self:center}",
     ".esa-name{max-width:none}", ".esa-ph{display:inline}",
+    ".esa-move{gap:0}", ".esa-move-btn{width:40px;height:40px}",
     ".esa-sig-w,.esa-sig-s{display:inline;font-size:13px}", ".esa-sig-s::before{content:' · ' / ''}"
   ].map(function (r) { return W + r; }).join("");
   var CSS = [
@@ -508,13 +512,18 @@ module.exports = (function () {
     W + ".esa-c-act{width:40px}",
     W + ".esa-ph{display:none}",
     W + ".esa-order-btn{margin:0;min-width:110px;height:40px}",
-    W + ".esa-move{display:flex;flex-direction:column;gap:4px;flex:none}",
-    W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
-      "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",
+    // Move buttons: a compact pair. Each button is the hit area (24 x 18 px, 6 px apart, so 24 px circles on their
+    // centres do not overlap: WCAG 2.5.8 spacing); the 22 x 18 px glyph box inside is what shows. Stacked: 40 x 40 by size.
+    W + ".esa-move{display:flex;flex-direction:column;gap:6px;flex:none}",
+    W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:18px;padding:0;" +
+      "border:0;background:none;color:var(--text-weak);cursor:pointer;font-size:11px;line-height:1}",
+    W + ".esa-move-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:18px;border-radius:4px}",
     // Focus rings use :focus-visible only: keyboard focus shows a ring, a mouse click (and focus the page sets after one) does not.
-    W + ".esa-move-btn:hover,.esa-move-btn:focus-visible{background:var(--icon-active);color:var(--icon-hover)}",
-    W + ".esa-move-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
-    W + ".esa-move-btn:disabled{color:var(--icon-disabled);border-color:var(--icon-disabled);background:none;cursor:not-allowed}",
+    W + ".esa-move-btn:focus{outline:0}",
+    W + ".esa-move-btn:hover .esa-move-ico,.esa-move-btn:focus-visible .esa-move-ico{background:" + WASH(10) + ";color:var(--text-regular)}",
+    W + ".esa-move-btn:focus-visible .esa-move-ico{outline:2px solid var(--primary);outline-offset:1px}",
+    W + ".esa-move-btn:disabled{color:var(--icon-disabled);cursor:not-allowed}",
+    W + ".esa-move-btn:disabled .esa-move-ico{background:none}",
     W + ".esa-move-btn.is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
     W + ".esa-h{font:inherit;color:inherit;margin:0;padding:0;letter-spacing:inherit;text-transform:inherit}",
     W + ".esa-list,.esa-plain-list,.esa-log{margin:0;padding:0;list-style:none}",
@@ -523,15 +532,16 @@ module.exports = (function () {
       "color:var(--icon)}",
     W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:0;border-radius:5px;background:none;color:var(--text-weak);cursor:pointer;font:inherit}",
-    W + ".esa-more-btn:hover,.esa-more-btn:focus-visible{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-more-btn:hover,.esa-more-btn:focus-visible{background:" + WASH(10) + ";color:var(--text-regular)}",
     W + ".esa-more-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-more-btn:disabled{color:var(--icon-disabled);background:none;cursor:not-allowed}",
     // The dropdown's popper is appended to <body>, outside the wrapper.
     ".gl-dropdown-wrapper .esa-menuitem:focus{outline:0}" +
       ".gl-dropdown-wrapper .esa-menuitem:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-h:focus:not(:focus-visible){outline:0}",
-    W + ".esa-pos{width:28px;height:28px;box-sizing:border-box;border-radius:50%;border:1px solid var(--icon);" +
-      "color:var(--text-weak);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;flex:none}",
+    // The position: a light filled disc with the number in the regular text colour (the design's stock .num look).
+    W + ".esa-pos{width:24px;height:24px;border-radius:50%;background:" + WASH(9, "var(--background-card)") + ";" +
+      "color:var(--text-regular);display:inline-flex;align-items:center;justify-content:center;font-weight:400;font-size:13px;flex:none}",
     W + ".esa-name{display:block;max-width:220px;font-weight:700;color:var(--text-regular);font-size:15px;overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap}",
     W + ".esa-sub{color:var(--text-weak);font-size:13px;margin-top:2px}",
@@ -716,7 +726,7 @@ module.exports = (function () {
       return h("button", { ref: rv.refs[dir], staticClass: "esa-move-btn", class: "is-" + dir,
         attrs: { type: "button", disabled: locked || off, "aria-label": t(rv.labels[dir].key, rv.labels[dir].values) },
         on: { click: function () { vm.moveRow(rv.iccid, dir); } } },
-        [h("span", { staticClass: "iconfont icon-arrow-up", attrs: { "aria-hidden": "true" } })]);
+        [h("span", { staticClass: "esa-move-ico", attrs: { "aria-hidden": "true" } }, [h("span", { staticClass: "iconfont icon-arrow-up" })])]);
     };
     return h("div", { staticClass: "esa-move" }, [one("up", rv.position === 1), one("down", rv.position === rv.count)]);
   };

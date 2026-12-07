@@ -31,7 +31,7 @@ return {
     t.eq(cli.main({ "status" }, p), 0)
     t.ok(find(out, "^Renamed") and not find(out, "^Alpha"), table.concat(out, "\n"))
     t.eq(cli.main({ "log" }, p), 0)
-    t.ok(out[#out]:find("to=Renamed", 1, true), out[#out])
+    t.eq(out[#out], "2027-01-15 08:00:00  Switched from ...0022 to Renamed in 3 s.")
     p, out = router({ [LIVE] = state({ card = list, card_at = T0 - 600 }) })
     t.eq(cli.main({ "status" }, p), 0)
     t.ok(find(out, "^Alpha"), table.concat(out, "\n"))
@@ -89,8 +89,8 @@ return {
     local p, out = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     t.eq(cli.main({ "log", "2" }, p), 0)
     t.eq(out, {
-      "2027-01-15 08:00:24  switch_start  from=Alpha  reason=total  to=...0022",
-      "2027-01-15 08:00:25  switch_start  from=Alpha  reason=total  to=...0022",
+      "2027-01-15 08:00:24  Switching from Alpha to ...0022: its data limit is reached.",
+      "2027-01-15 08:00:25  Switching from Alpha to ...0022: its data limit is reached.",
     })
     local p2, out2 = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     cli.main({ "log" }, p2)

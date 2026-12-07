@@ -163,7 +163,9 @@ local function validate_profile(rp, where, errors)
   end
   if total and roaming and roaming > total then
     roaming = total
-    err("roaming_gb", roaming_gb, "is above total_gb; clamped to " .. show(total_gb))
+    -- Worded for both readers: the daemon caps roaming at the total; the admin page refuses the save.
+    err("roaming_gb", roaming_gb,
+      "is above total_gb " .. show(total_gb) .. ": a roaming cap cannot be more than the total")
   end
   p.total_bytes, p.roaming_bytes = total, roaming
 

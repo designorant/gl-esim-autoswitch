@@ -4,8 +4,8 @@
 -- run, once (without --dry-run) and flush take the lock first: held by another process, they print
 -- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
 -- status, log, discover and once --dry-run take no lock.
--- status, once and log never print a full ICCID: status and once mask every line, log masks each text field
--- (view.event) and leaves numbers, such as byte counts, alone. discover prints full ICCIDs, because the config needs them.
+-- status, once and log never print a full ICCID: status and once mask every line, log prints each event in plain
+-- words, masked (view.event, event_text.lua). discover prints full ICCIDs, because the config needs them.
 
 local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")

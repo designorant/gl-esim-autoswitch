@@ -256,7 +256,7 @@ browser tab once to see the menu entry. The page shows:
   down, Disabled, Not on card, Used up), the next reset, the last signal seen, and buttons to move it up or
   down, **Edit** its name, limits, reset date, repeat, home country code and on/off, and **Set usage**.
 - The profiles on the card that the config does not list yet, each with **Add**.
-- The last 20 events in plain words.
+- The last 20 events in plain words, newest first.
 
 Edits, moves and adds change nothing until **Save**. Save changes only what the page sent: the options it
 edited in each `profile` section, the profile order, new profiles and `main.enabled` of
@@ -276,8 +276,9 @@ profile.
 
 How it plugs in: the panel loads `/www/views/gl-sdk4-ui-<view>.common.js` and evaluates it to a Vue 2
 component; `ui/esim_autoswitch.js` is that file, written by hand with render functions (no build step). The
-page calls the RPC object `esim_autoswitch` (`get_status`, `set_config`, `set_usage`), which the panel lets
-only a logged-in admin call. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
+page calls the RPC object `esim_autoswitch` (`get_status`, `set_config`, `set_usage`). The page's backend
+follows the firmware's own access rule: a logged-in admin session, or a process on the router itself, as for
+every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
 `scripts/test-ui.sh` (needs `node`).
 
 ## Accuracy and limits
@@ -307,7 +308,7 @@ only a logged-in admin call. Its logic is in `src/esim_autoswitch/panel.lua`. Ru
 | Command | What it does |
 | --- | --- |
 | `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
-| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line. Runs of 12 or more digits in names, ICCIDs and messages show as their last 4 digits; byte counts show as GB with two decimals. |
+| `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, one per line in plain words, with each profile under the name the card has now. Runs of 12 or more digits show as their last 4 digits; byte counts show as GB with three decimals. |
 | `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |

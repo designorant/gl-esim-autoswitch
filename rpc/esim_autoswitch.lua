@@ -3,9 +3,10 @@
     @object-desc: The eSIM Auto Switch admin page: status, profile settings and usage corrections.
 
     Installed as /usr/lib/oui-httpd/rpc/esim_autoswitch. The router's RPC loader (/usr/share/gl-ngx/oui-rpc.lua)
-    loads it inside nginx and lets only a logged-in admin session call it (rpc.access: aclgroup root). The logic
-    is in esim_autoswitch.panel; this file only wires the router's real I/O into it.
-    Methods: get_status {}, set_config {enabled, profiles}, set_usage {iccid, total_gb, roaming_gb}.
+    loads it inside nginx and applies the firmware's own access rule (rpc.access), as for every stock page: a
+    logged-in admin session, or a request from the router itself. The logic is in esim_autoswitch.panel; this
+    file only wires the router's real I/O into it. No method runs a shell command.
+    Methods: get_status {}, set_config {enabled, profiles}, set_usage {iccid, total_gb?, roaming_gb?}.
 --]]
 
 local M = {}

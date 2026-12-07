@@ -14,6 +14,7 @@ local state_mod = require("esim_autoswitch.state")
 local card = require("esim_autoswitch.card")
 local util = require("esim_autoswitch.util")
 local rows = require("esim_autoswitch.panel_rows")
+local event_text = require("esim_autoswitch.event_text")
 local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
 
@@ -23,6 +24,17 @@ M.EVENTS = 20
 
 local function fail(errors)
   return { ok = false, errors = errors }
+end
+
+-- The events newest first, each with its plain-words text (event_text.lua) beside the logged fields.
+local function events(list, name_of)
+  local out = {}
+  for i = #list, 1, -1 do
+    local e = util.deep_copy(list[i])
+    e.text = event_text.text(e, name_of)
+    out[#out + 1] = e
+  end
+  return out
 end
 
 local function switch_of(s)
@@ -57,7 +69,7 @@ function M.get_status(p)
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.name(s.active_iccid, util.find_profile(cfg, s.active_iccid), list) or nil, unconfigured = card.unconfigured(cfg, list),
-    events = a.new_eventlog(paths.events).tail(M.EVENTS),
+    events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),
   }

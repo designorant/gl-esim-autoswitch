@@ -154,14 +154,15 @@ return {
     t.eq(st.config_errors[1]:find("%d%d%d%d%d%d%d%d%d%d%d%d"), nil)
   end,
 
-  ["get_status: keeps only the last 20 events"] = function(t)
+  ["get_status: keeps only the last 20 events, newest first, each with its plain-words text"] = function(t)
     local lines = {}
     for i = 1, 30 do
       lines[i] = '{"at":' .. (1799990000 + i) .. ',"kind":"alert","alert":"fuse"}'
     end
     local st = panel.get_status(P.router({ [C.EVENTS] = table.concat(lines, "\n") .. "\n" }))
     t.eq(#st.events, 20)
-    t.eq(st.events[20].at, 1799990030)
+    t.eq({ st.events[1].at, st.events[20].at }, { 1799990030, 1799990011 }, "newest first")
+    t.eq(st.events[1].text, "Too many switches in the last hour: switching waits.")
   end,
 
   ["set_config: rewrites the profile sections in the new order and main.enabled, keeps other main options"] = function(t)

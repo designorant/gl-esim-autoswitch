@@ -31,6 +31,7 @@ return {
     t.eq(p.enabled, true, "clamping keeps the profile enabled")
     t.eq(#errors, 1)
     t.ok(joined:find("profile 1.roaming_gb", 1, true))
+    t.eq(errors[1], "profile 1.roaming_gb: '30' is above total_gb '10': a roaming cap cannot be more than the total")
   end,
 
   ["a roaming cap without a total limit is kept"] = function(t)

@@ -3,6 +3,7 @@
 -- %d above 2^31 or for a fraction.
 
 local util = require("esim_autoswitch.util")
+local event_text = require("esim_autoswitch.event_text")
 
 local M = {}
 
@@ -113,51 +114,10 @@ function M.status(cfg, state, now, date, unreadable, name_of)
   return lines
 end
 
-local function value(v)
-  if type(v) == "number" then
-    if v == math.floor(v) then
-      return string.format("%.0f", v)
-    end
-    return string.format("%.14g", v)
-  end
-  if type(v) == "table" then
-    return "{...}"
-  end
-  return tostring(v)
-end
-
--- The event fields that hold a byte count: printed as GB.
-local BYTES = { total = true, roaming = true }
--- The event fields that hold an ICCID: printed as the profile's name when a name_of is given.
-local ICCIDS = { iccid = true, from = true, to = true }
-
--- One event field as "key=value". Text (names, ICCIDs, messages) is masked; numbers are not, so a byte count
--- stays readable (GB with two decimals) and a timestamp stays whole.
-local function field(k, v, name_of)
-  if BYTES[k] and type(v) == "number" then
-    return k .. "=" .. gb(v) .. " GB"
-  end
-  if ICCIDS[k] and name_of and type(v) == "string" then
-    return k .. "=" .. M.mask(name_of(v))
-  end
-  return M.mask(k) .. "=" .. (type(v) == "number" and value(v) or M.mask(value(v)))
-end
-
--- One event as "YYYY-MM-DD HH:MM:SS  kind  key=value ...", keys sorted. Already masked: no run of 12 or more
--- digits in any text field. name_of (optional, card.namer) turns ICCID fields into profile names.
+-- One event as "YYYY-MM-DD HH:MM:SS  <plain words>" (event_text.lua). Already masked: no run of 12 or more digits.
+-- name_of (optional, card.namer) turns ICCIDs into profile names.
 function M.event(e, date, name_of)
-  local keys = {}
-  for k in pairs(e) do
-    if k ~= "at" and k ~= "kind" then
-      keys[#keys + 1] = tostring(k)
-    end
-  end
-  table.sort(keys)
-  local parts = { when(date, e.at), M.mask(tostring(e.kind)) }
-  for _, k in ipairs(keys) do
-    parts[#parts + 1] = field(k, e[k], name_of)
-  end
-  return table.concat(parts, "  ")
+  return when(date, e.at) .. "  " .. event_text.text(e, name_of)
 end
 
 -- A name safe inside UCI single quotes.

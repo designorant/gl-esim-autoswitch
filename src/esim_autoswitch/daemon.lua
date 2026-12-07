@@ -18,6 +18,7 @@
 -- applied twice.
 -- The live copy also holds the card's profile list (card.lua): the last good eSIM reading and its time. Flash
 -- never does.
+-- The side effects (event log, saves, actions) are in daemon_act.lua.
 -- Dry run writes nothing: no enable, no state file, no event log line, adjust.json kept. The events it would log,
 -- other than the engine's log actions (which stay in ctx.actions), collect in ctx.dry_events.
 
@@ -25,15 +26,13 @@ local engine = require("esim_autoswitch.engine")
 local reload = require("esim_autoswitch.reload")
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
+local act_mod = require("esim_autoswitch.daemon_act")
 
 local M = {}
 
 local unpack = unpack or table.unpack
 
-M.ERROR_EVERY = 600
-
--- The request files an action deletes once the tick's state is on flash.
-local DONE = { adjust_done = "adjust", rearm_done = "rearm" }
+M.ERROR_EVERY = act_mod.ERROR_EVERY
 
 function M.paths(cfg)
   return {
@@ -74,42 +73,10 @@ end
 
 function M.new(deps)
   local dry = deps.dry_run == true
-  local logs = {}
   local obj = {}
 
-  local function now()
-    local ok, t = pcall(deps.now)
-    return ok and t or nil
-  end
-
-  local function eventlog(cfg)
-    local path = M.paths(cfg).events
-    logs[path] = logs[path] or deps.new_eventlog(path)
-    return logs[path]
-  end
-
-  local function emit(c, event)
-    if dry then
-      c.dry_events[#c.dry_events + 1] = event
-      return
-    end
-    pcall(function()
-      eventlog(c.cfg).append(event)
-    end)
-  end
-
-  -- Logs an error event, at most once per ERROR_EVERY seconds for each `what`, and warns on stderr.
-  local function report(c, what, message)
-    local t, last = now(), c.errors_at[what]
-    if t and last and t - last < M.ERROR_EVERY then
-      return
-    end
-    c.errors_at[what] = t
-    emit(c, { at = t, kind = "error", what = what, message = tostring(message) })
-    if deps.warn then
-      pcall(deps.warn, "esim-autoswitchd: " .. what .. ": " .. tostring(message))
-    end
-  end
+  local fx = act_mod.new(deps, M.paths)
+  local now, emit, report, save, act = fx.now, fx.emit, fx.report, fx.save, fx.act
 
   local function load_config(c)
     reload.apply(c, deps.uciconf, function(event)
@@ -118,50 +85,6 @@ function M.new(deps)
         pcall(deps.warn, "esim-autoswitchd: config: " .. tostring(event.message))
       end
     end, now)
-  end
-
-  local function save(c, where)
-    local state = where == "live" and card.attach(c.state, c.card, c.card_at) or c.state
-    local ok, err = deps.store.save(M.paths(c.cfg)[where], state)
-    if not ok then
-      report(c, where == "flash" and "save" or "live", err)
-    end
-    return ok
-  end
-
-  -- Saves to flash, then the live copy (kept at least as new as flash while a long enable blocks). -> flash ok
-  local function persist(c)
-    local ok = save(c, "flash")
-    if ok then
-      save(c, "live")
-    end
-    return ok
-  end
-
-  -- Runs one action. persisted: a flash save succeeded earlier in this tick. Returns the new persisted flag.
-  local function act(c, a, persisted)
-    if a.type == "save" then
-      return not dry and persist(c)
-    elseif a.type == "log" then
-      if not dry then
-        emit(c, a.event)
-      end
-    elseif a.type == "enable" then
-      if persisted and not dry then
-        c.enable_result = deps.esim.enable(a.iccid)
-      else
-        if dry then
-          emit(c, { at = now(), kind = "dry_run", iccid = a.iccid })
-        end
-        c.state = seed.unsent(c.state, a.seed_attempt)
-      end
-    elseif DONE[a.type] and not dry then
-      persisted = persisted or persist(c)
-      if persisted then
-        deps.remove(M.paths(c.cfg)[DONE[a.type]])
-      end
-    end
-    return persisted
   end
 
   function obj.start()

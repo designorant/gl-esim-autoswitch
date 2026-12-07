@@ -74,6 +74,7 @@ local prims = {
     return false, "nixio is required"
   end,
   mtime = nix and nix.mtime or nil,
+  list = nix and nix.list or nil,
   random_id = function()
     return plainfile.random_id(io.open)
   end,

@@ -11,10 +11,12 @@
 --   live copy stays fresh, so this comes before the next); the service is not running (a request would wait to
 --   surprise the owner later); no latch; a latch other than attempt_id; a request already waiting.
 --   The request is written whole to a private temp file in state_dir (rearm.json.<id>.tmp), then published by a
---   hard link, which never replaces a waiting request, and the temp file is removed on every path.
+--   hard link, which never replaces a waiting request, and the temp file is removed on every path. Temps that a
+--   killed CLI left are removed first (scavenge.rearm_temps, with p.list and p.mtime when the CLI has them).
 -- COMMAND(id) -> the CLI command line for the admin page (id must pass util.valid_token).
 -- ask(p, params) -> {ok = true} | {ok = false, errors}: the admin page's rearm_seed. params.attempt_id must pass
---   util.valid_token; then p.run_cli(COMMAND(id), timeout_s) -> {rc, out} (io/exec.lua's run) and the CLI's one
+--   util.valid_token; then p.run_cli(COMMAND(id), TIMEOUT_S) -> {rc, out} (5 s: a stalled CLI blocks the nginx
+--   worker that waits for it no longer than that) (io/exec.lua's run) and the CLI's one
 --   JSON line maps to the answer: rc 0 with ok = true is ok; rc 1 with ok = false carries its errors (masked);
 --   anything else is "the rearm command did not answer". Nothing here needs nixio.
 
@@ -24,11 +26,12 @@ local card = require("esim_autoswitch.card")
 local state_mod = require("esim_autoswitch.state")
 local util = require("esim_autoswitch.util")
 local exec = require("esim_autoswitch.io.exec")
+local scavenge = require("esim_autoswitch.scavenge")
 
 local M = {}
 
 M.BIN = "/usr/sbin/esim-autoswitchd"
-M.TIMEOUT_S = 20
+M.TIMEOUT_S = 5
 
 local function fail(text)
   return { ok = false, errors = { text } }
@@ -62,6 +65,7 @@ end
 function M.request(p, a, attempt_id)
   local cfg = app.config(a)
   local paths, now = daemon.paths(cfg), p.now()
+  scavenge.rearm_temps({ list = p.list, mtime = p.mtime, remove = p.remove }, cfg.state_dir, now)
   local why, attempt = check(p, a, attempt_id, paths, cfg, now)
   if why then
     return fail(why)

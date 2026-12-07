@@ -60,6 +60,7 @@ function M.daemon(p, a, dry_run)
   return daemon.new({
     uciconf = a.uciconf, observe = a.observe, store = a.store, esim = a.esim, new_eventlog = a.new_eventlog,
     remove = p.remove, now = p.now, sleep = p.sleep, warn = p.warn, dry_run = dry_run,
+    list_dir = p.list, file_mtime = p.mtime,
     should_stop = function(cfg)
       return p.read_file(daemon.paths(cfg).stop) ~= nil
     end,

@@ -205,7 +205,7 @@ function F.runner(replies)
 end
 
 -- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, link, mtime,
--- sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
+-- list, sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
 -- fail. fs.log lists the writes, renames, links, removes and directory syncs in order. fs.mtimes: path -> epoch.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
@@ -256,6 +256,21 @@ function F.fs(files, fail)
   end
   function fs.mtime(path)
     return fs.mtimes[path]
+  end
+  -- The names of the files directly in dir; fail.list makes it fail.
+  function fs.list(dir)
+    if fail.list then
+      return nil, "cannot open " .. dir
+    end
+    local names = {}
+    for path in pairs(files) do
+      local name = path:sub(1, #dir + 1) == dir .. "/" and path:sub(#dir + 2) or nil
+      if name and not name:find("/") then
+        names[#names + 1] = name
+      end
+    end
+    table.sort(names)
+    return names
   end
   return fs
 end

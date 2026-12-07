@@ -1,9 +1,10 @@
 -- The daemon loop: config reload, observation, engine tick and the actions it emits.
 -- M.new(deps) -> {start, step, run}
 --   deps: uciconf, observe, store, esim (adapters from io/*.lua); new_eventlog(path) -> eventlog; remove(path);
---   now() -> epoch; sleep(seconds); should_stop(cfg) -> bool; warn(line) (optional, stderr); dry_run (bool).
+--   now() -> epoch; sleep(seconds); should_stop(cfg) -> bool; warn(line) (optional, stderr); dry_run (bool);
+--   list_dir(dir), file_mtime(path) (optional, for scavenge.rearm_temps).
 --   start() -> ctx           loads the config and the newest state ({flash, live}) as M.restarted gives it; none: a
---                            fresh state, logged.
+--                            fresh state, logged. Outside a dry run it first removes abandoned rearm temp files.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
 --                            state, tick_no, enable_result, actions, errors_at, dry_events, card, card_at,
 --                            seed_undo}. step never changes the ctx it is given. Config reload: reload.lua.
@@ -33,6 +34,7 @@ local reload = require("esim_autoswitch.reload")
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
 local act_mod = require("esim_autoswitch.daemon_act")
+local scavenge = require("esim_autoswitch.scavenge")
 
 local M = {}
 
@@ -106,6 +108,10 @@ function M.new(deps)
   function obj.start()
     local c = { tick_no = 0, errors_at = {}, actions = {}, dry_events = {} }
     load_config(c)
+    if not dry then
+      scavenge.rearm_temps({ list = deps.list_dir, mtime = deps.file_mtime, remove = deps.remove }, c.cfg.state_dir,
+        now())
+    end
     local p = M.paths(c.cfg)
     local state = deps.store.load({ p.flash, p.live })
     if state == nil then

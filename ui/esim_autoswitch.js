@@ -1865,11 +1865,14 @@ module.exports = (function () {
           }, function () { vm.sendingUsage = null; failed(null); })
           .then(function () { vm.sendingUsage = null; });
       },
-      // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;
-      // the attempt the owner saw goes with it, a string exactly as get_status gave it. Without one nothing is sent.
+      // Rearm: asks the service for one more Seed Profile recovery attempt (rearm_seed). Disabled until its refresh
+      // settles, so the same attempt is never sent twice; the attempt the owner saw goes with it, a string exactly as
+      // get_status gave it. Without one nothing is sent. Focus that was on Rearm (a loading button loses it) returns to
+      // Rearm, else to the recovery switch, else to the master switch.
       rearm: function (attemptId) {
         var vm = this;
         if (vm.rearming || H.attemptId(attemptId) === null) return;
+        var a = typeof document !== "undefined" ? document.activeElement : null, had = !!a && a === vm.refEl("esa-rearm");
         vm.rearming = true;
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("rearm_seed", { attempt_id: attemptId }); })
@@ -1877,7 +1880,11 @@ module.exports = (function () {
             if (r && r.ok) vm.$message.success(vm.tr("rearmed"));
             else vm.report(r, "rearm");
           }, function () { vm.report(null, "rearm"); })
-          .then(function () { vm.rearming = false; return vm.fetch(); });
+          .then(function () { return vm.fetch(); })
+          .then(function () {
+            vm.rearming = false;
+            if (had) vm.focusAfter("esa-rearm", ["esa-leave", "esa-master"]);
+          });
       },
       // A refusal: the stock message (role=alert) says it once; in a dialog and by Rearm it also stays on screen as a
       // block without a live role (render.refused), an Edit error under its field.

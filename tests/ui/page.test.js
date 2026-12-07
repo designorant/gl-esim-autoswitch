@@ -2279,3 +2279,46 @@ test("V8: header: no visible 'Now'; the status line sits level with the title an
   const narrow = /@media screen and \(max-width:768px\)\{(.*?)"\s*,\s*\n?\s*"@media screen and \(max-width:480px\)/s.exec(SOURCE)[1];
   assert.match(narrow, /\.esa-head-right\{flex:1 1 100%/);
 });
+
+test("V5: Rearm stays locked until its refresh settles (one send per attempt); focus that was on it returns to Rearm, else recovery, else master", async () => {
+  const stuck = seedStatus({ recovery_used: true, attempt_id: "1765087405.1" });
+  const doc = { body: { name: "body" }, activeElement: null };
+  global.document = doc;
+  try {
+    const cases = [["rearm", stuck, ["esa-rearm", "esa-leave", "esa-master"]],
+      ["leave", seedStatus({ recovery_used: false }), ["esa-leave", "esa-master"]],
+      ["master", status(), ["esa-master"]]];
+    for (const [want, after, there] of cases) {
+      const g = deferred(), log = [];
+      const v = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }), get_status: () => g.p } });
+      const el = (name) => ({ name, isConnected: true, disabled: false, focus() { log.push(name); doc.activeElement = this; } });
+      const rearmBtn = el("rearm");
+      v.$refs = { "esa-rearm": rearmBtn };
+      doc.activeElement = rearmBtn;
+      const pending = v.rearm("1765087405.1");
+      await settle();
+      assert.deepStrictEqual(v.calls.map((c) => c[0]), ["rearm_seed", "get_status"]);
+      assert.strictEqual(v.rearming, true, "locked while the refresh is pending");
+      v.rearm("1765087405.1");
+      await flush();
+      assert.strictEqual(v.calls.filter((c) => c[0] === "rearm_seed").length, 1, "no second send of the same attempt_id");
+      doc.activeElement = doc.body; // the loading button is natively disabled: the browser drops its focus
+      v.$refs = {};
+      for (const r of there) v.$refs[r] = r === "esa-rearm" ? rearmBtn : el(r.slice(4));
+      g.resolve(after);
+      await pending;
+      assert.strictEqual(v.rearming, false);
+      assert.deepStrictEqual(log, [want], "focus to " + want);
+    }
+    // Focus the person moved elsewhere stays there.
+    const v = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(stuck) } });
+    const log = [];
+    const other = { isConnected: true, disabled: false, focus() { log.push("other"); } };
+    v.$refs = { "esa-rearm": { isConnected: true, disabled: false, focus() { log.push("rearm"); } } };
+    doc.activeElement = other;
+    await v.rearm("1765087405.1");
+    assert.deepStrictEqual(log, []);
+  } finally {
+    delete global.document;
+  }
+});

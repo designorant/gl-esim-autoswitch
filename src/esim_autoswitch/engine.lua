@@ -23,6 +23,10 @@ function M.new_state()
   }
 end
 
+local function is_bytes(n)
+  return type(n) == "number" and n == n and n >= 0 and n < math.huge
+end
+
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults.
 local function normalize(state)
   local s = util.deep_copy(type(state) == "table" and state or {})
@@ -42,21 +46,31 @@ local function normalize(state)
     s.unsaved_bytes = 0
   end
   local sw = s.switch
-  if type(sw) ~= "table" or type(sw.to) ~= "string" or type(sw.started_at) ~= "number" then
+  if type(sw) ~= "table" or type(sw.from) ~= "string" or type(sw.to) ~= "string"
+    or type(sw.started_at) ~= "number" then
     s.switch = nil
+  else
+    sw.bytes = is_bytes(sw.bytes) and sw.bytes or 0
+    sw.roaming_bytes = is_bytes(sw.roaming_bytes) and sw.roaming_bytes or 0
   end
   return s
 end
 
--- Books the tick's bytes to the profile active at the previous tick (switch.from during a switch), with the
--- roaming flag from the start of the tick; then adopts the card's active profile and re-reads roaming.
+-- Books the tick's bytes, with the roaming flag from the start of the tick, to the profile active at the previous
+-- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them). Then adopts the
+-- card's active profile and re-reads roaming.
 local function book(ctx)
   local s, obs = ctx.s, ctx.obs
   local delta, last = usage.delta(s.last, obs.bytes)
-  local to = s.switch and s.switch.from or s.active_iccid
-  s.profiles = usage.book(s.profiles, to, delta, s.roaming == true)
+  local n, roaming = delta.rx + delta.tx, s.roaming == true
+  if s.switch then
+    s.switch.bytes = s.switch.bytes + n
+    s.switch.roaming_bytes = s.switch.roaming_bytes + (roaming and n or 0)
+  else
+    s.profiles = usage.book(s.profiles, s.active_iccid, delta, roaming)
+  end
   s.last = last
-  s.unsaved_bytes = s.unsaved_bytes + delta.rx + delta.tx
+  s.unsaved_bytes = s.unsaved_bytes + n
   if ctx.card then
     if s.active_iccid and ctx.card ~= s.active_iccid and not s.switch then
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
@@ -65,10 +79,6 @@ local function book(ctx)
     s.active_iccid = ctx.card
   end
   s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming)
-end
-
-local function is_bytes(n)
-  return type(n) == "number" and n == n and n >= 0 and n < math.huge
 end
 
 local function valid_adjust(a)

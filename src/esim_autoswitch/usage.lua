@@ -54,6 +54,18 @@ local function update_entry(profiles, iccid, fn)
   return out
 end
 
+-- add(profiles, iccid, total, roaming) -> profiles'. Adds total to the entry's total and roaming to its roaming.
+-- An amount that is not a valid counter adds nothing. Creates the entry when missing. iccid nil: an unchanged copy.
+function M.add(profiles, iccid, total, roaming)
+  total = is_counter(total) and total or 0
+  roaming = is_counter(roaming) and roaming or 0
+  return update_entry(profiles, iccid, function(entry)
+    entry.total = entry.total + total
+    entry.roaming = entry.roaming + roaming
+    return entry
+  end)
+end
+
 -- book(profiles, iccid, bytes, roaming) -> profiles'. Adds rx+tx to total, and to roaming when the flag is true.
 -- Creates the entry when missing. iccid nil: an unchanged copy.
 function M.book(profiles, iccid, bytes, roaming)
@@ -61,13 +73,7 @@ function M.book(profiles, iccid, bytes, roaming)
   if is_sample(bytes) then
     n = bytes.rx + bytes.tx
   end
-  return update_entry(profiles, iccid, function(entry)
-    entry.total = entry.total + n
-    if roaming then
-      entry.roaming = entry.roaming + n
-    end
-    return entry
-  end)
+  return M.add(profiles, iccid, n, roaming and n or 0)
 end
 
 -- reset(profiles, iccid) -> profiles'. Zeroes total and roaming, clears cooldown_until, keeps other fields.

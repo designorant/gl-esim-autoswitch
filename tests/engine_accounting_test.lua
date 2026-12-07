@@ -178,8 +178,8 @@ return {
     local sim = F.sim(nil, F.state({ switch = { from = A, to = B, started_at = T0 }, switch_times = { T0 } }))
     local actions = F.steps(sim, 20, { add = 10, obs = { esim = F.NONE, enable_result = "fail" } })
     t.eq(F.types(actions), { "save" }, "only the 10-minute flush")
-    t.eq(sim.state.switch, { from = A, to = B, started_at = T0 })
-    t.eq(F.total(sim, A), 200)
+    t.eq(sim.state.switch, { from = A, to = B, started_at = T0, bytes = 200, roaming_bytes = 0 })
+    t.eq(F.total(sim, A), nil, "held in the switch")
   end,
 
   ["signal is stored on the active profile with its time"] = function(t)

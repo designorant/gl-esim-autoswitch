@@ -2,6 +2,7 @@
 -- eSIM reading (ctx.card set) and change only the tick context (see tick.lua).
 
 local policy = require("esim_autoswitch.policy")
+local usage = require("esim_autoswitch.usage")
 local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 
@@ -10,16 +11,25 @@ local M = {}
 -- The active profile is in cooldown only after an outage (or a failed switch to it); report it as an outage.
 local REASON = { cooldown = "outage" }
 
--- A switch in progress: done when the target is active (checked first, so a long restart still completes);
--- failed on enable_result "fail" or after switch_timeout_s; otherwise wait.
+-- Books the bytes counted during the switch to iccid and ends the switch. The counter baseline is kept.
+local function finish(ctx, iccid)
+  local s = ctx.s
+  s.profiles = usage.add(s.profiles, iccid, s.switch.bytes, s.switch.roaming_bytes)
+  s.switch = nil
+  tick.save(ctx)
+end
+
+-- A switch in progress: done when the target is active (checked first, so a long restart still completes), and
+-- the switch's bytes go to the target; failed on enable_result "fail" or after switch_timeout_s, and they go to
+-- from; otherwise wait.
 function M.progress(ctx)
   local s, obs = ctx.s, ctx.obs
   local sw = s.switch
   local seconds = obs.now - sw.started_at
   if ctx.card == sw.to then
     tick.log(ctx, "switch_done", { from = sw.from, to = sw.to, seconds = seconds })
-    s.switch, s.last, s.outage_since = nil, nil, nil
-    tick.save(ctx)
+    s.outage_since = nil
+    finish(ctx, sw.to)
     return
   end
   local why = nil
@@ -31,14 +41,13 @@ function M.progress(ctx)
   if why then
     tick.log(ctx, "switch_failed", { from = sw.from, to = sw.to, reason = why, seconds = seconds })
     tick.cooldown(ctx, sw.to)
-    s.switch = nil
-    tick.save(ctx)
+    finish(ctx, sw.from)
   end
 end
 
 local function start(ctx, from, to, reason)
   local s, now = ctx.s, ctx.obs.now
-  s.switch = { from = from, to = to, started_at = now }
+  s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0 }
   s.switch_times[#s.switch_times + 1] = now
   s.outage_since = nil
   tick.log(ctx, "switch_start", { from = from, to = to, reason = REASON[reason] or reason })

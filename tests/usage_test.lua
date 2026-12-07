@@ -90,6 +90,13 @@ return {
     t.eq(usage.book({}, A, { rx = 0, tx = 0 }, false), { [A] = { total = 0, roaming = 0 } }, "zero bytes")
   end,
 
+  ["F1 add: books total and roaming bytes separately"] = function(t)
+    local before = { [A] = { total = 100, roaming = 10, reset_day = 5 } }
+    t.eq(usage.add(before, A, 50, 20), { [A] = { total = 150, roaming = 30, reset_day = 5 } })
+    t.eq(before[A].total, 100, "input untouched")
+    t.eq(usage.add(nil, B, 7, 0), { [B] = { total = 7, roaming = 0 } }, "creates the entry")
+    t.eq(usage.add(before, A, -1, 0 / 0), before, "non-counter amounts add nothing")
+  end,
   ["book: nil iccid leaves profiles unchanged"] = function(t)
     local before = { [A] = { total = 1, roaming = 0 } }
     t.eq(usage.book(before, nil, { rx = 5, tx = 5 }, true), before)

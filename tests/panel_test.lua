@@ -241,6 +241,20 @@ return {
     t.eq(count_ops(cur, "add"), 1)
   end,
 
+  ["set_config: a new ICCID sent without repeat gets none: nothing is written, config.validate's default applies"] =
+  function(t)
+    local p, cur = P.router({})
+    local r = panel.set_config(p, { enabled = true, profiles = { { iccid = F.A }, { iccid = F.B },
+      { iccid = F.C, name = "Gamma", total_gb = 2 } } })
+    t.eq(r, { ok = true })
+    local new = profiles_of(cur.committed)[3]
+    t.eq(new.iccid, F.C)
+    t.eq(new["repeat"], nil, "no repeat option written")
+    local st = panel.get_status(P.router({}, nil, { sections = cur.committed }))
+    t.eq(by_iccid(st.profiles, F.C)["repeat"], "none")
+    t.eq(st.config_errors, {})
+  end,
+
   ["set_config: a config file with a repeated or invalid ICCID is not touched"] = function(t)
     local sections = { main = { [".type"] = "main", [".index"] = 0 },
       a = { [".type"] = "profile", [".index"] = 1, iccid = F.A }, b = { [".type"] = "profile", [".index"] = 2,

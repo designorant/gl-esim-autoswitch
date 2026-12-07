@@ -1,5 +1,7 @@
 -- Value parsers for config.lua. Pure: each reads only its arguments. UCI values are strings or missing.
 
+local util = require("esim_autoswitch.util")
+
 local M = {}
 
 M.GB = 1e9
@@ -49,6 +51,24 @@ function M.bool(s)
     return false
   end
   return nil
+end
+
+-- A space-separated list of 1 to 3 IPv4 literals (util.valid_ipv4) as a list, or nil when any part is invalid.
+function M.hosts(s)
+  if type(s) ~= "string" then
+    return nil
+  end
+  local list = {}
+  for word in s:gmatch("%S+") do
+    if not util.valid_ipv4(word) then
+      return nil
+    end
+    list[#list + 1] = word
+  end
+  if #list < 1 or #list > 3 then
+    return nil
+  end
+  return list
 end
 
 -- A limit in GB (0-MAX_GB) as whole bytes. Missing: nil (no limit). Invalid: nil and false.

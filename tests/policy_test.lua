@@ -192,7 +192,7 @@ return {
     local state = { outage_since = NOW - 600 }
     t.eq({ policy.outage(state, cfg(), { now = NOW - 1, reg = "none" }) }, { NOW - 600, false }, "before")
     t.eq({ policy.outage(state, cfg(), { now = NOW, reg = "none" }) }, { NOW - 600, true }, "at")
-    t.eq({ policy.outage(state, cfg(), { now = NOW }) }, { NOW - 600, true }, "unknown reading keeps it")
+    t.eq({ policy.outage(state, cfg(), { now = NOW }) }, { NOW - 600, false }, "unknown reading keeps it, never fires")
   end,
 
   ["outage: outage_minutes 0 never fires"] = function(t)

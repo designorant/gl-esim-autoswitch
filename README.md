@@ -111,6 +111,8 @@ store an empty option, so an option set to `''` reads as its default.
 | `tick_s` | `30` | Seconds between ticks, 10-300. |
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
+| `probe` | `1` | `1` pings out of the cellular interface each tick to check that data passes. `0` turns the probe off. |
+| `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. A bad list falls back to the default. |
 | `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
 | `switch_timeout_s` | `180` | Seconds a switch may take before it counts as failed, 30-900. |
 | `max_switches_per_hour` | `6` | Most switches in any hour, 1-60. |
@@ -161,11 +163,22 @@ The daemon runs one tick every `tick_s` seconds.
   roaming cap is still usable at home.
 - **Not usable** also means: disabled in the config, not on the card, the seed
   profile, or in cooldown.
-- **No service.** No registration or no IPv4 address for `outage_minutes`
-  puts the active profile in cooldown for `cooldown_minutes`, and the daemon
-  switches to the next usable profile. No registration means both the LTE and
-  the 5G query answered "not registered". A reading it cannot make sense of,
-  including one query unanswered, neither starts nor stops the outage timer.
+- **No service.** The active profile is out when it has no registration, no
+  IPv4 address, or no reply to the data probe. Out for `outage_minutes`, and
+  still out on that tick, puts it in cooldown for `cooldown_minutes`, and the
+  daemon switches to the next usable profile. The `switch_start` event names
+  the cause: `no_registration`, `no_address` or `no_data`. No registration
+  means both the LTE and the 5G query answered "not registered". A reading it
+  cannot make sense of, including one query unanswered or a probe that could
+  not run, neither starts nor stops the outage timer.
+- **Data probe.** A profile whose allowance the carrier has cut still looks
+  connected: it stays registered and keeps its address, but no reply comes
+  back. So each tick, while the interface has an address, the daemon sends one
+  ping (`ping -c 1 -W 3`) out of the cellular interface to the first of
+  `probe_hosts`, and tries the next host only when the first gives no reply.
+  That is under 200 bytes a tick, about 0.5 MB a day at the default `tick_s`.
+  No reply from any host counts as no data. `probe 0` turns the probe off; the
+  outage rule then uses registration and address alone.
 - **Switching.** The daemon saves its state to flash, then asks the eSIM
   service to enable the target. If the target is not active within
   `switch_timeout_s`, the switch has failed and the target goes into cooldown.

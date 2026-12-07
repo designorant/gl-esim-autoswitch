@@ -34,6 +34,24 @@ function M.valid_ifname(s)
   return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
 end
 
+-- A dotted-quad IPv4 literal: four parts 0-255, no leading zeros (some parsers read 010 as octal). Safe in a
+-- shell word.
+function M.valid_ipv4(s)
+  if type(s) ~= "string" then
+    return false
+  end
+  local parts = { s:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$") }
+  if #parts ~= 4 then
+    return false
+  end
+  for _, p in ipairs(parts) do
+    if #p > 3 or (#p > 1 and p:sub(1, 1) == "0") or tonumber(p) > 255 then
+      return false
+    end
+  end
+  return true
+end
+
 -- The configured profile with this ICCID, or nil.
 function M.find_profile(cfg, iccid)
   for _, p in ipairs(cfg.profiles or {}) do

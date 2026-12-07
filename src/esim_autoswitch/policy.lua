@@ -108,18 +108,40 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   return nil
 end
 
+-- service(cfg, obs) -> "out", cause | "ok" | nil: the active profile's service on this reading.
+-- out: reg "none" (cause no_registration), has_ip false (no_address), or, with cfg.probe on, data_ok false
+-- (no_data). ok: reg home or roaming, has_ip true, and data_ok true (or the probe is off). Anything else, such as
+-- an unanswered query or a probe that could not run (data_ok nil), is unknown: nil.
+function M.service(cfg, obs)
+  local probe = cfg.probe == true
+  if obs.reg == "none" then
+    return "out", "no_registration"
+  end
+  if obs.has_ip == false then
+    return "out", "no_address"
+  end
+  if probe and obs.data_ok == false then
+    return "out", "no_data"
+  end
+  if (obs.reg == "home" or obs.reg == "roaming") and obs.has_ip == true and (not probe or obs.data_ok == true) then
+    return "ok"
+  end
+  return nil
+end
+
 -- outage(state, cfg, obs) -> outage_since|nil, fired.
--- No service (reg none, or no IPv4) starts the timer; service (reg home/roaming with IPv4) clears it; any other
--- reading leaves it. fired: the outage has lasted outage_minutes (0 disables).
+-- An out reading (service) starts the timer, an ok one clears it, an unknown one leaves it. fired: this reading is
+-- out and the outage has lasted outage_minutes (0 disables); an unknown reading never fires.
 function M.outage(state, cfg, obs)
   local since = state.outage_since
-  if obs.reg == "none" or obs.has_ip == false then
+  local status = M.service(cfg, obs)
+  if status == "out" then
     since = since or obs.now
-  elseif (obs.reg == "home" or obs.reg == "roaming") and obs.has_ip == true then
+  elseif status == "ok" then
     since = nil
   end
   local minutes = cfg.outage_minutes or 0
-  local fired = since ~= nil and minutes > 0 and obs.now - since >= minutes * 60
+  local fired = status == "out" and since ~= nil and minutes > 0 and obs.now - since >= minutes * 60
   return since, fired
 end
 

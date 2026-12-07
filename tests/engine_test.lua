@@ -17,7 +17,8 @@ return {
     local before = F.steps(sim, 20, { obs = { reg = "none", has_ip = false } })
     t.eq(F.enables(before), {}, "first reading at T0+30; 9.5 minutes later")
     local actions = F.step(sim, { obs = { reg = "none", has_ip = false } })
-    t.eq(F.events(actions, "outage")[1], { at = T0 + 630, kind = "outage", iccid = A, since = T0 + 30 })
+    t.eq(F.events(actions, "outage")[1], { at = T0 + 630, kind = "outage", iccid = A, since = T0 + 30,
+      cause = "no_registration" })
     t.eq(sim.state.profiles[A].cooldown_until, T0 + 630 + 3600)
     t.eq(F.enables(actions), { B })
     t.eq(F.events(actions, "switch_start")[1].reason, "outage")

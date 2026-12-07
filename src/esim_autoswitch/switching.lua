@@ -46,13 +46,16 @@ function M.progress(ctx)
   end
 end
 
+-- reason "outage" also logs the outage's cause (policy.service): no_registration | no_address | no_data.
 local function start(ctx, from, to, reason)
   local s, now = ctx.s, ctx.obs.now
+  reason = REASON[reason] or reason
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil }
   s.switch_times[#s.switch_times + 1] = now
   s.outage_since = nil
-  tick.log(ctx, "switch_start", { from = from, to = to, reason = REASON[reason] or reason })
+  tick.log(ctx, "switch_start", { from = from, to = to, reason = reason,
+    cause = reason == "outage" and ctx.outage_cause or nil })
   tick.save(ctx)
   tick.emit(ctx, { type = "enable", iccid = to })
 end
@@ -75,7 +78,7 @@ function M.decide(ctx)
 
   if ctx.outage_fired then
     tick.cooldown(ctx, active)
-    tick.log(ctx, "outage", { iccid = active, since = s.outage_since })
+    tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
     s.outage_since = nil
   end
 

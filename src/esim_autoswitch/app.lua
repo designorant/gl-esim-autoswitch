@@ -10,6 +10,7 @@ local modem = require("esim_autoswitch.io.modem")
 local esim = require("esim_autoswitch.io.esim")
 local uciconf = require("esim_autoswitch.io.uciconf")
 local observe = require("esim_autoswitch.io.observe")
+local probe = require("esim_autoswitch.io.probe")
 local store = require("esim_autoswitch.io.store")
 local eventlog = require("esim_autoswitch.io.eventlog")
 
@@ -23,8 +24,9 @@ function M.adapters(p)
   a.modem = modem.new({ run = p.run })
   a.esim = esim.new({ run = p.run, json = p.json })
   a.uciconf = uciconf.new({ new_cursor = p.new_cursor, run = p.run })
+  a.probe = probe.new({ run = p.run })
   a.observe = observe.new({ netdev = a.netdev, modem = a.modem, esim = a.esim, uciconf = a.uciconf,
-    read_file = p.read_file, json = p.json, now = p.now, date = p.date })
+    probe = a.probe, read_file = p.read_file, json = p.json, now = p.now, date = p.date })
   a.store = store.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename,
     remove = p.remove, json = p.json, now = p.now })
   function a.new_eventlog(path)

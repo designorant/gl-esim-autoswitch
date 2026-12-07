@@ -128,6 +128,31 @@ return {
     t.eq(with(nil, { ["/overlay/s/adjust.json"] = '{"id":1}' }).build(cfg, 1).adjust, { id = 1 }, "state_dir")
   end,
 
+  ["data_ok is the probe's answer while has_ip is true and the probe is on"] = function(t)
+    local seen = {}
+    local function probe(answer)
+      return { check = function(ifname, hosts)
+        seen[#seen + 1] = { ifname, hosts }
+        return answer
+      end }
+    end
+    for _, answer in ipairs({ true, false }) do
+      t.eq(with({ probe = probe(answer) }).build(CFG, 1).data_ok, answer)
+    end
+    t.eq(seen[1], { "rmnet_mhi0", { "8.8.8.8", "9.9.9.9" } })
+    t.eq(with({ probe = probe(nil) }).build(CFG, 1).data_ok, nil, "could not run")
+    t.eq(with({ probe = { check = boom } }).build(CFG, 1).data_ok, nil, "raised")
+    t.eq(with().build(CFG, 1).data_ok, nil, "no probe adapter")
+    seen = {}
+    local off = (config.validate({ main = { probe = "0" } }))
+    t.eq(with({ probe = probe(false) }).build(off, 1).data_ok, nil, "probe off")
+    for _, ip in ipairs({ false, "nil" }) do
+      local nd = { bytes = function() return { rx = 1, tx = 1 } end, has_ip = function() return ip ~= "nil" and ip or nil end }
+      t.eq(with({ netdev = nd, probe = probe(false) }).build(CFG, 1).data_ok, nil, "has_ip " .. tostring(ip))
+    end
+    t.eq(#seen, 0, "the probe never runs without an address or with the probe off")
+  end,
+
   ["real adapters over fake I/O give an obs the engine accepts"] = function(t)
     local dir = "/sys/class/net/rmnet_mhi0/statistics/"
     local fs = F.fs({ [dir .. "rx_bytes"] = "1000\n", [dir .. "tx_bytes"] = "2000\n", ["/tmp/modem-ntp-valid"] = "" })

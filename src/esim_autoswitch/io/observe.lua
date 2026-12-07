@@ -1,11 +1,13 @@
 -- Builds the Observation engine.tick reads (plan-v2 "Observation") from the adapters. Never raises: every reading
 -- runs under pcall, and a failed or throwing reading is nil, which the engine treats as unknown.
--- M.new({netdev, modem, esim, uciconf, read_file, json, now, date}) -> {build}
---   netdev, modem, esim, uciconf: adapter objects from io/*.lua. read_file(path) -> content | nil, where an empty
---   existing file reads as "" (the clock flag is 0 bytes). now() -> epoch. date(format, epoch) -> string (os.date).
+-- M.new({netdev, modem, esim, uciconf, probe, read_file, json, now, date}) -> {build}
+--   netdev, modem, esim, uciconf, probe: adapter objects from io/*.lua. read_file(path) -> content | nil, where an
+--   empty existing file reads as "" (the clock flag is 0 bytes). now() -> epoch. date(format, epoch) -> string (os.date).
 --   build(cfg, tick_no, enable_result) -> obs
 --     tick_no counts ticks from 0; ticks 0, 10, 20, ... also read signal and stock_cap (to limit AT and UCI traffic),
 --     other ticks leave them nil. enable_result is the last enable's "ok" | "fail" | nil, passed through.
+--     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
+--     otherwise, and the probe is not run.
 
 local M = {}
 
@@ -28,7 +30,7 @@ local function call(adapter, name, a, b)
 end
 
 function M.new(deps)
-  local netdev, modem, esim, uciconf = deps.netdev, deps.modem, deps.esim, deps.uciconf
+  local netdev, modem, esim, uciconf, probe = deps.netdev, deps.modem, deps.esim, deps.uciconf, deps.probe
   local read_file, json, now, date = deps.read_file, deps.json, deps.now, deps.date
   local obj = {}
 
@@ -76,6 +78,9 @@ function M.new(deps)
       adjust = adjust(cfg.state_dir),
       enable_result = enable_result,
     }
+    if cfg.probe == true and obs.has_ip == true then
+      obs.data_ok = call(probe, "check", cfg.ifname, cfg.probe_hosts)
+    end
     if type(tick_no) == "number" and tick_no % M.SLOW_EVERY == 0 then
       obs.signal = call(modem, "signal", cfg.bus)
       obs.stock_cap = call(uciconf, "stock_cap", cfg.slot, cfg.stock_section)

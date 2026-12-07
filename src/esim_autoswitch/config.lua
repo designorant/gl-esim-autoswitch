@@ -46,7 +46,9 @@ local MAIN_STRINGS = {
   { "location", "auto", function(s) return LOCATIONS[s] == true end, "is not auto, home or roaming" },
 }
 
-local REPEATS = { ["30d"] = true, monthly = true, none = true }
+local DEFAULT_HOSTS = "8.8.8.8 9.9.9.9" -- probe_hosts: the data probe pings them in turn
+
+local REPEATS ={ ["30d"] = true, monthly = true, none = true }
 
 local function validate_main(main, errors)
   local function err(key, value, what)
@@ -62,6 +64,23 @@ local function validate_main(main, errors)
       cfg.enabled = false
       err("enabled", enabled, "is not 0 or 1; switching disabled")
     end
+  end
+
+  local probe = get(main, "probe")
+  cfg.probe = true
+  if probe ~= nil then
+    cfg.probe = parse_bool(probe)
+    if cfg.probe == nil then
+      cfg.probe = true
+      err("probe", probe, "is not 0 or 1; using 1")
+    end
+  end
+
+  local hosts = get(main, "probe_hosts")
+  cfg.probe_hosts = parse.hosts(hosts or DEFAULT_HOSTS)
+  if cfg.probe_hosts == nil then
+    cfg.probe_hosts = parse.hosts(DEFAULT_HOSTS)
+    err("probe_hosts", hosts, "is not 1 to 3 IPv4 addresses; using " .. DEFAULT_HOSTS)
   end
 
   for _, spec in ipairs(MAIN_STRINGS) do

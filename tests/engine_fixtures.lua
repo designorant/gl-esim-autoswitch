@@ -41,7 +41,8 @@ function F.cfg(over)
   return F.merge({
     enabled = true, ifname = "rmnet_mhi0", slot = 1, tick_s = 30, margin_pct = 5, location = "auto",
     outage_minutes = 10, cooldown_minutes = 60, switch_timeout_s = 180, max_switches_per_hour = 6,
-    flush_minutes = 10, flush_mb = 50, profiles = { F.prof(F.A), F.prof(F.B), F.prof(F.C) },
+    flush_minutes = 10, flush_mb = 50, probe = true, probe_hosts = { "8.8.8.8", "9.9.9.9" },
+    profiles = { F.prof(F.A), F.prof(F.B), F.prof(F.C) },
   }, over)
 end
 
@@ -55,7 +56,7 @@ end
 
 function F.obs(over)
   return F.merge({ now = F.T0, today = F.TODAY, clock_ok = true, bytes = { rx = 0, tx = 0 }, esim = F.esim(F.A),
-    reg = "home", has_ip = true }, over)
+    reg = "home", has_ip = true, data_ok = true }, over)
 end
 
 -- A running state: A active at home, counter baseline 0, saved at T0.

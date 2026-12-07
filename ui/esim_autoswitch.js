@@ -270,19 +270,23 @@ module.exports = (function () {
 
   var SIGNAL_WORDS = ["very_weak", "weak", "fair", "good", "excellent"];
 
-  // The last signal's network type as get_status sends it ("LTE", "5G NSA", "No service"): { text }, or
-  // { key: "net_no_service" } for the modem's raw NOSERVICE, or null when there is none.
-  H.netType = function (rat) {
+  // The last signal's network type: get_status's display form (signal.rat_label: "LTE", "5G", "No service") as
+  // { text } when present. Else, from an older service, the stored word (signal.rat): { key: "net_no_service" } for
+  // the modem's raw NOSERVICE, { text } for any other, or null when there is none.
+  H.netType = function (rat, label) {
+    var l = typeof label === "string" ? label.trim() : "";
+    if (l) return { text: l };
     var s = typeof rat === "string" ? rat.trim() : "";
     if (!s) return null;
     if (s.toUpperCase() === "NOSERVICE") return { key: "net_no_service" };
     return { text: s };
   };
 
-  // The last signal: its word, the bars lit (the level, 0-4) and their tone, the radio type and when it was seen.
+  // The last signal: its word, the bars lit (the level, 0-4) and their tone, the network type (H.netType) and when it
+  // was seen.
   H.signalView = function (level, sig, now) {
     var n = Math.max(0, Math.min(4, Number(level) || 0));
-    return { word: SIGNAL_WORDS[n], bars: n, tone: n >= 3 ? "success" : n === 2 ? "warning" : "error", rat: sig.rat || "",
+    return { word: SIGNAL_WORDS[n], bars: n, tone: n >= 3 ? "success" : n === 2 ? "warning" : "error", net: H.netType(sig.rat, sig.rat_label),
       time: H.when(sig.at, now), rsrp: sig.rsrp };
   };
 
@@ -946,7 +950,7 @@ module.exports = (function () {
       return h("span", { staticClass: "esa-bars", class: "is-" + n, attrs: { "aria-hidden": "true" } }, [h("i"), h("i"), h("i"), h("i")]);
     };
     if (!sg) return h("span", { staticClass: "esa-sig is-none" }, [bars(0), h("span", t("no_signal"))]);
-    var net = H.netType(sg.rat), detail = (net ? (net.key ? t(net.key) : net.text) + " · " : "") + sg.time;
+    var net = sg.net, detail = (net ? (net.key ? t(net.key) : net.text) + " · " : "") + sg.time;
     var tip = sg.rsrp != null ? t("signal_tip", { rsrp: sg.rsrp }) : t("signal_tip_none");
     // tabindex 0 on el-tooltip: it writes its own tabindex prop onto the span (the panel's gave -1, so the figure was
     // out of the Tab order). The figure is also in hidden text: el-tooltip's popper is absent until the first show.

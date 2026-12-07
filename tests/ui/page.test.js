@@ -34,7 +34,7 @@ function status(over) {
     profiles: [
       { active: true, config_name: "Travel 50", config_next_reset: "2027-02-06", enabled: true, home_mcc: "234", iccid: A,
         name: "Travel EU", next_reset: "2027-02-06", on_card: true, repeat: "monthly", roaming_bytes: 2500000000,
-        roaming_limit_bytes: 30000000000, roaming_percent: 8.3, signal: { at: 1799999960, rat: "LTE", rsrp: -97 },
+        roaming_limit_bytes: 30000000000, roaming_percent: 8.3, signal: { at: 1799999960, rat: "LTE", rat_label: "LTE", rsrp: -97 },
         signal_level: 3, state: "active", total_bytes: 12345678901, total_limit_bytes: 50000000000, used_percent: 24.7 },
       { active: false, config_name: "Backup", cooldown_until: 1800001800, enabled: true, iccid: B, name: "Backup", on_card: true,
         repeat: "none", roaming_bytes: 0, signal_level: 0, state: "cooldown", total_bytes: 20000000000,
@@ -128,7 +128,7 @@ test("full page renders with registered tags only, plain words, last 4 digits on
   assert.match(s, /Using Travel EU · roaming/);
   assert.match(s, /ICCID …0011/);
   assert.match(s, /In use/);
-  assert.ok(s.includes("Lost service · retry after " + hm(1800001800))); // Q5 ruling: was "Resting until"
+  assert.ok(s.includes("Skipped until " + hm(1800001800))); // B2 wording: was "Lost service · retry after", before that "Resting until"
   assert.match(s, /Off/);
   assert.match(s, /Resets on\s+6 Feb, monthly/);
   assert.ok(s.includes("Good LTE · " + hm(1799999960)));
@@ -288,7 +288,7 @@ test("rowView and headerView: words and numbers for any layout", () => {
   assert.strictEqual(r.roaming.limit, null);
   assert.strictEqual(r.signal, null);
   const a = H.rowView(A, 0, d, s);
-  assert.deepStrictEqual(a.signal, { word: "good", bars: 3, tone: "success", rat: "LTE", time: hm(1799999960), rsrp: -97 });
+  assert.deepStrictEqual(a.signal, { word: "good", bars: 3, tone: "success", net: { text: "LTE" }, time: hm(1799999960), rsrp: -97 });
   assert.deepStrictEqual(a.reset, { date: "6 Feb", repeat: "monthly" });
   assert.deepStrictEqual([0, 1, 2, 4, 9].map((n) => [H.signalView(n, {}).bars, H.signalView(n, {}).tone]),
     [[0, "error"], [1, "error"], [2, "warning"], [4, "success"], [4, "success"]]);
@@ -810,7 +810,7 @@ test("L1: Change order shows only with two or more rows; each state is a dot and
   assert.strictEqual(find(render(one), (n) => n.data.ref === "esa-order").length, 0);
   const tree = render(ready());
   const states = find(tree, (n) => n.data.staticClass === "esa-state").map((n) => [n.data.class, text(n)]);
-  assert.deepStrictEqual(states, [["is-success", "In use"], ["is-warning", "Lost service · retry after " + hm(1800001800)], ["is-plain", "Off"]]);
+  assert.deepStrictEqual(states, [["is-success", "In use"], ["is-warning", "Skipped until " + hm(1800001800)], ["is-plain", "Off"]]);
   const bars = find(tree, (n) => n.data.staticClass === "esa-bars").map((n) => n.data.class);
   assert.deepStrictEqual(bars, ["is-3", "is-0", "is-0"]);
   assert.deepStrictEqual(find(tree, (n) => n.data.staticClass === "esa-sig").map((n) => n.data.class), ["is-success"]);
@@ -1546,28 +1546,30 @@ test("Q4: README's Admin page qualifies removing the profile in use for a Seed P
   assert.doesNotMatch(admin, /setup[ -]profile/i, "line breaks included");
 });
 
-test("Q5: a profile in cooldown reads 'Lost service · retry after HH:MM'; the State tip names exactly the states the page shows", () => {
+test("Q5/B2: a profile in cooldown reads 'Skipped until HH:MM'; the State tip names exactly the states the page shows and says why", () => {
   const E = EN.esim_autoswitch;
   const s = text(render(ready()));
-  assert.ok(s.includes("Lost service · retry after " + hm(1800001800)), "the row's state");
-  assert.doesNotMatch(s, /Resting/);
-  assert.strictEqual(text(render(ready())).includes("Lost service: this profile had no mobile connection and is skipped until the time shown."), true);
+  assert.ok(s.includes("Skipped until " + hm(1800001800)), "the row's state");
+  assert.doesNotMatch(s, /Resting|Lost service|retry after/);
+  assert.strictEqual(s.includes("Skipped: this profile lost service or a switch to it failed. The daemon will not try it again until the time shown."), true);
   const labels = new Set();
   for (const st of ["active", "cooldown", "exhausted", "roaming_capped", "disabled", "not_on_card", "ready", "something_new", undefined]) {
     for (const p of [{ state: st, cooldown_until: 1800001800 }, { state: st }]) {
-      const b = H.badge(p, false);
+      const b = H.badge(p);
       // The timed cooldown is the plain state with its time after it.
       labels.add(b.key === "state_cooldown" ? E.state_cooldown_plain : E[b.key]);
-      if (b.key === "state_cooldown") assert.ok(lookup("esim_autoswitch." + b.key, b.values).startsWith(E.state_cooldown_plain + " · "));
+      if (b.key === "state_cooldown") assert.ok(lookup("esim_autoswitch." + b.key, b.values).startsWith(E.state_cooldown_plain + " until "));
     }
   }
-  labels.add(E[H.badge({ state: "ready" }, true).key]);
   const named = new Set([...E.tip_state.matchAll(/'([^']+)'/g)].map((m) => m[1]));
   assert.deepStrictEqual([...named].sort(), [...labels].sort());
-  assert.ok(E.tip_state.endsWith("Lost service: this profile had no mobile connection and is skipped until the time shown."));
+  assert.ok(E.tip_state.endsWith("Skipped: this profile lost service or a switch to it failed. The daemon will not try it again until the time shown."));
 });
 
-test("Q6 H.netType: the network type as get_status sends it; the raw NOSERVICE reads 'No service'; nothing for none", () => {
+test("Q6/B2 H.netType: rat_label when get_status gives it; else the stored word, the raw NOSERVICE reading 'No service'; nothing for none", () => {
+  assert.deepStrictEqual(H.netType("NR5G-SA", "5G"), { text: "5G" });
+  assert.deepStrictEqual(H.netType("NOSERVICE", "No service"), { text: "No service" });
+  assert.deepStrictEqual(H.netType("LTE", " "), { text: "LTE" }, "a blank label falls back");
   assert.deepStrictEqual(H.netType("NOSERVICE"), { key: "net_no_service" });
   assert.deepStrictEqual(H.netType(" noservice "), { key: "net_no_service" });
   for (const t of ["No service", "LTE", "5G", "5G NSA", "3G"]) assert.deepStrictEqual(H.netType(t), { text: t });
@@ -1576,8 +1578,8 @@ test("Q6 H.netType: the network type as get_status sends it; the raw NOSERVICE r
 });
 
 test("Q6: the Last signal cell shows the network type in its text and its name, 'No service' for the raw NOSERVICE", () => {
-  const cell = (rat) => {
-    const v = readyWith(withProfile(A, { signal: { at: 1799999960, rat: rat, rsrp: -97 } }));
+  const cell = (rat, label) => {
+    const v = readyWith(withProfile(A, { signal: { at: 1799999960, rat: rat, rat_label: label, rsrp: -97 } }));
     const sig = find(render(v), (n) => n.data.staticClass === "esa-sig")[0];
     return { shown: text(find(sig, (n) => n.data.staticClass === "esa-sig-s")), name: sig.data.attrs["aria-label"] };
   };
@@ -1588,6 +1590,10 @@ test("Q6: the Last signal cell shows the network type in its text and its name, 
     assert.doesNotMatch(c.shown + c.name, /NOSERVICE/);
   }
   assert.strictEqual(cell(undefined).shown, hm(1799999960));
+  // B2: rat_label is shown when present (the service maps the modem's word).
+  for (const [rat, label] of [["NR5G-SA", "5G"], ["NR5G-NSA", "5G NSA"], ["WCDMA", "3G"], ["NOSERVICE", "No service"]]) {
+    assert.strictEqual(cell(rat, label).shown, label + " · " + hm(1799999960), rat);
+  }
 });
 
 // ---- Auto-save (owner decision): every action sends the smallest partial set_config at once ----

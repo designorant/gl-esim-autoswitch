@@ -1238,7 +1238,7 @@ module.exports = (function () {
   // error about a field is under that field instead. No live role: the stock message already said it (report).
   render.refused = function (h, vm, where) {
     var r = vm.refused;
-    if (!r || r.where !== where) return null;
+    if (!r || r.where !== where || (r.dialog && r.dialog !== vm.dialog)) return null;
     if (!r.errors.length && Object.keys(r.fields).length) return null;
     var lines = r.errors.length ? r.errors : [""];
     var lead = where === "rearm" ? vm.tr("not_rearmed") : vm.tr("not_saved");
@@ -1317,7 +1317,8 @@ module.exports = (function () {
     ];
     return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
       render.button(h, t("cancel"), vm.closeDialog),
-      render.button(h, t("set_usage"), vm.applyUsage, { type: "primary", loading: vm.sendingUsage })
+      render.button(h, t("set_usage"), vm.applyUsage,
+        { type: "primary", loading: !!vm.sendingUsage && vm.sendingUsage === vm.dialog })
     ]);
   };
 
@@ -1366,8 +1367,9 @@ module.exports = (function () {
       // overlay: the optimistic value of the request in flight (H.overlayOf), shown until a get_status issued after
       // the write (number overlayUntil or later) is accepted. fetchSeq / acceptedSeq number the get_status calls;
       // held: a reply that landed while a request was in flight. pending: what is in flight ("use", "add:<iccid>", ...).
-      // work: the order mode's working order; entry: the order when the mode started.
-      return { status: null, loading: true, loadError: false, saving: false, sendingUsage: false,
+      // work: the order mode's working order; entry: the order when the mode started. sendingUsage: the usage dialog whose
+      // set_usage is in flight.
+      return { status: null, loading: true, loadError: false, saving: false, sendingUsage: null,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
         announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false, rearming: false,
         colsOpen: false, overlay: null, overlayUntil: 0, fetchSeq: 0, acceptedSeq: 0, held: null, pending: null, work: null,
@@ -1518,7 +1520,8 @@ module.exports = (function () {
       // took goes into the local status at once (H.afterWrite), so the next request is right even when the follow-up
       // fails; the next reply replaces it.
       // opts: { focus: the ref that keeps focus on failure, done(reply): after a success and its re-poll,
-      // refused(reply): true when it handled the refusal itself }.
+      // refused(reply): true when it handled the refusal itself, dialog: the dialog that sent it (a refusal marks it and
+      // takes focus back only while that same dialog is open) }.
       apply: function (req, what, opts) {
         var vm = this, reply = null;
         opts = opts || {};
@@ -1545,8 +1548,8 @@ module.exports = (function () {
             vm.release();
             if (ok) { if (opts.done) opts.done(reply); }
             else if (!(opts.refused && opts.refused(reply))) {
-              vm.report(reply, what);
-              if (opts.focus) vm.focusAfter(opts.focus);
+              vm.report(reply, what, opts.dialog);
+              if (opts.focus && (!opts.dialog || vm.dialog === opts.dialog)) vm.focusAfter(opts.focus);
             }
             vm.checkDialog();
             return ok ? reply : reply || { ok: false, errors: [] };
@@ -1759,12 +1762,13 @@ module.exports = (function () {
         var req = H.reqEdit(p, dl.opened, vm.form);
         if (!req) { vm.closeDialog(); return; }
         if (H.resetsNow(req, vm.status)) { vm.dialog = { kind: "confirm", iccid: dl.iccid, name: dl.name, back: dl, req: req }; return; }
-        return vm.sendEdit(req);
+        return vm.sendEdit(req, dl);
       },
-      sendEdit: function (req) {
+      // dl: the Edit dialog that sends; a late reply closes or marks only that dialog, while it is open.
+      sendEdit: function (req, dl) {
         var vm = this;
-        return vm.apply(req, "edit", { focus: "esa-edit-save", done: function () {
-          vm.closeDialog();
+        return vm.apply(req, "edit", { focus: "esa-edit-save", dialog: dl, done: function () {
+          if (vm.dialog === dl) vm.closeDialog();
           vm.$message.success(vm.tr("saved"));
         } });
       },
@@ -1773,7 +1777,7 @@ module.exports = (function () {
         var dl = this.dialog;
         if (!dl || dl.kind !== "confirm" || this.saving) return;
         this.dialog = dl.back;
-        return this.sendEdit(dl.req);
+        return this.sendEdit(dl.req, dl.back);
       },
       cancelReset: function () {
         var dl = this.dialog;
@@ -1790,9 +1794,11 @@ module.exports = (function () {
         var vm = this, dl = vm.dialog;
         if (!dl || dl.kind !== "remove" || vm.saving) return;
         if (!vm.liveOf(dl.iccid)) { vm.checkDialog(); return; }
-        return vm.apply(H.reqRemove(dl.iccid), "remove", { focus: "esa-remove-ok", done: function () {
-          vm.opener = "esa-h-profiles";
-          vm.closeDialog();
+        return vm.apply(H.reqRemove(dl.iccid), "remove", { focus: "esa-remove-ok", dialog: dl, done: function () {
+          if (vm.dialog === dl) {
+            vm.opener = "esa-h-profiles";
+            vm.closeDialog();
+          }
           vm.say(vm.tr("removed", { name: dl.name }));
         } });
       },
@@ -1811,16 +1817,16 @@ module.exports = (function () {
         if (!p) { vm.checkDialog(); return; }
         vm.formErrors = H.checkUsage(vm.form, p);
         if (Object.keys(vm.formErrors).length) return;
-        vm.sendingUsage = true;
+        vm.sendingUsage = dl;
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("set_usage", H.usageParams(vm.form, dl.iccid)); })
           .then(function (r) {
-            if (!(r && r.ok)) { vm.report(r, "usage"); return; }
+            if (!(r && r.ok)) { vm.report(r, "usage", dl); return; }
             vm.$message.success(vm.tr("usage_saved"));
-            vm.closeDialog();
+            if (vm.dialog === dl) vm.closeDialog();
             return vm.fetch();
-          }, function () { vm.report(null, "usage"); })
-          .then(function () { vm.sendingUsage = false; });
+          }, function () { vm.report(null, "usage", dl); })
+          .then(function () { vm.sendingUsage = null; });
       },
       // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;
       // the attempt the owner saw goes with it, a string exactly as get_status gave it. Without one nothing is sent.
@@ -1838,8 +1844,10 @@ module.exports = (function () {
       },
       // A refusal: the stock message (role=alert) says it once; in a dialog and by Rearm it also stays on screen as a
       // block without a live role (render.refused), an Edit error under its field.
-      report: function (r, where) {
+      // dialog: the dialog that sent the request; its block shows only in that same dialog.
+      report: function (r, where, dialog) {
         this.refused = H.refusal(r, where);
+        if (this.refused) this.refused.dialog = dialog || null;
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr(where === "rearm" ? "not_rearmed" : "not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       },
@@ -1847,7 +1855,7 @@ module.exports = (function () {
       fieldErr: function (key) {
         var e = (this.formErrors || {})[key], r = this.refused;
         if (e) return this.tr(e);
-        return r && r.where === "edit" && r.fields[key] ? r.fields[key] : "";
+        return r && r.where === "edit" && r.dialog === this.dialog && r.fields[key] ? r.fields[key] : "";
       }
     },
     render: function (h) {

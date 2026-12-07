@@ -2116,3 +2116,55 @@ test("V2: Done sends nothing when the working order is the entry order, whatever
   await v.doneOrder();
   assert.deepStrictEqual(sets(v), [{ partial: true, order: [A, C, B] }], "a real change goes as the owner's order");
 });
+
+test("V3: a late reply closes or marks only the dialog that sent it, if still open; never another (Set usage, Edit, Remove)", async () => {
+  const tips = (v) => find(visibleDialog(v), (n) => n.tag === "gl-tips").map(text);
+  for (const ok of [true, false]) {
+    const u = deferred();
+    const v = ready({ replies: okReplies({ set_usage: () => u.p }) });
+    v.openUsage(A);
+    v.form.total_gb = "1";
+    const pending = v.applyUsage();
+    v.closeDialog();
+    v.openEdit(B);
+    v.form.total_gb = "99";
+    u.resolve(ok ? { ok: true } : { ok: false, errors: ["nope"] });
+    await pending;
+    await settle();
+    assert.deepStrictEqual([v.dialog && v.dialog.kind, v.dialog && v.dialog.iccid, v.form.total_gb], ["edit", B, "99"], "usage ok=" + ok);
+    assert.deepStrictEqual(tips(v), [], "nothing marked in Edit B");
+    const w = deferred();
+    const x = ready({ replies: okReplies({ set_usage: () => w.p }) });
+    x.openUsage(A);
+    x.form.total_gb = "1";
+    const p2 = x.applyUsage();
+    x.closeDialog();
+    x.openUsage(B);
+    const setBtn = () => find(visibleDialog(x), (n) => n.tag === "gl-button" && text(n) === "Set usage")[0];
+    assert.notStrictEqual(setBtn().data.attrs.loading, true, "another usage dialog is not shown as sending");
+    w.resolve(ok ? { ok: true } : { ok: false, errors: ["nope"] });
+    await p2;
+    await settle();
+    assert.deepStrictEqual([x.dialog && x.dialog.kind, x.dialog && x.dialog.iccid], ["usage", B]);
+    assert.deepStrictEqual(tips(x), [], "nothing marked in usage B");
+  }
+  for (const ok of [true, false]) {
+    for (const start of [(v) => { v.openEdit(A); v.form.roaming_gb = "45"; return v.saveEdit(); }, (v) => { v.openRemove(B); return v.confirmRemove(); }]) {
+      const w = deferred();
+      const v = ready({ replies: okReplies({ set_config: () => w.p }) });
+      const log = [];
+      v.$refs = { "esa-edit-save": fakeEl("save", log), "esa-remove-ok": fakeEl("remove", log) };
+      const pending = start(v);
+      v.closeDialog();
+      v.openUsage(C);
+      w.resolve(ok ? { ok: true } : { ok: false, errors: ["profile 1.roaming_gb: '45' is above total_gb '40'", "nope"] });
+      await pending;
+      await settle();
+      assert.deepStrictEqual([v.dialog && v.dialog.kind, v.dialog && v.dialog.iccid], ["usage", C], "ok=" + ok);
+      assert.strictEqual(v.opener, H.rowRefs(C).actions);
+      assert.deepStrictEqual(tips(v), []);
+      assert.deepStrictEqual(log, [], "focus is not pulled to a closed dialog's button");
+      assert.strictEqual(v.messages.length + (/removed from the list/.test(v.announce) ? 1 : 0), 1, "the result is still said once");
+    }
+  }
+});

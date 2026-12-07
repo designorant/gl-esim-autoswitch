@@ -93,11 +93,13 @@ It installs:
 | `/usr/sbin/esim-autoswitchd` | The daemon and its commands |
 | `/etc/init.d/esim_autoswitch` | The procd service |
 | `/etc/config/esim_autoswitch` | The config, only when it does not exist |
-| `/lib/upgrade/keep.d/esim_autoswitch` | Keeps the config, the state and the admin page files through a firmware upgrade |
+| `/lib/upgrade/keep.d/esim_autoswitch` | The firmware upgrade keep list: every path below, the state directory and the enable link |
 | `/usr/lib/oui-httpd/rpc/esim_autoswitch` | The admin page's backend (skipped with `--no-ui`) |
 | `/www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz` | The admin page (skipped with `--no-ui`) |
 | `/usr/share/oui/menu.d/esim_autoswitch.json` | Its menu entry (skipped with `--no-ui`) |
 | `/www/i18n/gl-sdk4-ui-esim_autoswitch.en.json` | Its English text (skipped with `--no-ui`) |
+
+The keep list has not been tested across a real firmware upgrade.
 
 The default config has `option enabled '0'`: the daemon counts usage but never
 switches. To set it up:

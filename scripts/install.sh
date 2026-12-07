@@ -44,7 +44,11 @@ done
 cp "$ROOT/bin/esim-autoswitchd" "$STAGE/esim-autoswitchd"
 cp "$ROOT/files/esim_autoswitch.init" "$STAGE/esim_autoswitch.init"
 cp "$ROOT/files/esim_autoswitch.config" "$STAGE/esim_autoswitch.config"
-printf '%s\n' /etc/config/esim_autoswitch /etc/esim_autoswitch/ >"$STAGE/keep"
+# The firmware upgrade keep list (/lib/upgrade/keep.d): every installed path, the enable link and the list itself.
+# sysupgrade passes these to find, which skips a missing one.
+printf '%s\n' /etc/config/esim_autoswitch /etc/esim_autoswitch/ /usr/lib/lua/esim_autoswitch/ \
+	/usr/sbin/esim-autoswitchd /etc/init.d/esim_autoswitch /etc/rc.d/S99esim_autoswitch \
+	/lib/upgrade/keep.d/esim_autoswitch >"$STAGE/keep"
 # The admin page: ui/<name> -> <router path>, listed in ui/items. Stock UI packages only drop these files in place
 # (no postinst, no service restart); the panel reads the menu directory on each request.
 UI_ITEMS="esim_autoswitch.rpc:/usr/lib/oui-httpd/rpc/esim_autoswitch

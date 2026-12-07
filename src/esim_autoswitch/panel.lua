@@ -13,7 +13,7 @@ local daemon = require("esim_autoswitch.daemon")
 local state_mod = require("esim_autoswitch.state")
 local card = require("esim_autoswitch.card")
 local util = require("esim_autoswitch.util")
-local view = require("esim_autoswitch.view")
+local rows = require("esim_autoswitch.panel_rows")
 local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
 
@@ -23,36 +23,6 @@ M.EVENTS = 20
 
 local function fail(errors)
   return { ok = false, errors = errors }
-end
-
-local function signal(e)
-  local s = e.signal
-  if type(s) ~= "table" or type(s.at) ~= "number" then
-    return nil
-  end
-  return { rat = type(s.rat) == "string" and s.rat or nil, rsrp = type(s.rsrp) == "number" and s.rsrp or nil,
-    at = s.at }
-end
-
-local function bytes(n)
-  return state_mod.is_bytes(n) and n or 0
-end
-
--- One configured profile as the page shows it. list: the card list or nil (then on_card is left out: unknown).
-local function profile_row(p, e, s, list, now)
-  local cooldown = type(e.cooldown_until) == "number" and now < e.cooldown_until and e.cooldown_until or nil
-  local on_card = nil
-  if list then
-    on_card = card.find(list, p.iccid) ~= nil
-  end
-  return {
-    iccid = p.iccid, name = card.name(p.iccid, p, list), config_name = p.name ~= p.iccid and p.name or nil,
-    enabled = p.enabled, on_card = on_card, active = s.active_iccid == p.iccid,
-    total_bytes = bytes(e.total), total_limit_bytes = p.total_bytes,
-    roaming_bytes = bytes(e.roaming), roaming_limit_bytes = p.roaming_bytes,
-    next_reset = view.next_reset(p, e), config_next_reset = p.next_reset, ["repeat"] = p.repeat_rule,
-    home_mcc = p.home_mcc, cooldown_until = cooldown, signal = signal(e),
-  }
 end
 
 local function switch_of(s)
@@ -79,13 +49,14 @@ function M.get_status(p)
   local profiles = {}
   for i, cp in ipairs(cfg.profiles) do
     local e = type(s.profiles[cp.iccid]) == "table" and s.profiles[cp.iccid] or {}
-    profiles[i] = profile_row(cp, e, s, list, now)
+    profiles[i] = rows.row(cfg, cp, e, s, list, now)
   end
   return {
     enabled = enabled, config_unreadable = unreadable,
     service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil, card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
-    roaming = s.roaming == true, profiles = profiles, unconfigured = card.unconfigured(cfg, list),
+    roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
+    active_name = s.active_iccid and card.name(s.active_iccid, util.find_profile(cfg, s.active_iccid), list) or nil, unconfigured = card.unconfigured(cfg, list),
     events = a.new_eventlog(paths.events).tail(M.EVENTS),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),

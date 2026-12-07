@@ -251,7 +251,8 @@ browser tab once to see the menu entry. The page shows:
 - An **Automatic switching** switch (`main.enabled`), what the router uses now, and **Save**.
 - Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
   found) and any config error.
-- One row per profile in switching order: usage bars for the total and for roaming, badges (Active, Cooling
+- One row per profile in switching order, under the name the card has now (a rename in the stock eSIM
+  Management page shows within one tick; the config `name` is only the fallback): usage bars for the total and for roaming, badges (Active, Cooling
   down, Disabled, Not on card, Used up), the next reset, the last signal seen, and buttons to move it up or
   down, **Edit** its name, limits, reset date, repeat, home country code and on/off, and **Set usage**.
 - The profiles on the card that the config does not list yet, each with **Add**.

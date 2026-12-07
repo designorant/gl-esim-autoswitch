@@ -65,12 +65,14 @@ local function candidate_roaming(cfg, profile_cfg, obs, active_roaming)
   return r
 end
 
-local function over(used, limit, margin_pct)
+-- Whether used has reached limit less the margin; no limit: never. Shared with the admin page (panel_rows.lua).
+function M.over(used, limit, margin_pct)
   if type(limit) ~= "number" then
     return false -- no limit: never ineligible by usage
   end
   return (used or 0) >= limit * (1 - (margin_pct or 0) / 100)
 end
+local over = M.over
 
 -- usable(cfg, profile_cfg, pstate, present, roaming) -> ok, reason: whether the active profile may stay.
 -- reason: disabled | absent | seed | total | roaming, checked in that order. A cooldown never counts here.

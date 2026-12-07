@@ -1,15 +1,17 @@
 -- The admin page's backend: the three RPC methods, without the router's RPC plumbing (rpc/esim_autoswitch.lua).
 -- Pure apart from the injected primitives; runs under Lua 5.1 and LuaJIT.
--- p: the primitives of app.lua (run, read_file, write_file, rename, remove, json, now, date, new_cursor) plus
---   service_running() -> true | false | nil.
+-- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor). run is never
+--   called: get_status reads files only (the config, the state copies, the event log), so it never blocks nginx
+--   on the eSIM service or a shell command.
 -- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) -> {ok = true} |
 --   {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
 --   layer rejects a null in the request, so the page never sends one back).
--- The eSIM service is asked once per get_status and never told to enable, disable or delete anything.
+-- The card's profile list and whether the service runs come from the daemon's live state copy (card.lua).
 
 local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local state_mod = require("esim_autoswitch.state")
+local card = require("esim_autoswitch.card")
 local util = require("esim_autoswitch.util")
 local view = require("esim_autoswitch.view")
 local input = require("esim_autoswitch.panel_input")
@@ -36,12 +38,12 @@ local function bytes(n)
   return state_mod.is_bytes(n) and n or 0
 end
 
--- One configured profile as the page shows it. card: the eSIM reading or nil (then on_card is left out: unknown).
-local function profile_row(p, e, s, card, now)
+-- One configured profile as the page shows it. list: the card list or nil (then on_card is left out: unknown).
+local function profile_row(p, e, s, list, now)
   local cooldown = type(e.cooldown_until) == "number" and now < e.cooldown_until and e.cooldown_until or nil
   local on_card = nil
-  if card then
-    on_card = util.find_row(card, p.iccid) ~= nil
+  if list then
+    on_card = card.find(list, p.iccid) ~= nil
   end
   return {
     iccid = p.iccid, name = p.name, enabled = p.enabled, on_card = on_card, active = s.active_iccid == p.iccid,
@@ -50,17 +52,6 @@ local function profile_row(p, e, s, card, now)
     next_reset = view.next_reset(p, e), config_next_reset = p.next_reset, ["repeat"] = p.repeat_rule,
     home_mcc = p.home_mcc, cooldown_until = cooldown, signal = signal(e),
   }
-end
-
--- Class 2 (operational) profiles on the card that the config does not list.
-local function unconfigured(cfg, card)
-  local out = {}
-  for _, r in ipairs(card and card.profiles or {}) do
-    if tonumber(r.class) == 2 and util.valid_iccid(r.iccid) and not util.find_profile(cfg, r.iccid) then
-      out[#out + 1] = { iccid = r.iccid, name = type(r.name) == "string" and r.name or nil }
-    end
-  end
-  return out
 end
 
 local function switch_of(s)
@@ -75,10 +66,11 @@ function M.get_status(p)
   local a = app.adapters(p)
   local cfg, errors, unreadable = app.config(a)
   local paths = daemon.paths(cfg)
+  local live = a.store.load({ paths.live })
   local loaded = a.store.load({ paths.live, paths.flash })
-  local s = state_mod.normalize(loaded)
-  local card = a.esim.status()
+  local s = state_mod.normalize(loaded and card.strip(loaded))
   local now = p.now()
+  local list = card.known(live, now, cfg.tick_s)
   local enabled = nil -- unknown when the file cannot be read: the running daemon keeps its last good config
   if not unreadable then
     enabled = cfg.enabled
@@ -86,13 +78,13 @@ function M.get_status(p)
   local profiles = {}
   for i, cp in ipairs(cfg.profiles) do
     local e = type(s.profiles[cp.iccid]) == "table" and s.profiles[cp.iccid] or {}
-    profiles[i] = profile_row(cp, e, s, card, now)
+    profiles[i] = profile_row(cp, e, s, list, now)
   end
   return {
     enabled = enabled, config_unreadable = unreadable,
-    service_running = p.service_running(), has_state = loaded ~= nil, card_read = card ~= nil,
+    service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil, card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
-    roaming = s.roaming == true, profiles = profiles, unconfigured = unconfigured(cfg, card),
+    roaming = s.roaming == true, profiles = profiles, unconfigured = card.unconfigured(cfg, list),
     events = a.new_eventlog(paths.events).tail(M.EVENTS),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
     margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),

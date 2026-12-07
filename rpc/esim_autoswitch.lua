@@ -44,23 +44,16 @@ local function write_file(path, data)
   return true
 end
 
+-- No method runs a shell command: run fails loudly if one ever tries (the call returns "internal error").
 local function prims()
-  local json = require("cjson.safe")
-  local exec = require("esim_autoswitch.io.exec")
-  local run = exec.new({ popen = io.popen }).run
   return {
-    run = run, read_file = read_file, write_file = write_file, rename = os.rename, remove = os.remove,
-    json = json, now = os.time, date = os.date,
+    run = function()
+      error("esim_autoswitch: the page never runs a command")
+    end,
+    read_file = read_file, write_file = write_file, rename = os.rename, remove = os.remove,
+    json = require("cjson.safe"), now = os.time, date = os.date,
     new_cursor = function()
       return require("uci").cursor()
-    end,
-    -- The init script's own check; a fixed command line, nothing from the request.
-    service_running = function()
-      local r = run("/etc/init.d/esim_autoswitch running >/dev/null 2>&1", 5)
-      if type(r) ~= "table" or r.rc == nil then
-        return nil
-      end
-      return r.rc == 0
     end,
   }
 end

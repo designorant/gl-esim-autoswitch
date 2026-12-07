@@ -73,6 +73,16 @@ return {
     t.eq(p.locks, 1)
   end,
 
+  ["flush leaves the card list in the live copy: flash never holds it"] = function(t)
+    local live = C.state({ saved_at = C.T0 - 10, card = { { iccid = F.A, class = 2, name = "A", active = true } },
+      card_at = C.T0 - 10 })
+    local p, _, _, fs = C.router({ [LIVE] = live })
+    t.eq(cli.main({ "flush" }, p), 0)
+    local flash = decoded(fs, FLASH)
+    t.eq({ flash.card, flash.card_at }, { nil, nil })
+    t.eq(decoded(fs, LIVE).card[1].name, "A")
+  end,
+
   ["flush leaves flash alone when it is as new as the live copy, or there is no live copy"] = function(t)
     for _, files in ipairs({
       { [FLASH] = C.state({ saved_at = C.T0 }), [LIVE] = C.state({ saved_at = C.T0 - 5, active_iccid = F.B }) },

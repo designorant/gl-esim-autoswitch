@@ -266,8 +266,11 @@ asks first, because the daemon then resets that counter at once. **Set usage** w
 daemon applies on its next tick; one correction waits at a time. Names take letters, digits, spaces, dots,
 dashes and underscores, up to 32: the router's RPC layer refuses other characters.
 
-The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. It reads the eSIM
-card once per refresh and never enables, disables or deletes a profile.
+The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Its backend reads
+files only, so a slow eSIM service never holds up the admin panel: each tick the daemon writes the card's
+profile list into its live state copy (`/tmp/esim_autoswitch/state.json`, never flash), and the page shows the
+service as running while that copy is at most three ticks old. The page never enables, disables or deletes a
+profile.
 
 How it plugs in: the panel loads `/www/views/gl-sdk4-ui-<view>.common.js` and evaluates it to a Vue 2
 component; `ui/esim_autoswitch.js` is that file, written by hand with render functions (no build step). The

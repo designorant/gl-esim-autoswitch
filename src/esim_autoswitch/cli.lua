@@ -10,6 +10,7 @@
 local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local view = require("esim_autoswitch.view")
+local card = require("esim_autoswitch.card")
 
 local M = {}
 
@@ -98,7 +99,7 @@ function commands.flush(p, a, args)
   if live == nil or (flash ~= nil and flash.saved_at >= live.saved_at) then
     return 0
   end
-  local ok, err = a.store.save(paths.flash, live)
+  local ok, err = a.store.save(paths.flash, card.strip(live)) -- the card list stays in the live copy
   if not ok then
     p.warn("esim-autoswitchd: flush: " .. tostring(err))
     return 1

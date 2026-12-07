@@ -5,8 +5,8 @@
 --   start() -> ctx           loads the config and the newest state ({flash, live}) as M.restarted gives it; none: a
 --                            fresh state, logged.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
---                            state, tick_no, enable_result, actions, errors_at, dry_events}. step never changes the
---                            ctx it is given. Config reload: reload.lua.
+--                            state, tick_no, enable_result, actions, errors_at, dry_events, card, card_at}.
+--                            step never changes the ctx it is given. Config reload: reload.lua.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
 -- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
@@ -15,11 +15,14 @@
 -- adjust_done removes adjust.json only after a flash save of this tick's state succeeded; with no save earlier in
 -- the tick the daemon saves first. The engine records the correction's id, so a file left by a failed save is not
 -- applied twice.
+-- The live copy also holds the card's profile list (card.lua): the last good eSIM reading and its time. Flash
+-- never does.
 -- Dry run writes nothing: no enable, no state file, no event log line, adjust.json kept. The events it would log,
 -- other than the engine's log actions (which stay in ctx.actions), collect in ctx.dry_events.
 
 local engine = require("esim_autoswitch.engine")
 local reload = require("esim_autoswitch.reload")
+local card = require("esim_autoswitch.card")
 
 local M = {}
 
@@ -49,7 +52,7 @@ end
 -- first tick only sets a new one: the time the daemon was down is not booked to anyone. A pending switch is marked
 -- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept.
 function M.restarted(state)
-  local s = shallow(state)
+  local s = card.strip(state)
   s.last = nil
   if type(s.switch) == "table" then
     s.switch = shallow(s.switch)
@@ -107,7 +110,8 @@ function M.new(deps)
   end
 
   local function save(c, where)
-    local ok, err = deps.store.save(M.paths(c.cfg)[where], c.state)
+    local state = where == "live" and card.attach(c.state, c.card, c.card_at) or c.state
+    local ok, err = deps.store.save(M.paths(c.cfg)[where], state)
     if not ok then
       report(c, where == "flash" and "save" or "live", err)
     end
@@ -171,6 +175,10 @@ function M.new(deps)
     c.dry_events = { unpack(ctx.dry_events or {}) }
     load_config(c)
     local obs = deps.observe.build(c.cfg, c.tick_no, c.enable_result)
+    local rows = card.rows(type(obs) == "table" and obs.esim or nil)
+    if rows then
+      c.card, c.card_at = rows, obs.now
+    end
     c.enable_result, c.tick_no = nil, c.tick_no + 1
     local state, actions = engine.tick(c.cfg, c.state, obs)
     c.state, c.actions = state, actions

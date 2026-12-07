@@ -1,0 +1,102 @@
+-- The card's profile list as the daemon last read it, kept in the live state copy only, and the names shown for
+-- profiles. Pure: reads only its arguments. Shared by the daemon, the CLI (status, log) and the admin page.
+-- The daemon adds {card = {{iccid, name, class, active}...}, card_at = <epoch of that reading>} to each live save.
+-- A failed reading (the eSIM service is silent for a few seconds mid-switch) keeps the last good list and its
+-- card_at. The flash copy never holds the list: strip() removes it before a state is reused or flushed.
+
+local util = require("esim_autoswitch.util")
+
+local M = {}
+
+-- A list or state older than STALE ticks counts as unknown (card) or stopped (service).
+M.STALE = 3
+
+-- The card list from an eSIM reading ({active, profiles}), or nil. name: the nickname, else the provider name.
+function M.rows(esim)
+  if type(esim) ~= "table" or type(esim.profiles) ~= "table" then
+    return nil
+  end
+  local out = {}
+  for _, r in ipairs(esim.profiles) do
+    if type(r) == "table" and type(r.iccid) == "string" then
+      out[#out + 1] = { iccid = r.iccid, name = type(r.name) == "string" and r.name or nil,
+        class = tonumber(r.class), active = r.active == true or (esim.active ~= nil and r.iccid == esim.active) }
+    end
+  end
+  return out
+end
+
+-- A shallow copy of state with the card list and its time added (when known).
+function M.attach(state, list, at)
+  local s = {}
+  for k, v in pairs(state or {}) do
+    s[k] = v
+  end
+  s.card, s.card_at = list, list and at or nil
+  return s
+end
+
+-- A shallow copy of state without the card list: what may go to flash or back into the engine.
+function M.strip(state)
+  return M.attach(state, nil)
+end
+
+local function fresh(at, now, tick_s)
+  return type(at) == "number" and type(now) == "number" and math.abs(now - at) <= M.STALE * (tick_s or 30)
+end
+
+-- The live copy's card list when it is at most STALE ticks old, else nil (unknown).
+function M.known(live, now, tick_s)
+  if type(live) ~= "table" or type(live.card) ~= "table" or not fresh(live.card_at, now, tick_s) then
+    return nil
+  end
+  return live.card
+end
+
+-- Whether the daemon runs: it saves the live copy every tick, so one at most STALE ticks old means yes.
+function M.running(live, now, tick_s)
+  return type(live) == "table" and fresh(live.saved_at, now, tick_s)
+end
+
+-- The card's row for iccid, or nil.
+function M.find(list, iccid)
+  for _, r in ipairs(list or {}) do
+    if type(r) == "table" and r.iccid == iccid then
+      return r
+    end
+  end
+  return nil
+end
+
+-- The name shown for a profile: the card's current name (a rename in the stock eSIM page shows on the next
+-- tick), else the config name (cfg_profile may be nil), else "..." and the ICCID's last 4 digits.
+function M.name(iccid, cfg_profile, list)
+  local row = M.find(list, iccid)
+  if row and type(row.name) == "string" and row.name:find("%S") then
+    return row.name
+  end
+  if cfg_profile and type(cfg_profile.name) == "string" and cfg_profile.name ~= cfg_profile.iccid then
+    return cfg_profile.name
+  end
+  return "..." .. tostring(iccid):sub(-4)
+end
+
+-- name() for any ICCID under a config: the lookup events and the CLI use.
+function M.namer(cfg, list)
+  return function(iccid)
+    return M.name(iccid, util.find_profile(cfg, iccid), list)
+  end
+end
+
+-- Operational (class 2) profiles on the card that the config does not list: {{iccid, name}...}.
+function M.unconfigured(cfg, list)
+  local out = {}
+  for _, r in ipairs(list or {}) do
+    if tonumber(r.class) == 2 and util.valid_iccid(r.iccid) and not util.find_profile(cfg, r.iccid) then
+      out[#out + 1] = { iccid = r.iccid, name = r.name }
+    end
+  end
+  return out
+end
+
+return M

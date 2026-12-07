@@ -90,7 +90,7 @@ function P.cursor(sections, fail)
 end
 
 -- The fixture router with the panel's extra primitive and a shared writable cursor.
--- o: as C.router, plus sections (the UCI package; default C.UCI), fail (cursor failures), running.
+-- o: as C.router, plus sections (the UCI package; default C.UCI), fail_uci (cursor failures).
 function P.router(files, replies, o)
   o = o or {}
   local cur = P.cursor(o.sections or C.UCI, o.fail_uci)
@@ -98,9 +98,15 @@ function P.router(files, replies, o)
   if o.uci == nil then
     p.new_cursor = function() return cur end
   end
-  p.service_running = function() return o.running ~= false end
   return p, cur, fs, calls
 end
+
+-- The card list the daemon keeps in the live copy: the seed, A (active, nicknamed Alpha), B (provider name only).
+P.CARD = {
+  { iccid = F.SEED, class = 1, name = "Seed", active = false },
+  { iccid = F.A, class = 2, name = "Alpha", active = true },
+  { iccid = F.B, class = 2, name = "Beta's; x", active = false },
+}
 
 -- A valid set_config profile for ICCID iccid.
 function P.profile(iccid, over)

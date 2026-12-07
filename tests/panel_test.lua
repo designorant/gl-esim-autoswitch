@@ -38,12 +38,12 @@ return {
   ["get_status: profiles in config order with usage, limits, flags and the card"] = function(t)
     local s = C.state({ profiles = { [F.A] = { total = 1234567890, roaming = 500000000,
       signal = { rat = "LTE", rsrp = -100, at = C.T0 - 5, raw = { 1 } } },
-      [F.B] = { total = 0, roaming = 0, cooldown_until = C.T0 + 600 } } })
+      [F.B] = { total = 0, roaming = 0, cooldown_until = C.T0 + 600 } }, card = P.CARD, card_at = C.T0 - 30 })
     local p = P.router({ [C.LIVE] = s, [C.EVENTS] = EV })
     local st = panel.get_status(p)
     t.eq(st.enabled, true)
     t.eq(st.service_running, true)
-    t.eq(st.card_read, true)
+    t.eq(st.card_known, true)
     t.eq(st.active_iccid, F.A)
     t.eq(#st.profiles, 2)
     local a, b = st.profiles[1], st.profiles[2]
@@ -74,31 +74,42 @@ return {
     t.eq(st.profiles[1].config_next_reset, "2027-02-01")
   end,
 
-  ["get_status: card profiles not in the config are listed; the seed profile is not"] = function(t)
-    local card = '{"code":200,"data":{"profile_list":['
-      .. '{"iccid":"' .. F.SEED .. '","class":1,"state":0,"sp_name":"Seed"},'
-      .. '{"iccid":"' .. F.A .. '","class":2,"state":1,"nk_name":"Alpha"},'
-      .. '{"iccid":"' .. F.C .. '","class":2,"state":0,"sp_name":"Gamma"}]}}'
-    local p = P.router({ [C.LIVE] = C.state() }, { { '"status"', { rc = 0, out = card } } })
-    local st = panel.get_status(p)
+  ["get_status: card profiles not in the config are listed from the live copy; the seed profile is not"] =
+  function(t)
+    local list = { P.CARD[1], P.CARD[2], { iccid = F.C, class = 2, name = "Gamma", active = false } }
+    local st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = list, card_at = C.T0 - 10 }) }))
+    t.eq(st.card_known, true)
     t.eq(st.unconfigured, { { iccid = F.C, name = "Gamma" } })
     t.eq(by_iccid(st.profiles, F.B).on_card, false)
+    t.eq(by_iccid(st.profiles, F.A).on_card, true)
   end,
 
-  ["get_status: asks the eSIM service once and never to enable anything"] = function(t)
-    local p, _, _, calls = P.router({ [C.LIVE] = C.state() })
-    panel.get_status(p)
-    t.eq(#calls, 1)
-    t.ok(calls[1].cmd:find('"status"'), calls[1].cmd)
-    t.eq(calls[1].cmd:find("enable"), nil)
-  end,
-
-  ["get_status: no card reading leaves on_card unknown, not false"] = function(t)
-    local p = P.router({ [C.LIVE] = C.state() }, { { '"status"', { rc = 1, out = "" } } })
+  ["get_status: reads files only: no eSIM service call, no shell command"] = function(t)
+    local p, _, _, calls = P.router({ [C.LIVE] = C.state({ card = P.CARD, card_at = C.T0 }) })
+    p.run = function(cmd) calls[#calls + 1] = { cmd = cmd }; error("ran " .. tostring(cmd)) end
     local st = panel.get_status(p)
-    t.eq(st.card_read, false)
-    t.eq(st.profiles[1].on_card, nil)
-    t.eq(st.unconfigured, {})
+    t.eq(#calls, 0)
+    t.eq(st.card_known, true)
+  end,
+
+  ["get_status: no card list, or one older than 3 ticks, leaves on_card unknown, not false"] = function(t)
+    for i, over in ipairs({ {}, { card = P.CARD, card_at = C.T0 - 91 }, { card = P.CARD } }) do
+      local st = panel.get_status(P.router({ [C.LIVE] = C.state(over) }))
+      t.eq(st.card_known, false, "case " .. i)
+      t.eq(st.profiles[1].on_card, nil, "case " .. i)
+      t.eq(st.unconfigured, {}, "case " .. i)
+    end
+  end,
+
+  ["get_status: the service runs while the live copy is at most 3 ticks old; flash alone means stopped"] =
+  function(t)
+    local function running(files)
+      return panel.get_status(P.router(files)).service_running
+    end
+    t.eq(running({ [C.LIVE] = C.state({ saved_at = C.T0 - 90 }) }), true)
+    t.eq(running({ [C.LIVE] = C.state({ saved_at = C.T0 - 91 }) }), false)
+    t.eq(running({ [C.FLASH] = C.state({ saved_at = C.T0 - 1 }) }), false)
+    t.eq(running({}), false)
   end,
 
   ["get_status: falls back to the flash copy; no state at all still answers"] = function(t)
@@ -121,9 +132,9 @@ return {
   ["get_status: switching off reads false, config errors are masked, pending switch and correction shown"] = function(t)
     local sections = { main = { [".type"] = "main", [".index"] = 0, enabled = "0" },
       a = { [".type"] = "profile", [".index"] = 1, iccid = F.A, total_gb = "lots" } }
-    local files = { [C.LIVE] = C.state({ switch = { from = F.A, to = F.B, started_at = C.T0 - 9 } }),
-      [C.ADJUST] = "{}" }
-    local st = panel.get_status(P.router(files, nil, { sections = sections, running = false }))
+    local files = { [C.LIVE] = C.state({ switch = { from = F.A, to = F.B, started_at = C.T0 - 9 },
+      saved_at = C.T0 - 600 }), [C.ADJUST] = "{}" }
+    local st = panel.get_status(P.router(files, nil, { sections = sections }))
     t.eq(st.enabled, false)
     t.eq(st.service_running, false)
     t.eq(st.switch, { from = F.A, to = F.B, started_at = C.T0 - 9 })

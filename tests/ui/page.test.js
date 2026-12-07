@@ -172,10 +172,11 @@ test("move and add change only the draft", () => {
 
 test("every event kind and alert has English text", () => {
   for (const kind of ["switch_start", "switch_done", "switch_failed", "switch_abandoned", "adopted", "reset",
-    "adjust", "alert", "outage", "error", "mystery"]) {
+    "adjust", "alert", "outage", "error", "config", "mystery"]) {
     lookup("esim_autoswitch." + H.eventText({ kind, from: A, to: B, iccid: A }, {})[0], {});
   }
   lookup("esim_autoswitch." + H.eventText({ kind: "adjust", error: "invalid" }, {})[0], {});
+  assert.deepStrictEqual(H.eventText({ kind: "state", what: "fresh" }, {}), ["ev_fresh", {}]);
   for (const a of ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"]) lookup("esim_autoswitch.alert_" + a);
   for (const r of ["monthly", "30d", "none"]) lookup("esim_autoswitch.repeat_" + r);
   for (const m of SOURCE.matchAll(/\bt\("([a-z_0-9]*[a-z0-9])"/g)) lookup("esim_autoswitch." + m[1], {});

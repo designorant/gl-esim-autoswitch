@@ -7,7 +7,7 @@ does not switch between eSIM profiles on one physical eSIM card. This project
 adds that: a total limit per profile, a roaming cap inside it, a reset date per
 profile, and a page in the admin UI.
 
-**Status: the daemon is built and runs on a GL-X3000 with firmware 4.8.5; the admin page is not built yet.**
+**Status: the daemon and the admin page are built and installed on a GL-X3000 with firmware 4.8.5.**
 The unit tests pass on that router's Lua 5.1.5, and a limit-triggered switch completed on it. This is a community project and is not affiliated with GL.iNet.
 
 ## Requirements
@@ -49,10 +49,8 @@ Built (the daemon, configured in UCI):
   after a set time without service.
 - Roaming detected from the modem's registration state and serving network,
   with a manual override.
-
-Not built yet:
-
-- A native admin panel page under Applications, next to eSIM Management.
+- A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
+  (firmware 4.8.5 only; see [Admin page](#admin-page)).
 
 ## Compatibility
 
@@ -82,7 +80,9 @@ them before it stops the service and swaps them in. If anything fails before
 the swap, the old installation keeps running untouched. The swap moves the
 modules, the launcher and the init script together: if any move fails, all
 three old ones are put back and the service restarts. `scripts/install.sh --dry-run
-root@<router>` prints what it would install and connects to nothing.
+root@<router>` prints what it would install and connects to nothing. `--no-ui` installs the
+daemon without the admin page; admin page files already on the router stay as they are. The admin page files
+swap in with the daemon, all or nothing.
 
 It installs:
 
@@ -92,7 +92,11 @@ It installs:
 | `/usr/sbin/esim-autoswitchd` | The daemon and its commands |
 | `/etc/init.d/esim_autoswitch` | The procd service |
 | `/etc/config/esim_autoswitch` | The config, only when it does not exist |
-| `/lib/upgrade/keep.d/esim_autoswitch` | Keeps the config and state through a firmware upgrade |
+| `/lib/upgrade/keep.d/esim_autoswitch` | Keeps the config, the state and the admin page files through a firmware upgrade |
+| `/usr/lib/oui-httpd/rpc/esim_autoswitch` | The admin page's backend (skipped with `--no-ui`) |
+| `/www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz` | The admin page (skipped with `--no-ui`) |
+| `/usr/share/oui/menu.d/esim_autoswitch.json` | Its menu entry (skipped with `--no-ui`) |
+| `/www/i18n/gl-sdk4-ui-esim_autoswitch.en.json` | Its English text (skipped with `--no-ui`) |
 
 The default config has `option enabled '0'`: the daemon counts usage but never
 switches. To set it up:
@@ -238,6 +242,36 @@ The daemon runs one tick every `tick_s` seconds.
   alert.
 - **Odd readings.** On a tick whose eSIM reading is missing or inconsistent the
   daemon only counts bytes. It switches on a later tick.
+
+## Admin page
+
+Applications > eSIM Auto Switch, in the router's admin panel (firmware 4.8.5). After an install, reload the
+browser tab once to see the menu entry. The page shows:
+
+- An **Automatic switching** switch (`main.enabled`), what the router uses now, and **Save**.
+- Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
+  found) and any config error.
+- One row per profile in switching order: usage bars for the total and for roaming, badges (Active, Cooling
+  down, Disabled, Not on card, Used up), the next reset, the last signal seen, and buttons to move it up or
+  down, **Edit** its name, limits, reset date, repeat, home country code and on/off, and **Set usage**.
+- The profiles on the card that the config does not list yet, each with **Add**.
+- The last 20 events in plain words.
+
+Edits, moves and adds change nothing until **Save**. Save rewrites only the `profile` sections and
+`main.enabled` of `/etc/config/esim_autoswitch`; other `main` options stay. It saves nothing if the result
+would have any config error, including an error already in a `main` option. A reset date of today or earlier
+asks first, because the daemon then resets that counter at once. **Set usage** writes `adjust.json`, which the
+daemon applies on its next tick; one correction waits at a time. Names take letters, digits, spaces, dots,
+dashes and underscores, up to 32: the router's RPC layer refuses other characters.
+
+The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. It reads the eSIM
+card once per refresh and never enables, disables or deletes a profile.
+
+How it plugs in: the panel loads `/www/views/gl-sdk4-ui-<view>.common.js` and evaluates it to a Vue 2
+component; `ui/esim_autoswitch.js` is that file, written by hand with render functions (no build step). The
+page calls the RPC object `esim_autoswitch` (`get_status`, `set_config`, `set_usage`), which the panel lets
+only a logged-in admin call. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
+`scripts/test-ui.sh` (needs `node`).
 
 ## Accuracy and limits
 

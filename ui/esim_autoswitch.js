@@ -131,6 +131,8 @@ module.exports = (function () {
     if (k === "alert") return ["ev_alert", { alert: e.alert }];
     if (k === "outage") return ["ev_outage", { name: n(e.iccid), why: e.cause || "-" }];
     if (k === "error") return ["ev_error", { what: e.what || "-", message: e.message || "" }];
+    if (k === "config") return ["ev_config", { error: e.error || "" }];
+    if (k === "state" && e.what === "fresh") return ["ev_fresh", {}];
     return ["ev_other", { kind: String(k) }];
   };
 

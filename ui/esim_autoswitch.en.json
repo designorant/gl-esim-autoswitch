@@ -70,6 +70,8 @@
         "ev_alert": "{alert}",
         "ev_outage": "{name} lost service ({why}).",
         "ev_error": "Problem with {what}: {message}",
+        "ev_config": "Settings problem: {error}",
+        "ev_fresh": "Started counting with no saved usage.",
         "ev_other": "{kind}",
         "edit_title": "Edit profile",
         "f_name": "Name",

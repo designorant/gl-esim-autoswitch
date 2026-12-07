@@ -67,7 +67,8 @@ end
 
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
 -- from an active profile that may not stay (policy.usable). A cooldown never moves the daemon off the active
--- profile: it only bars targets. An outage puts the active profile in cooldown, so it is not picked again soon. With switching disabled or an unmanaged active profile no selection decision
+-- profile: it only bars targets. An outage that fails over logs `outage` and puts the profile it leaves in
+-- cooldown, so it is not picked again soon. With switching disabled or an unmanaged active profile no selection decision
 -- applies, so exhausted and fuse clear.
 function M.decide(ctx)
   local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
@@ -83,12 +84,8 @@ function M.decide(ctx)
   end
 
   -- The stock cap cuts every profile alike, and with no interface nothing can be judged: no failover then.
+  -- A fired outage with no target (or the fuse blown) keeps its timer, so it fails over as soon as one is free.
   local outage = ctx.outage_fired and not (s.alerts.stock_cap or s.alerts.no_interface)
-  if outage then
-    tick.cooldown(ctx, active)
-    tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
-    s.outage_since = nil
-  end
 
   local ok, reason = policy.usable(cfg, pcfg, s.profiles[active], row, s.roaming)
   reason = reason or "outage"
@@ -109,6 +106,10 @@ function M.decide(ctx)
     return
   end
   tick.alert(ctx, "fuse", false)
+  if outage then
+    tick.cooldown(ctx, active)
+    tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
+  end
   start(ctx, active, target, reason)
 end
 

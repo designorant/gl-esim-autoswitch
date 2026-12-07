@@ -180,9 +180,10 @@ The daemon runs one tick every `tick_s` seconds.
   service, or when you switch to it by hand.
 - **No service.** The active profile is out when it has no registration, no
   IPv4 address, or no reply to the data probe. Out for `outage_minutes`, and
-  still out on that tick, puts it in cooldown, and the daemon switches to the
-  first eligible profile. With none eligible it stays, raises `exhausted` and
-  tries again after another `outage_minutes` out. The `switch_start` event names
+  still out on that tick, makes the daemon switch to the first eligible
+  profile and puts the profile it leaves in cooldown. With none eligible it
+  stays, raises `exhausted`, and switches as soon as a profile becomes eligible
+  while the active one is still out. The `switch_start` event names
   the cause: `no_registration`, `no_address` or `no_data`. No registration
   means both the LTE and the 5G query answered "not registered". A reading it
   cannot make sense of, including one query unanswered or a probe that could

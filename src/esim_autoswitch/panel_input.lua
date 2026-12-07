@@ -1,7 +1,9 @@
 -- Checks the admin page's input before anything is written. Pure: reads only its arguments.
--- config(params) -> {enabled, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...}} | nil, errors
---   params: {enabled = bool, leave_seed = bool or 1/0 (optional: absent keeps the stored value), profiles = {{iccid, name, enabled, total_gb, roaming_gb, next_reset, repeat,
---   home_mcc}...}} in priority order; profiles must be a JSON array. Only iccid is required. A sent option comes
+-- config(params) -> {enabled = bool|nil, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...}} | nil,
+--   errors. params: {enabled = bool, leave_seed = bool or 1/0, profiles = {{iccid, name, enabled, total_gb,
+--   roaming_gb, next_reset, repeat,
+--   home_mcc}...}} in priority order; profiles must be a JSON array. The globals (enabled, leave_seed) are optional:
+--   an absent one is left out, and the writer keeps its stored value. Only iccid is required in a profile. A sent option comes
 --   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
 --   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
 -- usage(params) -> {iccid, total_bytes?, roaming_bytes?} | nil, errors. params: {iccid, total_gb?, roaming_gb?},
@@ -115,7 +117,7 @@ function M.config(params)
   if type(params) ~= "table" then
     return nil, { "the request is not an object" }
   end
-  if type(params.enabled) ~= "boolean" then
+  if params.enabled ~= nil and type(params.enabled) ~= "boolean" then
     errors[#errors + 1] = "enabled must be true or false"
   end
   local leave = params.leave_seed

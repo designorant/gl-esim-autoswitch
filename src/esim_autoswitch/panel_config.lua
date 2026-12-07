@@ -1,4 +1,5 @@
--- set_config for the admin page: saves what the request sent and nothing else. Pure apart from the injected cursor.
+-- set_config for the admin page: saves what the request sent and nothing else: a global option (enabled,
+-- leave_seed) or a profile option the request left out is never written. Pure apart from the injected cursor.
 -- set_config(p, params) -> {ok = true} | {ok = false, errors}. p.new_cursor() -> a uci cursor.
 -- One cursor and one get_all snapshot serve the checks, the merge, config.validate and the write. Each profile
 -- section is edited in place: only the options the request sent are set ("" deletes one), an ICCID new to the
@@ -39,8 +40,9 @@ function M.dropped(current, new)
 end
 
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
--- plan: {main = <section name>, enabled, leave_seed (nil: not sent), raw = {main, profiles} (the result, for config.validate), first (the
--- position of the first profile section), rows = {{section | nil, stored = options, sent}}}.
+-- plan: {main = <section name>, enabled, leave_seed (each "1" | "0", or nil: not sent, and not written),
+-- raw = {main, profiles} (the result, for config.validate), first (the position of the first profile section),
+-- rows = {{section | nil, stored = options, sent}}}.
 function M.plan(all, req)
   local mains = uciconf.of_type(all, "main")
   if not mains[1] then
@@ -61,7 +63,8 @@ function M.plan(all, req)
     return nil, gone
   end
   local main = uciconf.options(mains[1].section)
-  main.enabled = req.enabled and "1" or "0"
+  local enabled = req.enabled ~= nil and (req.enabled and "1" or "0") or nil
+  main.enabled = enabled or main.enabled
   main.leave_seed = req.leave_seed or main.leave_seed
   local rows, merged = {}, {}
   for i, rp in ipairs(req.profiles) do
@@ -81,14 +84,15 @@ function M.plan(all, req)
   for _ in pairs(all) do
     count = count + 1
   end
-  return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = main.enabled,
+  return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = enabled,
     stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
     raw = { main = main, profiles = merged }, rows = rows, first = secs[1] and secs[1].index or count }
 end
 
 -- Applies a plan through the cursor and commits. -> true | false (the caller reverts).
 local function write(cursor, plan)
-  if plan.enabled ~= plan.stored_enabled and not cursor:set(PKG, plan.main, "enabled", plan.enabled) then
+  if plan.enabled and plan.enabled ~= plan.stored_enabled
+    and not cursor:set(PKG, plan.main, "enabled", plan.enabled) then
     return false
   end
   if plan.leave_seed and plan.leave_seed ~= plan.stored_leave_seed

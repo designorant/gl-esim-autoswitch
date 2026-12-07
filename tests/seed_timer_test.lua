@@ -79,6 +79,8 @@ return {
 
   ["a missed tick or a clock jump resets it"] = function(t)
     local x = sim()
+    F.step(x, { card = S, obs = DEAD })
+    t.ok(since(x) ~= nil, "running")
     F.step(x, { card = S, obs = DEAD, dt = 91 })
     t.eq(since(x), nil, "more than 3 ticks since the last one")
     F.step(x, { card = S, obs = DEAD })
@@ -137,4 +139,45 @@ return {
     t.eq({ x.state.seed.iccid, since(x) }, { S2, x.now })
   end,
 
+
+  ["the span is measured on the monotonic clock: a wall clock jump forward never makes it due"] = function(t)
+    local x = sim({ outage_minutes = 1 })
+    F.step(x, { card = S, obs = DEAD })
+    local actions = F.step(x, { card = S, obs = DEAD, dt = 90, mono_dt = 30 })
+    t.eq(F.enables(actions), {}, "30 real seconds, 90 on the wall clock")
+    t.eq(F.enables(F.step(x, { card = S, obs = DEAD })), { A }, "60 real seconds")
+  end,
+
+  ["a discarded (untimed) tick between two dead readings breaks the run"] = function(t)
+    local x = sim({ outage_minutes = 1 })
+    F.step(x, { card = S, obs = DEAD })
+    local start = since(x)
+    F.step(x, { card = S, obs = dead({ now = F.NONE, has_ip6 = true }) }) -- the engine returns the state as it was
+    F.step(x, { card = S, obs = DEAD })
+    t.eq(since(x), nil, "the skipped tick number stops the timer")
+    t.ok(start ~= nil)
+    F.step(x, { card = S, obs = DEAD })
+    t.eq(since(x), x.now, "a fresh run")
+    t.eq(F.enables(F.step(x, { card = S, obs = DEAD })), {}, "30 s into the fresh run")
+  end,
+
+  ["a tick without a monotonic time, or a monotonic clock that went back, resets it"] = function(t)
+    local x = sim()
+    F.steps(x, 3, { card = S, obs = DEAD })
+    F.step(x, { card = S, obs = dead({ mono = F.NONE }) })
+    t.eq(since(x), nil, "no monotonic time")
+    F.steps(x, 2, { card = S, obs = DEAD })
+    t.ok(since(x) ~= nil)
+    F.step(x, { card = S, obs = DEAD, mono_dt = -500 })
+    t.eq(since(x), nil, "monotonic time went backwards (a reboot)")
+  end,
+
+  ["the timer fields survive normalize and a restart drops them"] = function(t)
+    local x = sim()
+    F.steps(x, 3, { card = S, obs = DEAD })
+    local sd = x.state.seed
+    t.eq({ sd.readings, sd.last_tick, sd.last_mono - sd.since_mono }, { 3, x.tick_no, 60 })
+    local r = daemon.restarted(x.state).seed
+    t.eq({ r.dead_since, r.since_mono, r.last_mono, r.last_tick, r.readings }, {})
+  end,
 }

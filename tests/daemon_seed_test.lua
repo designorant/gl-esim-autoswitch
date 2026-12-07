@@ -12,7 +12,8 @@ local function seed_harness(o)
   return D.harness({ raw = RAW, state = o.state or EF.state({ active_iccid = S }), fail = o.fail,
     dry_run = o.dry_run, build = function(h)
       h.clock = h.clock + 30
-      return EF.obs(EF.merge({ now = h.clock, esim = EF.esim(S), reg = "none", has_ip = false, has_ip4 = false,
+      return EF.obs(EF.merge({ now = h.clock, mono = h.clock - EF.T0, tick_no = #h.builds, esim = EF.esim(S),
+        reg = "none", has_ip = false, has_ip4 = false,
         has_ip6 = false }, o.over and o.over(h) or nil))
     end })
 end

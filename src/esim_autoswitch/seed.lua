@@ -3,16 +3,19 @@
 --   IPv4 or a global IPv6 address, whatever registration says (an address vetoes). true: both families are known
 --   absent and registration is a known value (home, roaming or none). nil: anything else is unknown. A failed data
 --   probe (data_ok) never counts: a provisioning APN may drop pings while a download runs.
--- track(ctx): the rule's own timer, state.seed.dead_since, bound to the seed's ICCID (state.seed.iccid). It runs
---   only across consecutive ticks whose reading is dead, on an unconfigured setup profile (card.kind "seed"), with
+-- track(ctx): the rule's own timer, bound to the seed's ICCID (state.seed.iccid). It counts consecutive dead
+--   readings (seed.readings) and measures their span on the monotonic clock (obs.mono, seconds since boot:
+--   seed.since_mono, seed.last_mono), never on wall time; seed.dead_since (wall time) is for display only. A reading
+--   continues the timer only when it is the very next tick (obs.tick_no = seed.last_tick + 1: a tick the engine
+--   discarded, or one that raised, breaks the run), its monotonic time has not gone backwards (a reboot) and is at
+--   most 3 ticks after the last one; a broken run stops, and the next dead reading starts it again. It runs only on an unconfigured setup profile (card.kind "seed"), with
 --   switching enabled, leave_seed on and the latch (recovery_used) clear. Any other tick drops it: an unknown or
---   live reading, another kind or ICCID, a pending or interrupted switch (any tick that began mid-switch), the
---   stock_cap or no_interface alert, a blown hourly fuse, the first tick ever, a gap since the previous tick of more
---   than 3 ticks, or time going backwards. daemon.restarted drops it too. While it runs, state.seed.target names the
---   first eligible profile (policy.pick_target), for the admin page. Sets ctx.seed_due when it has run for
---   outage_minutes (10 when that is 0: never at once). Logs seed_active once per episode, whatever the settings.
---   Raises seed_stuck while the card is on a setup profile, no
---   switch is pending and the latch is set.
+--   live reading, a tick without a monotonic time, another kind or ICCID, a pending or interrupted switch (any tick
+--   that began mid-switch), the stock_cap or no_interface alert, a blown hourly fuse or the first tick ever.
+--   daemon.restarted drops it too. While it runs, state.seed.target names the first eligible profile
+--   (policy.pick_target), for the admin page. Sets ctx.seed_due when its readings span outage_minutes (10 when that
+--   is 0: never at once). Logs seed_active once per episode, whatever the settings. Raises seed_stuck while the card
+--   is on a setup profile, no switch is pending and the latch is set.
 -- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
 --   timer is due, the latch is clear). latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before
 --   the switch starts, so it goes to flash in the switch's own save, before the enable. attempt_id names this latch
@@ -54,13 +57,27 @@ end
 
 -- Whether this tick may run the timer at all (dead() aside).
 local function eligible(ctx)
-  local s, cfg, now = ctx.s, ctx.cfg, ctx.obs.now
-  local last = s.last_tick_at
+  local s, cfg = ctx.s, ctx.cfg
   return ctx.kind == "seed" and cfg.enabled == true and cfg.leave_seed == true and s.seed.recovery_used == nil
     and not ctx.switching_at_start and s.switch == nil and not s.alerts.stock_cap and not s.alerts.no_interface
     and #s.switch_times < (cfg.max_switches_per_hour or 6)
-    and type(last) == "number" and now >= last and now - last <= 3 * (cfg.tick_s or 30)
+    and s.last_tick_at ~= nil and type(ctx.obs.mono) == "number" and type(ctx.obs.tick_no) == "number"
 end
+
+-- Whether this dead reading continues the running timer: same ICCID, the very next tick, monotonic time not gone
+-- backwards and at most 3 ticks after the last reading.
+local function continues(ctx, iccid)
+  local sd, mono = ctx.s.seed, ctx.obs.mono
+  return sd.dead_since ~= nil and sd.iccid == iccid and type(sd.last_mono) == "number"
+    and type(sd.since_mono) == "number" and type(sd.readings) == "number" and sd.last_tick == ctx.obs.tick_no - 1
+    and mono >= sd.last_mono and mono - sd.last_mono <= 3 * (ctx.cfg.tick_s or 30)
+end
+
+local function stop_timer(sd)
+  sd.iccid, sd.dead_since, sd.target = nil, nil, nil
+  sd.since_mono, sd.last_mono, sd.last_tick, sd.readings = nil, nil, nil, nil
+end
+M.stop_timer = stop_timer
 
 -- Logs seed_active once per episode: the first tick on a setup profile (by ICCID); a known other kind ends it.
 local function episode(ctx, iccid)
@@ -74,17 +91,23 @@ local function episode(ctx, iccid)
 end
 
 function M.track(ctx)
-  local sd, now = ctx.s.seed, ctx.obs.now
+  local sd, now, mono = ctx.s.seed, ctx.obs.now, ctx.obs.mono
   local iccid = ctx.kind_row and ctx.kind_row.iccid
   if not eligible(ctx) or M.dead(ctx.obs) ~= true then
-    sd.iccid, sd.dead_since, sd.target = nil, nil, nil
-  elseif sd.dead_since == nil or sd.iccid ~= iccid then
-    sd.iccid, sd.dead_since = iccid, now
+    stop_timer(sd)
+  elseif continues(ctx, iccid) then
+    sd.readings, sd.last_mono, sd.last_tick = sd.readings + 1, mono, ctx.obs.tick_no
+  elseif sd.dead_since ~= nil and sd.iccid == iccid then
+    stop_timer(sd) -- a broken run (a skipped tick, a gap, a reboot) starts again on the next dead reading
+  else
+    stop_timer(sd)
+    sd.iccid, sd.dead_since, sd.since_mono, sd.last_mono, sd.last_tick, sd.readings =
+      iccid, now, mono, mono, ctx.obs.tick_no, 1
   end
   if sd.dead_since then
     sd.target = policy.pick_target(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, iccid)
   end
-  ctx.seed_due = sd.dead_since ~= nil and now - sd.dead_since >= M.minutes(ctx.cfg) * 60
+  ctx.seed_due = sd.dead_since ~= nil and sd.readings >= 2 and mono - sd.since_mono >= M.minutes(ctx.cfg) * 60
   episode(ctx, iccid)
   if ctx.kind ~= "unknown" then
     tick.alert(ctx, "seed_stuck", ctx.kind == "seed" and sd.recovery_used ~= nil and ctx.s.switch == nil
@@ -109,7 +132,7 @@ function M.latch(ctx, from, to)
   sd.attempts = (sd.attempts or 0) + 1
   local id = string.format("%.0f.%.0f", ctx.obs.now, sd.attempts)
   sd.recovery_used = { seed = from, target = to, at = ctx.obs.now, attempt_id = id }
-  sd.iccid, sd.dead_since, sd.target = nil, nil, nil
+  stop_timer(sd)
   return id
 end
 
@@ -130,7 +153,8 @@ function M.rearm(ctx)
   if why then
     tick.log(ctx, "rearm", { refused = why })
   else
-    s.seed.recovery_used, s.seed.iccid, s.seed.dead_since, s.seed.target = nil, nil, nil, nil
+    s.seed.recovery_used = nil
+    stop_timer(s.seed)
     tick.log(ctx, "rearm", {})
     tick.save(ctx)
   end

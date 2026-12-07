@@ -33,6 +33,7 @@ local function with(over, files)
     json = F.json,
     now = function() return T0 end,
     date = function(fmt, t) return fmt == "%Y-%m-%d" and t == T0 and "2027-01-15" or "wrong" end,
+    uptime = function() return 4321.5 end,
   }
   for k, v in pairs(over or {}) do
     deps[k] = v
@@ -48,7 +49,7 @@ return {
   ["all healthy: every field, slow readings on tick 0"] = function(t)
     local o, calls = with()
     t.eq(o.build(CFG, 0, "ok"), {
-      now = T0, today = "2027-01-15", clock_ok = true, bytes = { rx = 10, tx = 20 }, esim = CARD,
+      now = T0, today = "2027-01-15", clock_ok = true, bytes = { rx = 10, tx = 20 }, esim = CARD, mono = 4321.5, tick_no = 0,
       reg = "home", mcc = "234", has_ip = true, has_ip4 = true, has_ip6 = false, signal = { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } },
       stock_cap = false, enable_result = "ok",
     })
@@ -96,7 +97,7 @@ return {
   ["missing adapters and a failing clock never raise"] = function(t)
     local o = observe.new({})
     local obs = o.build(CFG, 0)
-    t.eq(obs, {}, "nothing known")
+    t.eq(obs, { tick_no = 0 }, "nothing known but the tick number")
     o = with({ now = boom })
     obs = o.build(CFG, 0)
     t.eq(obs.now, nil)
@@ -183,5 +184,17 @@ return {
     t.eq(state.alerts.stock_cap, true)
     t.eq(state.profiles[F.A].signal, { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 }, at = T0 })
     t.ok(type(actions) == "table")
+  end,
+
+  ["parse_uptime: the first field of /proc/uptime, else nil"] = function(t)
+    t.eq(observe.parse_uptime("12345.67 54321.00\n"), 12345.67)
+    t.eq(observe.parse_uptime("12 34\n"), 12)
+    t.eq(observe.parse_uptime(""), nil)
+    t.eq(observe.parse_uptime("garbage here"), nil)
+    t.eq(observe.parse_uptime(nil), nil)
+  end,
+
+  ["an uptime that raises reads as no monotonic time"] = function(t)
+    t.eq(with({ uptime = boom }).build(CFG, 3).mono, nil)
   end,
 }

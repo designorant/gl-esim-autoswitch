@@ -22,7 +22,8 @@ function M.is_bytes(n)
 end
 local is_bytes = M.is_bytes
 
--- The setup-profile rule's state (seed.lua): {iccid, dead_since, target, episode, attempts, recovery_used = {seed,
+-- The setup-profile rule's state (seed.lua): {iccid, dead_since, since_mono, last_mono, last_tick, readings, target,
+-- episode, attempts, recovery_used = {seed,
 -- target, at, attempt_id}}. A timer without its ICCID is dropped, and the target goes with it. A recovery_used that
 -- is anything but nil or false stays set (fails closed: no second automatic attempt); its odd fields are dropped,
 -- and a latch without a valid attempt_id (one saved before ids existed) gets "legacy".
@@ -32,6 +33,9 @@ local function seed_state(v)
   if util.valid_iccid(v.iccid) and type(v.dead_since) == "number" then
     out.iccid, out.dead_since = v.iccid, v.dead_since
     out.target = util.valid_iccid(v.target) and v.target or nil
+    for _, k in ipairs({ "since_mono", "last_mono", "last_tick", "readings" }) do
+      out[k] = type(v[k]) == "number" and v[k] or nil
+    end
   end
   out.episode = util.valid_iccid(v.episode) and v.episode or nil
   out.attempts = (type(v.attempts) == "number" and v.attempts >= 0 and v.attempts < 1e15) and v.attempts or nil

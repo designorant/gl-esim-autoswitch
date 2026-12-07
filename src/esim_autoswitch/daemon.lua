@@ -63,7 +63,7 @@ function M.restarted(state)
   s.last = nil
   if type(s.seed) == "table" then
     s.seed = shallow(s.seed)
-    s.seed.dead_since = nil
+    seed.stop_timer(s.seed)
   end
   if type(s.switch) == "table" then
     s.switch = shallow(s.switch)

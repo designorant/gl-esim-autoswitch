@@ -1,6 +1,7 @@
 -- Builds the Observation engine.tick reads (plan-v2 "Observation") from the adapters. Never raises: every reading
 -- runs under pcall, and a failed or throwing reading is nil, which the engine treats as unknown.
--- M.new({netdev, modem, esim, uciconf, probe, read_file, json, now, date}) -> {build}
+-- M.new({netdev, modem, esim, uciconf, probe, read_file, json, now, date, uptime}) -> {build}
+--   uptime() -> seconds since boot (the monotonic clock: M.parse_uptime of /proc/uptime) | nil.
 --   netdev, modem, esim, uciconf, probe: adapter objects from io/*.lua. read_file(path) -> content | nil, where an
 --   empty existing file reads as "" (the clock flag is 0 bytes). now() -> epoch. date(format, epoch) -> string (os.date).
 --   build(cfg, tick_no, enable_result) -> obs
@@ -9,12 +10,19 @@
 --     has_ip4 and has_ip6: the cellular interface holds an IPv4 / a global IPv6 address (true | false | nil);
 --     has_ip is has_ip4, kept for the outage rule.
 --     adjust, rearm: <state_dir>/adjust.json and rearm.json decoded (the owner's requests), when they exist.
+--     mono: uptime(), the monotonic time of the reading (seed.lua's timer); tick_no: the tick_no argument.
 --     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
 --     otherwise, and the probe is not run.
 
 local M = {}
 
 M.SLOW_EVERY = 10
+
+-- "12345.67 54321.00\n" (/proc/uptime) -> 12345.67; anything else -> nil.
+function M.parse_uptime(text)
+  local v = type(text) == "string" and tonumber(text:match("^%s*(%d+%.?%d*)%s")) or nil
+  return v
+end
 
 -- The first result of fn(...), or nil when it raises.
 local function try(fn, ...)
@@ -83,6 +91,8 @@ function M.new(deps)
       adjust = request(cfg.state_dir, "adjust.json", nil),
       rearm = request(cfg.state_dir, "rearm.json", {}),
       enable_result = enable_result,
+      mono = deps.uptime and call(deps, "uptime") or nil,
+      tick_no = type(tick_no) == "number" and tick_no or nil,
     }
     obs.has_ip4 = obs.has_ip
     if cfg.probe == true and obs.has_ip == true then

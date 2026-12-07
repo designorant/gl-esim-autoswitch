@@ -27,7 +27,10 @@ function M.adapters(p)
   a.uciconf = uciconf.new({ new_cursor = p.new_cursor, run = p.run })
   a.probe = probe.new({ run = p.run })
   a.observe = observe.new({ netdev = a.netdev, modem = a.modem, esim = a.esim, uciconf = a.uciconf,
-    probe = a.probe, read_file = p.read_file, json = p.json, now = p.now, date = p.date })
+    probe = a.probe, read_file = p.read_file, json = p.json, now = p.now, date = p.date,
+    uptime = function()
+      return observe.parse_uptime(p.read_file("/proc/uptime"))
+    end })
   a.store = store.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename,
     remove = p.remove, sync_dir = p.sync_dir, json = p.json, now = p.now })
   function a.new_eventlog(path)

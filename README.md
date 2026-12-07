@@ -284,8 +284,9 @@ call it "Data used up"). It is not managed unless you add it to the config.
     nor a global IPv6 address, with a known registration status. Any address
     keeps the profile, even when the modem reports "not registered". A failed
     ping does not count: a setup connection may block pings while a download
-    runs. Only consecutive ticks count. An unreadable reading, a missed tick, a
-    clock jump, a restart, a pending switch, the `stock_cap` or `no_interface`
+    runs. Only consecutive ticks count, and the daemon measures their span on
+    the time since boot, so a wall clock change never shortens the wait. An
+    unreadable reading, a missed tick, a reboot, a restart, a pending switch, the `stock_cap` or `no_interface`
     alert or a blown fuse starts the timer again from zero. After
     `outage_minutes` (10 when `0`; never at once) the daemon switches to the
     first eligible profile, through the normal switch: state saved first, fuse

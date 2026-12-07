@@ -97,7 +97,7 @@ function M.get_status(p)
     roaming = s.roaming == true, profiles = profiles, unconfigured = unconfigured(cfg, card),
     events = a.new_eventlog(paths.events).tail(M.EVENTS),
     adjust_pending = p.read_file(paths.adjust) ~= nil,
-    now = now, today = p.date("%Y-%m-%d", now),
+    margin_pct = cfg.margin_pct, now = now, today = p.date("%Y-%m-%d", now),
   }
 end
 

@@ -60,6 +60,7 @@ return {
     t.eq(st.alerts.fuse, true)
     t.eq(st.alerts.exhausted, false)
     t.eq(st.today, "2027-01-15")
+    t.eq(st.margin_pct, 5)
     t.eq(st.now, C.T0)
     t.eq(#st.events, 1)
     t.eq(st.events[1].kind, "switch_done")

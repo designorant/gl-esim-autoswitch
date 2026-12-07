@@ -73,7 +73,7 @@
         "tip_use": "Counted by this router since the last reset. 'Of which Roaming' is the part used outside the home network's country; it counts toward the total.",
         "tip_reset": "When the usage counters go back to zero.",
         "tip_sig": "Signal the last time this profile was in use, and when. Not a live reading.",
-        "tip_on": "Off: the daemon never switches to this profile.",
+        "tip_on": "Off: stays in the list and keeps counting, but the daemon never switches to it. To take it off the list, use Remove from list.",
         "cols_help": "What the columns mean",
         "iccid_end": "ICCID {last4}",
         "change_order": "Change order",

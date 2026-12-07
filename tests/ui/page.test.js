@@ -1802,3 +1802,14 @@ test("M1 names: the menu's third item is 'Remove from list', named after its pro
   const t2 = render(v);
   for (const n of controls(t2)) assert.ok(nameOf(n, t2), "no name on " + n.tag + " " + JSON.stringify(n.data.attrs || {}));
 });
+
+test("M2: 'Use: off' explained: the Use column help says it keeps counting and points to Remove from list; each Use switch is described by it", () => {
+  const E = EN.esim_autoswitch;
+  assert.strictEqual(E.tip_on, "Off: stays in the list and keeps counting, but the daemon never switches to it. To take it off the list, use Remove from list.");
+  assert.ok(E.tip_on.includes(E.remove_from_list));
+  const tree = render(ready());
+  const sw = find(tree, (n) => n.tag === "gl-switch" && /^Use .* for switching$/.test(n.data.attrs["aria-label"]));
+  assert.strictEqual(sw.length, 3);
+  for (const n of sw) assert.strictEqual(n.data.attrs["aria-describedby"], H.tipId("on"));
+  assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === H.tipId("on"))), /To take it off the list, use Remove from list\./);
+});

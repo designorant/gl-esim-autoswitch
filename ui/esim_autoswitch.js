@@ -1086,7 +1086,7 @@ module.exports = (function () {
       cell("reset", when),
       cell("sig", [render.signal(h, vm, rv.signal)]),
       cell("on", [render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
-        function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering })]),
+        function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering, describedby: H.tipId("on") })]),
       cell("act", [ordering ? null : render.moreMenu(h, vm, rv)])
     ]);
   };

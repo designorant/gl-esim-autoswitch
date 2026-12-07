@@ -53,6 +53,7 @@ function M.get_status(p)
   local loaded = a.store.load({ paths.live, paths.flash })
   local s = state_mod.normalize(loaded and card.strip(loaded))
   local now = p.now()
+  local saved_at = loaded and loaded.saved_at -- store.load only returns a copy with a finite saved_at
   local list = card.known(live, now, cfg.tick_s)
   local enabled = nil -- unknown when the file cannot be read: the running daemon keeps its last good config
   if not unreadable then
@@ -65,7 +66,8 @@ function M.get_status(p)
   end
   return {
     enabled = enabled, config_unreadable = unreadable,
-    service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil, card_known = list ~= nil,
+    service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil,
+    state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil, unconfigured = card.unconfigured(cfg, list),

@@ -133,6 +133,30 @@ return {
     t.eq(st.alerts.exhausted, false)
   end,
 
+  ["get_status: a fresh state copy gives state_saved_at and a small state_age_s"] = function(t)
+    local st = panel.get_status(P.router({ [C.LIVE] = C.state({ saved_at = C.T0 - 7 }) }))
+    t.eq({ st.state_saved_at, st.state_age_s }, { C.T0 - 7, 7 })
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ saved_at = C.T0 + 5 }) }))
+    t.eq({ st.state_saved_at, st.state_age_s }, { C.T0 + 5, 0 }, "a copy dated after the clock is never negative")
+  end,
+
+  ["get_status: an old state copy reports its age; the newest of the live and flash copies counts"] = function(t)
+    local st = panel.get_status(P.router({ [C.LIVE] = C.state({ saved_at = C.T0 - 86400 }) }))
+    t.eq({ st.state_saved_at, st.state_age_s }, { C.T0 - 86400, 86400 })
+    st = panel.get_status(P.router({ [C.FLASH] = C.state({ saved_at = C.T0 - 40 }) }))
+    t.eq({ st.state_saved_at, st.state_age_s }, { C.T0 - 40, 40 }, "the flash copy alone")
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ saved_at = C.T0 - 90 }),
+      [C.FLASH] = C.state({ saved_at = C.T0 - 20 }) }))
+    t.eq({ st.state_saved_at, st.state_age_s }, { C.T0 - 20, 20 })
+  end,
+
+  ["get_status: no readable state leaves state_saved_at and state_age_s out"] = function(t)
+    for i, files in ipairs({ {}, { [C.LIVE] = "not json" } }) do
+      local st = panel.get_status(P.router(files))
+      t.eq({ st.state_saved_at, st.state_age_s, st.has_state }, { nil, nil, false }, "case " .. i)
+    end
+  end,
+
   ["get_status: an unreadable config leaves enabled unknown and reports why"] = function(t)
     local st = panel.get_status(P.router({}, nil, { uci = false }))
     t.eq(st.enabled, nil)

@@ -129,6 +129,8 @@ function M.plan(all, req)
   local seq, stale = M.sequence(req, current, removing)
   if not seq then
     return nil, stale
+  elseif #seq > input.MAX_PROFILES then -- a partial add appends to the stored list
+    return nil, { "at most " .. input.MAX_PROFILES .. " profiles" }
   end
   local main = uciconf.options(mains[1].section)
   local enabled = req.enabled ~= nil and (req.enabled and "1" or "0") or nil

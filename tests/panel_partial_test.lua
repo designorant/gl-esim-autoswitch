@@ -105,8 +105,23 @@ return {
 
   ["partial and order must be the right types"] = function(t)
     local p = router()
-    t.eq(panel.set_config(p, { partial = "yes" }).ok, false)
-    t.eq(panel.set_config(p, { partial = true, order = { "12" } }).ok, false)
-    t.eq(panel.set_config(p, { partial = true, order = { F.A, F.A, F.B, F.C, D } }).ok, false)
+    local all = { { iccid = F.A }, { iccid = F.B }, { iccid = F.C }, { iccid = D } }
+    t.eq(panel.set_config(p, { partial = "yes", profiles = all }),
+      { ok = false, errors = { "partial must be true or false" } })
+    t.eq(panel.set_config(p, { partial = true, order = { "12" } }),
+      { ok = false, errors = { "order 1: not a valid ICCID, or repeated" } })
+    t.eq(panel.set_config(p, { partial = true, order = { F.A, F.A, F.B, F.C, D } }),
+      { ok = false, errors = { "order 2: not a valid ICCID, or repeated" } })
+  end,
+
+  ["partial: an add past 32 profiles in all is refused"] = function(t)
+    local secs = { main = { [".type"] = "main", [".index"] = 0 } }
+    for i = 1, 32 do
+      secs["p" .. i] = { [".type"] = "profile", [".index"] = i, iccid = string.format("8900000000000001%04d", i) }
+    end
+    local p, cur = P.router({}, nil, { sections = secs })
+    local r = panel.set_config(p, { partial = true, profiles = { { iccid = "89000000000000020001" } } })
+    t.eq(r, { ok = false, errors = { "at most 32 profiles" } })
+    t.eq(cur.committed, nil)
   end,
 }

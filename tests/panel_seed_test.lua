@@ -74,6 +74,7 @@ return {
     t.eq(countdown(status(EF_merge(timer(), { card = other }), on).seed), {}, "the card is on another profile")
     t.eq(countdown(status(EF_merge(timer(), { card_at = C.T0 - 91 }), on).seed), {}, "no fresh card list")
     t.eq(status(timer(), on).seed.outage_minutes, 10, "outage_minutes always")
+    t.eq(countdown(status(timer({ target = false }), on).seed), { C.T0 - 120 }, "no target: dead_since alone")
   end,
 
   ["get_status.seed.switch_at follows the monotonic clock, not a stepped wall clock"] = function(t)

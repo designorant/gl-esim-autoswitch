@@ -90,7 +90,8 @@ function M.row(cfg, p, e, s, list, now)
     used_percent = M.percent(bytes(e.total), p.total_bytes),
     roaming_percent = M.percent(bytes(e.roaming), p.roaming_bytes),
     next_reset = view.next_reset(p, e), config_next_reset = p.next_reset, ["repeat"] = p.repeat_rule,
-    home_mcc = home, home_source = home_source, home_country = countries.by_mcc(home), cooldown_until = cooldown, signal = sig, signal_level = M.signal_level(sig and sig.rsrp),
+    home_mcc = home, home_source = home_source, home_country = countries.by_mcc(home),
+    cooldown_until = cooldown, signal = sig, signal_level = M.signal_level(sig and sig.rsrp),
   }
 end
 

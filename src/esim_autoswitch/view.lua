@@ -71,7 +71,8 @@ local function row(p, e, state, now, name)
   end
   -- Masked before padding: a cut ICCID used as a name would be too short for the caller's mask.
   return pad(M.mask(name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
-    .. pad(country((policy.home(p, e))), 16) .. "  " .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
+    .. pad(country((policy.home(p, e))), 16) .. "  " .. pad(used_of(e.total, p.total_bytes), 20) .. "  "
+    .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
@@ -104,7 +105,8 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     add("State saved: " .. when(date, state.saved_at) .. network)
   end
   local profiles = type(state.profiles) == "table" and state.profiles or {}
-  add(pad("Profile", 16) .. "  " .. pad("ICCID", 7) .. "  " .. pad("Home", 16) .. "  " .. pad("Used / limit GB", 20) .. "  "
+  add(pad("Profile", 16) .. "  " .. pad("ICCID", 7) .. "  " .. pad("Home", 16) .. "  "
+    .. pad("Used / limit GB", 20) .. "  "
     .. pad("Roaming / cap GB", 20) .. "  " .. pad("Next reset", 10) .. "  Flags")
   for _, p in ipairs(cfg.profiles or {}) do
     add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))

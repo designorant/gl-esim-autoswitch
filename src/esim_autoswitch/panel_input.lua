@@ -106,7 +106,7 @@ local function profile(rp, where, errors)
   end
   text("next_reset", dates.parse, "the reset date is not a valid YYYY-MM-DD date")
   text("repeat", function(v) return REPEATS[v] end, "repeat must be monthly, 30d or none")
-  text("home_mcc", function(v) return v:match("^%d%d%d$") end, "the home country code must be 3 digits")
+  text("home_mcc", util.valid_mcc, "the home country code must be 3 digits")
   return out
 end
 

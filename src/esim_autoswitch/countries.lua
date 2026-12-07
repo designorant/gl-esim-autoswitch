@@ -15,8 +15,9 @@
 --     Wikipedia lists but the ITU does not.
 --   * Where Wikipedia lists several territories under one code, the ITU's assignee wins: 234 United Kingdom (not
 --     GG, IM, JE), 310 and 311 United States (not GU, MP), 425 Israel (not PS), 505 Australia (not NF).
---   * Codes the ITU itself assigns to several territories name them all, with the first one's ISO code:
---     340 (GP, MQ, BL, MF), 362 (CW, SX, BQ); 647 (RE, YT) keeps Wikipedia's one name for both.
+--   * Codes shared by territories with no sovereign row name them all, ITU-listed first, with the first one's ISO
+--     code: 340 (ITU: GP, MQ; Wikipedia adds BL, MF), 362 (ITU: CW, SX, BQ); 647 (RE, YT, one ITU name) keeps
+--     Wikipedia's one name for both.
 --   * Filled by hand: 225 Vatican City (VA: the ITU lists it, Wikipedia's table does not); 221 Kosovo (XK, the
 --     user-assigned code the European Commission and CLDR use; Wikipedia's table gives the subdivision RS-KM).
 -- Several codes of one country are all present (234/235 GB, 310-316 US, 404-406 IN, 440/441 JP, 460/461 CN,

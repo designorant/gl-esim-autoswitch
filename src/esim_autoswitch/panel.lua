@@ -69,7 +69,8 @@ function M.get_status(p)
   end
   return {
     enabled = enabled, config_unreadable = unreadable,
-    service_running = running, network_mcc = network, network_country = countries.by_mcc(network), has_state = loaded ~= nil,
+    service_running = running, network_mcc = network, network_country = countries.by_mcc(network),
+    has_state = loaded ~= nil,
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,

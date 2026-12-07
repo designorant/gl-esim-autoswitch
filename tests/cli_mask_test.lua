@@ -29,6 +29,18 @@ return {
     t.eq(view.mask(F.A), "...0011")
   end,
 
+  ["K7 once and once --dry-run print ICCIDs as their last 4 digits"] = function(t)
+    for _, argv in ipairs({ { "once", "--dry-run" }, { "once" } }) do
+      local over = C.state({ profiles = { [F.A] = { total = 10e9, roaming = 0 } }, alerts = {} })
+      local p, out = C.router({ [C.FLASH] = over }, {
+        { '"status"', { rc = 0, out = C.CARD } }, { '"enable"', { rc = 0, out = '{"code":200}' } } })
+      t.eq(cli.main(argv, p), 0)
+      t.ok(C.find(out, '"switch_start"'), table.concat(out, "\n"))
+      t.ok(C.find(out, '"%.%.%.0022"'), table.concat(out, "\n"))
+      C.no_long_digits(t, out)
+    end
+  end,
+
   ["config errors never hold a long digit run"] = function(t)
     local _, errors = config.validate({ main = {}, profiles = { { iccid = LONG }, { iccid = F.A, name = LONG,
       total_gb = LONG } } })

@@ -110,7 +110,7 @@ return {
     end
     t.eq(cli.main({ "once", "--dry-run" }, p), 0)
     t.eq(fs.files, before, "no file written or removed")
-    t.eq(out[#out], '{"iccid":"' .. F.B .. '","type":"enable"}')
+    t.eq(out[#out], '{"iccid":"...' .. F.B:sub(-4) .. '","type":"enable"}', "ICCIDs masked")
     t.ok(find(out, '"switch_start"'), table.concat(out, "\n"))
     for _, c in ipairs(calls) do
       t.ok(not c.cmd:find('"enable"'), "no enable request")

@@ -3,7 +3,8 @@
 -- set_config(p, params) -> {ok = true} | {ok = false, errors}. p.new_cursor() -> a uci cursor.
 -- One cursor and one get_all snapshot serve the checks, the merge, config.validate and the write. Each profile
 -- section is edited in place: only the options the request sent are set ("" deletes one), an ICCID new to the
--- config gets a new section, then the sections are reordered. An option the request left out keeps its stored
+-- config gets a new section, then the sections are reordered (a partial request without order reorders nothing:
+-- uci appends a new section at the end). An option the request left out keeps its stored
 -- string byte for byte. Nothing is written on any refusal; a failed write is reverted, never committed.
 -- A profile section is deleted only when the request names its ICCID in `remove` (each must be a stored profile);
 -- those sections go in the same commit. A list that leaves out any other configured ICCID, or is empty while the
@@ -100,7 +101,8 @@ end
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
 -- plan: {main = <section name>, enabled, leave_seed (each "1" | "0", or nil: not sent, and not written),
 -- raw = {main, profiles} (the result, for config.validate), first (the position of the first profile section),
--- rows = {{section | nil, stored = options, sent}}, removed = {section...}}.
+-- reorder (false for a partial request without order), rows = {{section | nil, stored = options, sent}},
+-- removed = {section...}}.
 function M.plan(all, req)
   local mains = uciconf.of_type(all, "main")
   if not mains[1] then
@@ -163,6 +165,7 @@ function M.plan(all, req)
   return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = enabled,
     stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
     raw = { main = main, profiles = merged }, rows = rows, removed = removed,
+    reorder = not (req.partial and req.order == nil),
     first = secs[1] and secs[1].index or count }
 end
 
@@ -202,7 +205,7 @@ local function write(cursor, plan)
     end
     order[i] = sec
   end
-  for i, sec in ipairs(order) do
+  for i, sec in ipairs(plan.reorder and order or {}) do
     if not cursor:reorder(PKG, sec, plan.first + i - 1) then
       return false
     end

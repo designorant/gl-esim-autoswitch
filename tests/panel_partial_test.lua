@@ -125,6 +125,23 @@ return {
     t.eq(cur.committed, nil)
   end,
 
+  ["partial without order reorders nothing, even with another section type between profile sections"] = function(t)
+    local secs = four()
+    secs.c[".index"], secs.d[".index"] = 4, 5
+    secs.extra = { [".type"] = "probe", [".index"] = 3, host = "8.8.8.8" }
+    local E = "89000000000000000055"
+    for _, req in ipairs({ { partial = true, profiles = { { iccid = F.A, name = "Alef" } } },
+      { partial = true, profiles = { { iccid = E } } }, { partial = true, remove = { F.B } },
+      { partial = true, enabled = false } }) do
+      local p, cur = P.router({}, nil, { sections = secs })
+      t.eq(panel.set_config(p, req), { ok = true })
+      for _, op in ipairs(cur.ops) do
+        t.ok(op[1] ~= "reorder", "no reorder call")
+      end
+      t.eq({ cur.committed.extra[".index"], cur.committed.c[".index"] }, { 3, 4 }, "untouched sections stay put")
+    end
+  end,
+
   ["33 stored profiles: a global edit, a patch and a removal succeed; an add that stays above 32 is refused"] =
     function(t)
       local function secs33()

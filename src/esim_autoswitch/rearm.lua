@@ -51,7 +51,7 @@ local function check(p, a, attempt_id, paths, cfg, now)
   end
   local used = s.seed.recovery_used
   if used == nil then
-    return "setup-profile recovery is not stopped: there is nothing to rearm"
+    return "Seed Profile recovery is not stopped: there is nothing to rearm"
   end
   if attempt_id ~= nil and attempt_id ~= used.attempt_id then
     return "the recovery attempt has changed since it was shown; check the status and try again"

@@ -83,20 +83,20 @@ end
 -- names the wait instead.
 function M.seed_line(cfg, state, label, date, name_of, now, mono_now)
   local sd = type(state) == "table" and type(state.seed) == "table" and state.seed or {}
-  local head = "Setup profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
+  local head = "Seed Profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
   if sd.recovery_used ~= nil then
     return head .. "one recovery attempt used; run `esim-autoswitchd rearm` to allow another."
   elseif not (cfg.enabled and cfg.leave_seed) then
     return head .. "left alone (leave_seed is 0 or switching is off)."
   elseif type(sd.dead_since) == "number" and sd.target then
     local at = seed.switch_at(cfg, sd, now, mono_now)
-    return head .. "no connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(sd.target)
-      .. (at and (" at " .. when(date, at)) or (" after " .. seed.minutes(cfg) .. " minutes without a connection"))
+    return head .. "no mobile connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(sd.target)
+      .. (at and (" at " .. when(date, at)) or (" after " .. seed.minutes(cfg) .. " minutes without a mobile connection"))
       .. "."
   elseif type(sd.dead_since) == "number" then
-    return head .. "no connection since " .. when(date, sd.dead_since) .. "; no eligible profile to switch to."
+    return head .. "no mobile connection since " .. when(date, sd.dead_since) .. "; no eligible profile to switch to."
   end
-  return head .. "waiting for a continuous loss of connection."
+  return head .. "waiting for a continuous loss of mobile connection."
 end
 
 -- status(cfg, state, now, date, unreadable, name_of) -> lines. state may be nil (nothing saved yet). The header shows
@@ -194,11 +194,11 @@ function M.discover(status)
     if type(r) == "table" and tonumber(r.class) == 1 and util.valid_iccid(r.iccid) then
       local name = safe_name(r.name)
       lines[#lines + 1] = ""
-      lines[#lines + 1] = "# The card's setup profile" .. (name ~= "" and (" (" .. name .. ")") or "")
+      lines[#lines + 1] = "# The card's Seed Profile" .. (name ~= "" and (" (" .. name .. ")") or "")
         .. ": not managed unless you add it. Uncomment to use it as a data plan."
       lines[#lines + 1] = "#config profile"
       lines[#lines + 1] = "#\toption iccid '" .. r.iccid .. "'"
-      lines[#lines + 1] = "#\toption name '" .. (name ~= "" and name or "setup profile") .. "'"
+      lines[#lines + 1] = "#\toption name '" .. (name ~= "" and name or "Seed Profile") .. "'"
       lines[#lines + 1] = "#\toption enabled '1'"
     end
   end

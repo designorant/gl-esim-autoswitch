@@ -137,7 +137,7 @@ store an empty option, so an option set to `''` reads as its default.
 | `tick_s` | `30` | Seconds between ticks, 10-300. |
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
-| `leave_seed` | `0` | `1` lets the daemon leave the card's setup profile, when it is not in the config, after `outage_minutes` (10 when `0`) with no connection: once, until you rearm it. Off by default: the daemon cannot know whether you are installing a profile over Wi-Fi while the setup profile has no connection. Turn it on if the router must recover unattended. See [The setup profile](#the-setup-profile). |
+| `leave_seed` | `0` | `1` lets the daemon leave the card's Seed Profile, when it is not in the config, after `outage_minutes` (10 when `0`) with no mobile connection: once, until you rearm it. Off by default: the daemon cannot know whether you are installing a profile over Wi-Fi while the Seed Profile has no mobile connection. Turn it on if the router must recover unattended. See [The Seed Profile](#the-seed-profile). |
 | `probe` | `1` | `1` pings out of the cellular interface each tick to check that data passes. `0` turns the probe off. |
 | `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. A bad list falls back to the default. |
 | `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
@@ -183,9 +183,9 @@ The daemon runs one tick every `tick_s` seconds.
 - **When it leaves.** The daemon leaves the active profile for four reasons
   only: it has run out (below), it is disabled in the config, it is gone from
   the card, or it is out of service now (below) and another profile can take
-  over. Nothing else moves it, a cooldown included. The card's setup profile,
+  over. Nothing else moves it, a cooldown included. The card's Seed Profile,
   when it is not in the config, follows its own rule (see
-  [The setup profile](#the-setup-profile)).
+  [The Seed Profile](#the-seed-profile)).
 - **Priority.** Then it picks the first eligible profile from the top of the
   config. It never switches back to an earlier profile on its own, so a profile
   chosen by hand is kept until it runs out.
@@ -206,10 +206,10 @@ The daemon runs one tick every `tick_s` seconds.
   registration decides (status 5 is roaming); for a candidate that is the best
   prediction.
   After a switch, or a profile you chose by hand, the old profile's roaming
-  state is dropped: until the new profile is registered, its bytes count as
+  state is dropped: until the new profile is on a mobile network, its bytes count as
   not roaming and no roaming cap applies.
 - **Eligible** means: in the config, enabled, on the card with class 1 (the
-  setup profile) or 2, not run out, and not in cooldown. A profile whose class
+  Seed Profile) or 2, not run out, and not in cooldown. A profile whose class
   the card does not report is never a target.
 - **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
   outage on it or a failed switch to it. A cooldown only keeps a profile from
@@ -221,10 +221,10 @@ The daemon runs one tick every `tick_s` seconds.
   profile and puts the profile it leaves in cooldown. With none eligible it
   stays, raises `exhausted`, and switches as soon as a profile becomes eligible
   while the active one is still out. The `switch_start` event names
-  the cause: `no_registration`, `no_address` or `no_data`. No registration
-  means both the LTE and the 5G query answered and neither is registered: status
-  0, 2 or 3 ("not registered"), or 5G status 8, emergency-only service
-  ("limited"). Only the codes in the modem manual's tables count (Quectel
+  the cause: `no_registration`, `no_address` or `no_data`. `no_registration`
+  ("not connected to a mobile network") means both the LTE and the 5G query
+  answered and neither is on a network: status 0, 2 or 3, or 5G status 8,
+  emergency-only service ("limited"). Only the codes in the modem manual's tables count (Quectel
   RG520N/RM5x0N AT manual V1.1, sections 5.4 and 5.5). Status 4 "unknown", a
   code the manual does not list, a reply cut short or malformed (a query
   counts only when it exits 0 with the modem's final `OK`), one query
@@ -236,7 +236,7 @@ The daemon runs one tick every `tick_s` seconds.
   on, an outage does not fail over: the timer runs, and the daemon fails over
   once the alert clears if the profile is still out.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
-  connected: it stays registered and keeps its address, but no reply comes
+  connected: it stays on the mobile network and keeps its address, but no reply comes
   back. So each tick, while the interface has an address, the daemon sends one
   ping (`ping -c 1 -W 3`) out of the cellular interface to the first of
   `probe_hosts`, and tries the next host only when the first gives no reply.
@@ -264,35 +264,36 @@ The daemon runs one tick every `tick_s` seconds.
   `next_reset` in the config replaces it.
 - **Profiles not in the config.** An active profile that is not in the config is
   counted under its ICCID, never switched away from, and raises the `unmanaged`
-  alert. The one exception is the card's setup profile with `leave_seed 1`
+  alert. The one exception is the card's Seed Profile with `leave_seed 1`
   (below).
 - **Removing a profile.** Deleting a profile's section (or removing it on the
   admin page) takes it off the managed list. The daemon keeps its usage, so
   adding it again shows what it used; its cooldown goes, and so does a running
   outage timer if it is active. An active profile removed becomes unmanaged on
-  the next check (a setup profile becomes the setup profile).
+  the next check (a class-1 profile becomes the Seed Profile).
 - **Odd readings.** On a tick whose eSIM reading is missing or inconsistent the
   daemon only counts bytes. It switches on a later tick.
 
-### The setup profile
+### The Seed Profile
 
-Every card carries a built-in setup profile (class 1; the stock eSIM page may
-call it "Data used up"). It is not managed unless you add it to the config.
+Every card carries a built-in profile, class 1, that the stock eSIM Management
+page calls the Seed Profile (its card name may read "Data used up"); the other
+profiles are Normal Profiles. It is not managed unless you add it to the config.
 
 - **Added to the config**, it is a profile like any other: a switch target,
   with limits, order, resets and cooldown. Add it if you use its free data or
   its top-up offer as a plan. `discover` lists it commented out, and the admin
-  page offers it with a "Setup profile" tag.
+  page offers it with a "Seed Profile" tag.
 - **Not in the config**, it is counted under its ICCID, and the daemon logs "The
-  card is on its setup profile" once each time the card lands on it. What
+  card is on its Seed Profile" once each time the card lands on it. What
   happens next is up to `leave_seed`:
   - `leave_seed 0` (the default): the daemon leaves it alone and raises
     `unmanaged`, as for any profile not in the config.
   - `leave_seed 1`: the daemon times a dead connection on it: neither an IPv4
-    nor a global IPv6 address, with registration home, roaming or "not
-    registered" (status 0, 2 or 3; "limited" is unknown here). Any address
-    keeps the profile, even when the modem reports "not registered". A failed
-    ping does not count: a setup connection may block pings while a download
+    nor a global IPv6 address, with a known network status: home, roaming or
+    no network (status 0, 2 or 3; "limited" is unknown here). Any address
+    keeps the profile, even when the modem reports no network. A failed
+    ping does not count: a Seed Profile connection may block pings while a download
     runs. Only consecutive ticks count, and the daemon measures their span on
     the time since boot, so a wall clock change never shortens the wait. Two
     readings more than 1.5 ticks apart mean a check was missed: the wait
@@ -300,7 +301,7 @@ call it "Data used up"). It is not managed unless you add it to the config.
     alert or a blown fuse starts the timer again from zero. After
     `outage_minutes` (10 when `0`; never at once) the daemon switches to the
     first eligible profile, through the normal switch: state saved first, fuse
-    applied, no cooldown on the setup profile. When the wait is up it reads
+    applied, no cooldown on the Seed Profile. When the wait is up it reads
     the config again before it records the attempt: if switching or
     `leave_seed` is now off (or the file does not read), nothing is recorded.
     Just before the enable it reads the config once more: if either is now
@@ -310,8 +311,8 @@ call it "Data used up"). It is not managed unless you add it to the config.
     moves the daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
-  and its directory are both synced to flash; otherwise no enable is sent. If the card comes back to the setup
-  profile, the daemon raises `seed_stuck` and stays. Only you can allow another
+  and its directory are both synced to flash; otherwise no enable is sent. If the card comes back to the Seed
+  Profile, the daemon raises `seed_stuck` and stays. Only you can allow another
   attempt: `esim-autoswitchd rearm` or the admin page's Rearm button. Nothing
   rearms it on its own.
 
@@ -419,7 +420,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
 - Two admins saving the admin page at once: the last save wins.
-- Setup-profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
+- Seed Profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
   check that the card is idle at the moment of the switch: the eSIM service's
   enable names only the target, so a profile download that starts between the
   daemon's reading and the enable is not seen. Leave `leave_seed 0` while you
@@ -429,10 +430,10 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors; one line while the card is on a setup profile that is not in the config. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
+| `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors; one line while the card is on a Seed Profile that is not in the config. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, one per line in plain words, with each profile under the name the card has now. Runs of 12 or more digits show as their last 4 digits; byte counts show as GB with three decimals. |
-| `esim-autoswitchd discover` | A config section for each class-2 profile on the card, with full ICCIDs. The card's setup profile is listed commented out: uncomment it to use it as a plan. |
-| `esim-autoswitchd rearm` | Allows one more setup-profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`: a random id, the attempt it rearms and the time) that the running service applies on its next tick and logs as `rearm`. The file is written whole, then published by a hard link, so it never replaces a waiting request. Refused (exit 1) while the service is stopping or stopped, while a switch is pending, when no attempt has been used, or while a request waits. The service applies a request once, and only for the attempt it names. |
+| `esim-autoswitchd discover` | A config section for each class-2 profile on the card, with full ICCIDs. The card's Seed Profile is listed commented out: uncomment it to use it as a plan. |
+| `esim-autoswitchd rearm` | Allows one more Seed Profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`: a random id, the attempt it rearms and the time) that the running service applies on its next tick and logs as `rearm`. The file is written whole, then published by a hard link, so it never replaces a waiting request. Refused (exit 1) while the service is stopping or stopped, while a switch is pending, when no attempt has been used, or while a request waits. The service applies a request once, and only for the attempt it names. |
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt (`get_status`'s `seed.attempt_id`); prints one JSON line, `{"ok":true}` or `{"ok":false,"errors":[...]}`. The admin page's Rearm button runs this. |
 | `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`), from `src/esim_autoswitch/version.lua`. The admin page shows the same in its footer (`get_status`'s `version`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |

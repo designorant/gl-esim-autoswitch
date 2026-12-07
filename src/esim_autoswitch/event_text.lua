@@ -19,7 +19,7 @@ M.REASONS = {
 
 -- Why the service counts as lost (policy.service).
 M.CAUSES = {
-  no_registration = "not registered on a network",
+  no_registration = "not connected to a mobile network",
   no_address = "no IP address",
   no_data = "no data gets through",
 }
@@ -30,7 +30,7 @@ M.ALERTS = {
   stock_cap = "The firmware's own data limit is on for this SIM: it may cut data before this service switches.",
   unmanaged = "The active profile is not in the settings: it is counted but never switched away from.",
   no_interface = "The cellular interface was not found: nothing is counted.",
-  seed_stuck = "The card went back to its setup profile after a recovery attempt. Automatic recovery is stopped "
+  seed_stuck = "The card went back to its Seed Profile after a recovery attempt. Automatic recovery is stopped "
     .. "until you rearm it.",
 }
 
@@ -63,18 +63,18 @@ end
 local function texts(e, n)
   local k = e.kind
   if k == "switch_start" and e.reason == "seed" then
-    return "Setup profile had no connection for " .. str(e.minutes, "?") .. " minutes: switching to " .. n(e.to)
+    return "Seed Profile had no mobile connection for " .. str(e.minutes, "?") .. " minutes: switching to " .. n(e.to)
       .. "."
   elseif k == "seed_active" then
     local label = type(e.label) == "string" and e.label:find("%S") and e.label or n(e.iccid)
-    return "The card is on its setup profile (" .. label .. "). No data plan is active."
+    return "The card is on its Seed Profile (" .. label .. "). No data plan is active."
   elseif k == "rearm" and e.refused then
-    return "Setup-profile recovery was not rearmed: " .. (M.REARM_REFUSED[e.refused] or str(e.refused, "refused"))
+    return "Seed Profile recovery was not rearmed: " .. (M.REARM_REFUSED[e.refused] or str(e.refused, "refused"))
       .. "."
   elseif k == "rearm" then
-    return "Setup-profile recovery rearmed."
+    return "Seed Profile recovery rearmed."
   elseif k == "seed_cancel" then
-    return "Setup-profile recovery was turned off before the switch to " .. n(e.iccid)
+    return "Seed Profile recovery was turned off before the switch to " .. n(e.iccid)
       .. ": not switched."
   elseif k == "switch_start" then
     local why = e.reason == "outage" and ("no service: " .. (M.CAUSES[e.cause] or str(e.cause, "unknown cause")))

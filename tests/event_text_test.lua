@@ -20,7 +20,7 @@ return {
     t.eq(start("disabled"), "Switching from Alpha to Beta: it is disabled in the settings.")
     t.eq(start("absent"), "Switching from Alpha to Beta: it is no longer on the card.")
     t.eq(start("class"), "Switching from Alpha to Beta: the card reports no usable class for it.")
-    t.eq(start("outage", "no_registration"), "Switching from Alpha to Beta: no service: not registered on a network.")
+    t.eq(start("outage", "no_registration"), "Switching from Alpha to Beta: no service: not connected to a mobile network.")
     t.eq(start("outage", "no_address"), "Switching from Alpha to Beta: no service: no IP address.")
     t.eq(start("outage", "no_data"), "Switching from Alpha to Beta: no service: no data gets through.")
     t.eq(text({ kind = "switch_done", from = F.A, to = F.B, seconds = 41 }), "Switched from Alpha to Beta in 41 s.")
@@ -72,20 +72,20 @@ return {
 
   ["the setup-profile events read from their real cause and minutes"] = function(t)
     t.eq(text({ kind = "seed_active", iccid = F.SEED, label = "Data used up" }),
-      "The card is on its setup profile (Data used up). No data plan is active.")
-    t.eq(text({ kind = "seed_active", iccid = F.SEED }), "The card is on its setup profile (...0000). No data plan is active.")
+      "The card is on its Seed Profile (Data used up). No data plan is active.")
+    t.eq(text({ kind = "seed_active", iccid = F.SEED }), "The card is on its Seed Profile (...0000). No data plan is active.")
     t.eq(text({ kind = "switch_start", from = F.SEED, to = F.A, reason = "seed", minutes = 15 }),
-      "Setup profile had no connection for 15 minutes: switching to Alpha.")
-    t.eq(text({ kind = "alert", alert = "seed_stuck" }), "The card went back to its setup profile after a recovery "
+      "Seed Profile had no mobile connection for 15 minutes: switching to Alpha.")
+    t.eq(text({ kind = "alert", alert = "seed_stuck" }), "The card went back to its Seed Profile after a recovery "
       .. "attempt. Automatic recovery is stopped until you rearm it.")
-    t.eq(text({ kind = "rearm" }), "Setup-profile recovery rearmed.")
+    t.eq(text({ kind = "rearm" }), "Seed Profile recovery rearmed.")
     t.eq(text({ kind = "rearm", refused = "switch" }),
-      "Setup-profile recovery was not rearmed: a switch was in progress.")
+      "Seed Profile recovery was not rearmed: a switch was in progress.")
     t.eq(text({ kind = "rearm", refused = "attempt" }),
-      "Setup-profile recovery was not rearmed: it was for an earlier recovery attempt.")
+      "Seed Profile recovery was not rearmed: it was for an earlier recovery attempt.")
     t.eq(text({ kind = "rearm", refused = "invalid" }),
-      "Setup-profile recovery was not rearmed: the request file could not be read.")
+      "Seed Profile recovery was not rearmed: the request file could not be read.")
     t.eq(text({ kind = "seed_cancel", iccid = F.A }),
-      "Setup-profile recovery was turned off before the switch to Alpha: not switched.")
+      "Seed Profile recovery was turned off before the switch to Alpha: not switched.")
   end,
 }

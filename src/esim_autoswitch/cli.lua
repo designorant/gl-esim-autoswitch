@@ -25,7 +25,7 @@ M.USAGE = {
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",
-  "  rearm             let the service leave the setup profile again after its one attempt (leave_seed)",
+  "  rearm             let the service leave the Seed Profile again after its one attempt (leave_seed)",
   "  rearm --attempt <id>  the same, only for that attempt (get_status's seed.attempt_id); prints one JSON line",
   "  version           the installed version",
 }

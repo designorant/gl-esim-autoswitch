@@ -68,7 +68,7 @@ return {
     t.ok(out[1]:find("^# Full ICCIDs"), out[1])
     local text = table.concat(out, "\n")
     t.ok(text:find("#\toption iccid '" .. F.SEED .. "'", 1, true), "the setup profile is listed commented out")
-    t.ok(text:find("# The card's setup profile (Seed): not managed unless you add it.", 1, true), text)
+    t.ok(text:find("# The card's Seed Profile (Seed): not managed unless you add it.", 1, true), text)
     t.ok(not text:find("\n\toption iccid '" .. F.SEED, 1, true), "and never added as a live stanza")
     t.eq(select(2, ("\n" .. text):gsub("\nconfig profile", "")), 2)
     local ia, ib = text:find("option iccid '" .. F.A .. "'"), text:find("option iccid '" .. F.B .. "'")

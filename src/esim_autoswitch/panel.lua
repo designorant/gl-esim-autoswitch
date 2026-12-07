@@ -17,6 +17,7 @@ local rows = require("esim_autoswitch.panel_rows")
 local event_text = require("esim_autoswitch.event_text")
 local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
+local countries = require("esim_autoswitch.countries")
 
 local M = {}
 
@@ -55,6 +56,8 @@ function M.get_status(p)
   local now = p.now()
   local saved_at = loaded and loaded.saved_at -- store.load only returns a copy with a finite saved_at
   local list = card.known(live, now, cfg.tick_s)
+  local running = card.running(live, now, cfg.tick_s)
+  local network = running and s.network_mcc or nil -- a stopped daemon's last network is stale
   local enabled = nil -- unknown when the file cannot be read: the running daemon keeps its last good config
   if not unreadable then
     enabled = cfg.enabled
@@ -66,7 +69,7 @@ function M.get_status(p)
   end
   return {
     enabled = enabled, config_unreadable = unreadable,
-    service_running = card.running(live, now, cfg.tick_s), has_state = loaded ~= nil,
+    service_running = running, network_mcc = network, network_country = countries.by_mcc(network), has_state = loaded ~= nil,
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,

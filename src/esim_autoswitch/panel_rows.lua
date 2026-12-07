@@ -1,8 +1,11 @@
 -- One configured profile as the admin page shows it. Pure: reads only its arguments.
 -- row(cfg, p, e, s, list, now) -> row. p: a validated config profile; e: its state entry ({} when none); s: the
 -- normalized state; list: the card list (card.lua) or nil when unknown.
+-- home_mcc is the effective home MCC (policy.home): the config's, else the learned one; home_source says which
+-- ("config" | "learned" | "unknown"); home_country is its {iso, name} (countries.lua) or nil.
 
 local card = require("esim_autoswitch.card")
+local countries = require("esim_autoswitch.countries")
 local policy = require("esim_autoswitch.policy")
 local state_mod = require("esim_autoswitch.state")
 local view = require("esim_autoswitch.view")
@@ -77,6 +80,7 @@ function M.row(cfg, p, e, s, list, now)
     on_card = card.find(list, p.iccid) ~= nil
   end
   local sig = signal(e)
+  local home, home_source = policy.home(p, e)
   return {
     iccid = p.iccid, name = card.name(p.iccid, p, list), config_name = p.name ~= p.iccid and p.name or nil,
     enabled = p.enabled, on_card = on_card, active = s.active_iccid == p.iccid,
@@ -86,7 +90,7 @@ function M.row(cfg, p, e, s, list, now)
     used_percent = M.percent(bytes(e.total), p.total_bytes),
     roaming_percent = M.percent(bytes(e.roaming), p.roaming_bytes),
     next_reset = view.next_reset(p, e), config_next_reset = p.next_reset, ["repeat"] = p.repeat_rule,
-    home_mcc = p.home_mcc, cooldown_until = cooldown, signal = sig, signal_level = M.signal_level(sig and sig.rsrp),
+    home_mcc = home, home_source = home_source, home_country = countries.by_mcc(home), cooldown_until = cooldown, signal = sig, signal_level = M.signal_level(sig and sig.rsrp),
   }
 end
 

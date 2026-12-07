@@ -46,6 +46,9 @@ function M.normalize(state)
   if type(s.unsaved_bytes) ~= "number" then
     s.unsaved_bytes = 0
   end
+  if not util.valid_mcc(s.network_mcc) then
+    s.network_mcc = nil
+  end
   if type(s.last_tick_at) ~= "number" then
     s.last_tick_at = nil
   end

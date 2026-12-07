@@ -114,8 +114,13 @@ function commands.status(p, a, args)
   local cfg, errors, unreadable = app.config(a)
   local paths = daemon.paths(cfg)
   local state = a.store.load({ paths.live, paths.flash })
-  local names = card.namer(cfg, card.known(a.store.load({ paths.live }), p.now(), cfg.tick_s))
-  masked(p, view.status(cfg, state and card.strip(state), p.now(), p.date, unreadable, names))
+  local live = a.store.load({ paths.live })
+  local names = card.namer(cfg, card.known(live, p.now(), cfg.tick_s))
+  state = state and card.strip(state)
+  if state and not card.running(live, p.now(), cfg.tick_s) then
+    state.network_mcc = nil -- a stopped daemon's last network is stale
+  end
+  masked(p, view.status(cfg, state, p.now(), p.date, unreadable, names))
   for _, e in ipairs(errors) do
     p.print(view.mask("Config error: " .. e))
   end

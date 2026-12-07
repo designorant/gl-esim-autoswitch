@@ -328,7 +328,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
+| `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, one per line in plain words, with each profile under the name the card has now. Runs of 12 or more digits show as their last 4 digits; byte counts show as GB with three decimals. |
 | `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |

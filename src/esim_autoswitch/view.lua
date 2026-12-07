@@ -4,6 +4,8 @@
 
 local util = require("esim_autoswitch.util")
 local event_text = require("esim_autoswitch.event_text")
+local policy = require("esim_autoswitch.policy")
+local countries = require("esim_autoswitch.countries")
 
 local M = {}
 
@@ -50,6 +52,12 @@ function M.next_reset(p, e)
   return p.next_reset
 end
 
+-- A country as the CLI shows it: its name, else the MCC itself, else "-".
+local function country(mcc)
+  local c = countries.by_mcc(mcc)
+  return c and c.name or mcc or "-"
+end
+
 local function row(p, e, state, now, name)
   local flags = {}
   if state.active_iccid == p.iccid then
@@ -63,11 +71,13 @@ local function row(p, e, state, now, name)
   end
   -- Masked before padding: a cut ICCID used as a name would be too short for the caller's mask.
   return pad(M.mask(name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
-    .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
+    .. pad(country((policy.home(p, e))), 16) .. "  " .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
--- status(cfg, state, now, date, unreadable, name_of) -> lines. state may be nil (nothing saved yet). Callers mask
+-- status(cfg, state, now, date, unreadable, name_of) -> lines. state may be nil (nothing saved yet). The header shows
+-- state.network_mcc's country when set (the CLI clears it unless the daemon runs); each row its home country
+-- (policy.home: the config home_mcc, else the learned one). Callers mask
 -- the lines. unreadable: the config file could not be read, so cfg is only the defaults and the running service may
 -- differ from it: the switching line is left out. name_of(iccid) -> the name shown (card.namer); default: the
 -- config name.
@@ -89,10 +99,12 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     add("No state yet: the daemon has not saved one.")
     state = {}
   else
-    add("State saved: " .. when(date, state.saved_at))
+    local network = util.valid_mcc(state.network_mcc)
+      and "  Network: " .. country(state.network_mcc) .. " (" .. state.network_mcc .. ")" or ""
+    add("State saved: " .. when(date, state.saved_at) .. network)
   end
   local profiles = type(state.profiles) == "table" and state.profiles or {}
-  add(pad("Profile", 16) .. "  " .. pad("ICCID", 7) .. "  " .. pad("Used / limit GB", 20) .. "  "
+  add(pad("Profile", 16) .. "  " .. pad("ICCID", 7) .. "  " .. pad("Home", 16) .. "  " .. pad("Used / limit GB", 20) .. "  "
     .. pad("Roaming / cap GB", 20) .. "  " .. pad("Next reset", 10) .. "  Flags")
   for _, p in ipairs(cfg.profiles or {}) do
     add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))

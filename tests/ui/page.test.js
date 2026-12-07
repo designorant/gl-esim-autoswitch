@@ -1917,11 +1917,12 @@ test("M5c: header card: switches left; Now over the actions in one right column;
   assert.deepStrictEqual(kidsOf(kidsOf(hd)[1]).map((n) => n.data.staticClass), ["esa-head-now", "esa-save"]);
   const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
   const rule = (sel) => (new RegExp('W \\+ "' + sel.replace(/[.]/g, "\\.") + '\\{([^}]*)\\}').exec(css) || [])[1] || "";
-  // The left column grows and keeps at least half the card, so its help lines stay long; the right column has its own
-  // width and wraps below as a whole when both do not fit.
+  // The left column grows and keeps a minimum, so its help lines stay long; the right column has its own width and
+  // wraps below as a whole when both do not fit.
   assert.match(rule(".esa-head-left"), /flex:999 1 0/);
-  assert.match(rule(".esa-head-left"), /min-width:min\(100%,50%\)|min-width:50%/);
-  assert.match(rule(".esa-head-right"), /flex:1 1 320px/);
+  // Review fix: the right column holds the dirty Save group on one line (about 370 px); 280 + 32 + 400 fits 730 px.
+  assert.match(rule(".esa-head-left"), /min-width:min\(100%,280px\)/);
+  assert.match(rule(".esa-head-right"), /flex:1 1 400px/);
   assert.match(rule(".esa-head-right"), /flex-direction:column/);
   assert.match(rule(".esa-save"), /justify-content:flex-end/);
   const narrow = /@media screen and \(max-width:768px\)\{(.*?)"\s*,\s*\n?\s*"@media screen and \(max-width:480px\)/s.exec(SOURCE)[1];
@@ -1969,4 +1970,25 @@ test("M6: README's Admin page covers Remove from list, what Use off means, the l
   assert.match(admin, /the last save wins\s+if two people save between refreshes/);
   assert.match(admin, /The switch appears only while the card is on its setup profile/);
   assert.doesNotMatch(admin, /The page never removes a profile/);
+});
+
+test("review fixes: Add from the rendered list keeps the setup-profile tag; an order no longer edited drops a stale order conflict", () => {
+  const v = readyWith(status({ unconfigured: [{ iccid: SEED, name: "Setup", is_seed: true }] }));
+  const card = find(render(v), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0];
+  find(card, (n) => n.tag === "gl-button" && text(n) === "Add")[0].data.on.click();
+  assert.strictEqual(v.draft.added[SEED].isSeed, true);
+  const p = status().profiles;
+  const w = ready();
+  w.move(C, -1);
+  w.accept(status({ profiles: [p[1], p[0], p[2]] }));
+  assert.strictEqual(w.draft.orderMoved, true);
+  // The owner adds a profile and moves rows to the router's new order: no longer an order edit (the added row is
+  // appended), so the stale conflict must go; a later reorder is made against the order shown.
+  w.add({ iccid: D, name: "New plan" });
+  w.move(B, -1);
+  w.move(B, -1);
+  assert.deepStrictEqual(w.draft.order, [B, A, C, D]);
+  w.accept(status({ profiles: [p[1], p[0], p[2]] }));
+  w.move(C, -1);
+  assert.deepStrictEqual(H.conflicts(w.draft, w.status), [], "the owner's new order is made against the order now shown");
 });

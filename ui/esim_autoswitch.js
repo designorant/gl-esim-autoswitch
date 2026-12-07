@@ -121,7 +121,7 @@ module.exports = (function () {
     Object.keys(out.removed).forEach(function (k) { if (!configured[k]) delete out.removed[k]; });
     out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
     if (H.orderEdited(d)) H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
-    else out.order = natural(out, H.order(s));
+    else { out.order = natural(out, H.order(s)); out.orderMoved = false; }
     Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
     // A field the router now holds as drafted is no longer an edit: it and its baseline go, so a later edit compares
     // with the router's new value.
@@ -731,12 +731,13 @@ module.exports = (function () {
     W + ".esa-tips>*{margin-bottom:10px}",
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
-    // Header: the left column grows and keeps at least half the card, so help lines stay long; the right column (Now over
-    // the Save group, aligned right) is 320 px or more and wraps below as a whole when both do not fit. On the setup
-    // profile the right column takes the full width: its block holds the recovery switch and Rearm.
+    // Header: the left column (the master switch) grows and keeps 280 px, so its help stays on one or two lines; the right
+    // column (Now over the Save group, aligned right) is 400 px, room for "Unsaved changes", Discard and Save on one line,
+    // and wraps below as a whole when both do not fit (under a 712 px card body). On the setup profile the right column
+    // takes the full width: its block holds the recovery switch and Rearm.
     W + ".esa-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding:4px 0}",
-    W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:999 1 0;min-width:50%}",
-    W + ".esa-head-right{display:flex;flex-direction:column;gap:16px;flex:1 1 320px;min-width:0}",
+    W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:999 1 0;min-width:min(100%,280px)}",
+    W + ".esa-head-right{display:flex;flex-direction:column;gap:16px;flex:1 1 400px;min-width:0}",
     W + ".esa-head.is-seed .esa-head-right{flex-basis:100%}",
     W + ".esa-seed-switch{margin-top:12px}",
     W + ".esa-head-switch{display:flex;align-items:center;gap:16px;min-width:0}",
@@ -1556,7 +1557,7 @@ module.exports = (function () {
       },
       add: function (u) {
         if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
-        this.$set(this.draft.added, u.iccid, { cardName: u.name || "", isSeed: u.is_seed === true });
+        this.$set(this.draft.added, u.iccid, { cardName: u.name || "", isSeed: u.is_seed === true || u.isSeed === true });
         this.draft.order = this.draft.order.concat([u.iccid]);
       },
       closeDialog: function () {
@@ -1679,6 +1680,7 @@ module.exports = (function () {
         if (a && !a.saved) {
           this.draft = H.removeRow(this.draft, iccid);
           this.say(this.tr("unadded", { name: name }));
+          this.opener = "esa-h-profiles";
           this.$nextTick(function () { vm.focusOpener(); });
           return;
         }

@@ -197,4 +197,20 @@ return {
   ["an uptime that raises reads as no monotonic time"] = function(t)
     t.eq(with({ uptime = boom }).build(CFG, 3).mono, nil)
   end,
+
+  ["a rearm.json that does not decode reads as partial with its mtime; a decoded one as it is"] = function(t)
+    local REARM = "/etc/esim_autoswitch/rearm.json"
+    local seen = {}
+    local function mtime(path)
+      seen[#seen + 1] = path
+      return T0 - 1
+    end
+    t.eq(with({ mtime = mtime }, { [REARM] = "" }).build(CFG, 1).rearm, { partial = true, mtime = T0 - 1 })
+    t.eq(seen, { REARM })
+    t.eq(with({ mtime = mtime }, { [REARM] = '{"id":' }).build(CFG, 1).rearm.partial, true, "cut short")
+    t.eq(with({ mtime = boom }, { [REARM] = "" }).build(CFG, 1).rearm, { partial = true }, "no mtime")
+    t.eq(with({ mtime = mtime }, { [REARM] = '{"id":"r1","attempt_id":"a","at":5}' }).build(CFG, 1).rearm,
+      { id = "r1", attempt_id = "a", at = 5 })
+    t.eq(with({ mtime = mtime }).build(CFG, 1).rearm, nil, "no file")
+  end,
 }

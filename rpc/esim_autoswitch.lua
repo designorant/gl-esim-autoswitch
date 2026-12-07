@@ -5,9 +5,10 @@
     Installed as /usr/lib/oui-httpd/rpc/esim_autoswitch. The router's RPC loader (/usr/share/gl-ngx/oui-rpc.lua)
     loads it inside nginx and applies the firmware's own access rule (rpc.access), as for every stock page: a
     logged-in admin session, or a request from the router itself. The logic is in esim_autoswitch.panel; this
-    file only wires the router's real I/O into it. No method runs a shell command.
+    file only wires the router's real I/O into it. Only rearm_seed runs a command: the CLI, with an argument list
+    built from the validated attempt_id alone (esim_autoswitch.rearm), so this module never needs nixio.
     Methods: get_status {}, set_config {enabled, leave_seed?, profiles}, set_usage {iccid, total_gb?, roaming_gb?},
-    rearm_seed {}.
+    rearm_seed {attempt_id}.
 --]]
 
 local M = {}
@@ -46,14 +47,15 @@ local function write_file(path, data)
   return true
 end
 
--- No method runs a shell command: run fails loudly if one ever tries (the call returns "internal error").
+-- run fails loudly if a method ever tries a modem or eSIM command (the call returns "internal error"). run_cli is
+-- rearm_seed's runner (io/exec.lua: a hard timeout, the exit code); rearm.ask builds its only command line.
 local function prims()
   return {
     run = function()
       error("esim_autoswitch: the page never runs a command")
     end,
+    run_cli = require("esim_autoswitch.io.exec").new({ popen = io.popen }).run,
     read_file = read_file, write_file = write_file, rename = os.rename, remove = os.remove,
-    create_file = require("esim_autoswitch.io.plainfile").create_file,
     json = require("cjson.safe"), now = os.time, date = os.date,
     new_cursor = function()
       return require("uci").cursor()

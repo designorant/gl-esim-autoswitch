@@ -76,7 +76,7 @@ return {
   ["rearm.json is deleted only after the save that clears the latch"] = function(t)
     local used = { seed = S, target = A, at = EF.T0 }
     local h = seed_harness({ state = EF.state({ active_iccid = S, seed = { recovery_used = used } }),
-      over = function(hh) return { rearm = { at = hh.clock } } end })
+      over = function(hh) return { rearm = { id = "r1", attempt_id = "legacy", at = hh.clock } } end })
     local c = run(h, 1)
     t.eq(c.state.seed.recovery_used, nil)
     local save, remove
@@ -87,4 +87,19 @@ return {
     t.ok(save and remove and save < remove, "save, then remove")
     t.eq(D.kinds(h, "rearm")[1].refused, nil)
   end,
+
+  ["the handled request id is in the flash save before the delete; a failed delete is retried, never re-applied"] =
+    function(t)
+      local used = { seed = S, target = A, at = EF.T0, attempt_id = "1800000000.1" }
+      local h = seed_harness({ state = EF.state({ active_iccid = S, seed = { recovery_used = used } }),
+        over = function(hh) return { rearm = { id = "r1", attempt_id = used.attempt_id, at = hh.clock } } end })
+      run(h, 3)
+      local removes = 0
+      for _, call in ipairs(h.calls) do
+        removes = removes + (call == "remove:/etc/esim_autoswitch/rearm.json" and 1 or 0)
+      end
+      t.eq(removes, 3, "the delete is retried on every tick the file is still there")
+      t.eq(#D.kinds(h, "rearm"), 1, "applied once")
+      t.eq(h.saved[D.FLASH].seed.rearm_id, "r1")
+    end,
 }

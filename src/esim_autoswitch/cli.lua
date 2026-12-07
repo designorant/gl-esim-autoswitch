@@ -25,6 +25,7 @@ M.USAGE = {
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
   "  log [n]           the last n events, oldest first (default 20)",
   "  rearm             let the service leave the setup profile again after its one attempt (leave_seed)",
+  "  rearm --attempt <id>  the same, only for that attempt (get_status's seed.attempt_id); prints one JSON line",
 }
 
 local function usage(p, code)
@@ -170,12 +171,18 @@ function commands.log(p, a, args)
   return 0
 end
 
--- Leaves a rearm request for the running service (rearm.lua). Exit 1 when refused.
+-- Leaves a rearm request for the running service (rearm.lua). Exit 1 when refused. With --attempt <id> (the admin
+-- page runs this) the answer is one JSON line, {ok} or {ok, errors}, on stdout.
 function commands.rearm(p, a, args)
-  if args[1] ~= nil then
+  local machine = args[1] == "--attempt"
+  if (args[1] ~= nil and not (machine and args[2] ~= nil)) or args[3] ~= nil then
     return usage(p, 2)
   end
-  local res = require("esim_autoswitch.rearm").request(p, a)
+  local res = require("esim_autoswitch.rearm").request(p, a, args[2])
+  if machine then
+    p.print(p.json.encode(res) or '{"ok":false,"errors":["the answer could not be encoded"]}')
+    return res.ok and 0 or 1
+  end
   if not res.ok then
     p.warn("esim-autoswitchd: rearm: " .. table.concat(res.errors, "; "))
     return 1

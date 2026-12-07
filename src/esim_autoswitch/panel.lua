@@ -1,9 +1,10 @@
 -- The admin page's backend: the RPC methods, without the router's RPC plumbing (rpc/esim_autoswitch.lua).
 -- Pure apart from the injected primitives; runs under Lua 5.1 and LuaJIT.
--- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor). run is never
---   called: get_status reads files only (the config, the state copies, the event log), so it never blocks nginx
---   on the eSIM service or a shell command.
--- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p) -> {ok = true} |
+-- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor) plus run_cli
+--   (rearm_seed only). run is never called: get_status reads files only (the config, the state copies, the event
+--   log), so it never blocks nginx on the eSIM service or a shell command. rearm_seed runs one fixed command
+--   (rearm.ask), so the page needs no nixio.
+-- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p, params) -> {ok = true} |
 --   {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
 --   layer rejects a null in the request, so the page never sends one back).
 -- The card's profile list and whether the service runs come from the daemon's live state copy (card.lua).
@@ -47,12 +48,13 @@ local function switch_of(s)
   return { from = sw.from, to = sw.to, started_at = sw.started_at }
 end
 
--- The setup-profile rule (seed.lua) for the page. switch_at: when the rule would fire, only while its timer runs,
+-- The setup-profile rule (seed.lua) for the page. attempt_id: the latch's (rearm_seed sends it back). switch_at: when the rule would fire, only while its timer runs,
 -- the latch is clear and a target exists. The target goes out as its name and the last 4 digits of its ICCID.
 local function seed_of(cfg, s, list)
   local sd = s.seed
   local target = sd.dead_since ~= nil and sd.target or nil
   return { leave_seed = cfg.leave_seed == true, dead_since = sd.dead_since, recovery_used = sd.recovery_used ~= nil,
+    attempt_id = sd.recovery_used and sd.recovery_used.attempt_id or nil,
     switch_at = (target and sd.recovery_used == nil) and sd.dead_since + seed.minutes(cfg) * 60 or nil,
     target_iccid_tail = target and target:sub(-4) or nil, target_name = target and card.namer(cfg, list)(target) or nil }
 end
@@ -137,9 +139,9 @@ function M.set_usage(p, params)
   return { ok = true }
 end
 
--- Asks the daemon to rearm setup-profile recovery (rearm.lua): a request file, never the daemon's state.
-function M.rearm_seed(p)
-  return require("esim_autoswitch.rearm").request(p, app.adapters(p))
+-- Asks the daemon to rearm setup-profile recovery for params.attempt_id, through the CLI (rearm.ask).
+function M.rearm_seed(p, params)
+  return require("esim_autoswitch.rearm").ask(p, params)
 end
 
 return M

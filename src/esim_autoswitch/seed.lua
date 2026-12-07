@@ -21,9 +21,14 @@
 --   the switch starts, so it goes to flash in the switch's own save, before the enable. attempt_id names this latch
 --   alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
 --   Only the owner clears the latch (rearm).
--- rearm(ctx): applies a rearm request (obs.rearm = {at}, rearm.json): clears the latch and the timer, logs `rearm`
---   and saves. Refused (logged with the reason) when the request is stale (more than 3 ticks from now either way),
---   a switch is pending, or the latch is clear. Always emits rearm_done: the daemon deletes the file after a save.
+-- rearm(ctx): handles a rearm request (obs.rearm, rearm.json = {id, attempt_id, at}; rearm.lua writes it). A
+--   request whose id is the last one handled (state.seed.rearm_id) is only cleaned up again: rearm_done, no log, never
+--   applied twice (its unlink failed). Otherwise it clears the latch and the timer, logs `rearm` and saves, only when
+--   it is fresh (at most 3 ticks from now either way), no switch is pending, the latch is set and attempt_id names
+--   the current latch (the attempt the owner saw); else it is refused (logged with the reason: stale, switch, idle,
+--   attempt). Either way its id becomes rearm_id, in the save before the delete, and rearm_done is emitted. A file
+--   that did not decode (obs.rearm = {partial = true, mtime}) is left alone while its mtime is under 2 s from now
+--   either way (still being written); otherwise, or with no mtime, it is refused as "invalid" and deleted.
 -- unsent(state, attempt_id) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no
 --   pending switch, and the latch cleared only when this enable created it (its seed_attempt equals the latch's
 --   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets.
@@ -136,27 +141,47 @@ function M.latch(ctx, from, to)
   return id
 end
 
+-- Why a request is not applied, or nil.
+local function refusal(ctx, r)
+  local s, now = ctx.s, ctx.obs.now
+  local used = s.seed.recovery_used
+  if type(r.at) ~= "number" or type(now) ~= "number" or math.abs(now - r.at) > 3 * (ctx.cfg.tick_s or 30) then
+    return "stale"
+  elseif ctx.switching_at_start or s.switch ~= nil then
+    return "switch"
+  elseif used == nil then
+    return "idle"
+  elseif not util.valid_token(r.id) or type(used) ~= "table" or r.attempt_id ~= used.attempt_id then
+    return "attempt"
+  end
+  return nil
+end
+
 function M.rearm(ctx)
   local r = ctx.obs.rearm
   if r == nil then
     return
   end
-  local s, now, window = ctx.s, ctx.obs.now, 3 * (ctx.cfg.tick_s or 30)
-  local why = nil
-  if type(r) ~= "table" or type(r.at) ~= "number" or math.abs(now - r.at) > window then
-    why = "stale"
-  elseif ctx.switching_at_start or s.switch ~= nil then
-    why = "switch"
-  elseif s.seed.recovery_used == nil then
-    why = "idle"
-  end
-  if why then
-    tick.log(ctx, "rearm", { refused = why })
+  local s, now = ctx.s, ctx.obs.now
+  r = type(r) == "table" and r or { partial = true }
+  if r.partial then
+    if type(r.mtime) == "number" and type(now) == "number" and math.abs(now - r.mtime) < 2 then
+      return -- still being written: the next tick reads it again
+    end
+    tick.log(ctx, "rearm", { refused = "invalid" })
+  elseif r.id ~= nil and r.id == s.seed.rearm_id then
+    -- handled already: only its delete is retried
   else
-    s.seed.recovery_used = nil
-    stop_timer(s.seed)
-    tick.log(ctx, "rearm", {})
-    tick.save(ctx)
+    local why = refusal(ctx, r)
+    s.seed.rearm_id = util.valid_token(r.id) and r.id or s.seed.rearm_id
+    if why then
+      tick.log(ctx, "rearm", { refused = why })
+    else
+      s.seed.recovery_used = nil
+      stop_timer(s.seed)
+      tick.log(ctx, "rearm", {})
+      tick.save(ctx)
+    end
   end
   tick.emit(ctx, { type = "rearm_done" })
 end

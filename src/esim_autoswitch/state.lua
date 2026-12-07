@@ -23,10 +23,11 @@ end
 local is_bytes = M.is_bytes
 
 -- The setup-profile rule's state (seed.lua): {iccid, dead_since, since_mono, last_mono, last_tick, readings, target,
--- episode, attempts, recovery_used = {seed,
--- target, at, attempt_id}}. A timer without its ICCID is dropped, and the target goes with it. A recovery_used that
--- is anything but nil or false stays set (fails closed: no second automatic attempt); its odd fields are dropped,
--- and a latch without a valid attempt_id (one saved before ids existed) gets "legacy".
+-- episode, attempts, rearm_id, recovery_used = {seed, target, at, attempt_id}}. A timer without its ICCID is dropped,
+-- and the target goes with it. rearm_id: the last rearm request the daemon handled (util.valid_token), so a request
+-- file left by a failed unlink is never applied twice. A recovery_used that is anything but nil or false stays set
+-- (fails closed: no second automatic attempt); its odd fields are dropped, and a latch without a valid attempt_id
+-- (one saved before ids existed) gets "legacy".
 local function seed_state(v)
   v = type(v) == "table" and v or {}
   local out = {}
@@ -39,13 +40,13 @@ local function seed_state(v)
   end
   out.episode = util.valid_iccid(v.episode) and v.episode or nil
   out.attempts = (type(v.attempts) == "number" and v.attempts >= 0 and v.attempts < 1e15) and v.attempts or nil
+  out.rearm_id = util.valid_token(v.rearm_id) and v.rearm_id or nil
   local used = v.recovery_used
   if used ~= nil and used ~= false then
     used = type(used) == "table" and used or {}
     out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
       target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil,
-      attempt_id = (type(used.attempt_id) == "string" and used.attempt_id:match("^[%w.%-]+$") and #used.attempt_id <= 40)
-        and used.attempt_id or "legacy" }
+      attempt_id = util.valid_token(used.attempt_id) and used.attempt_id or "legacy" }
   end
   return out
 end

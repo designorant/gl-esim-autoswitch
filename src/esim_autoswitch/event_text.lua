@@ -38,6 +38,8 @@ M.REARM_REFUSED = {
   stale = "the request was too old",
   switch = "a switch was in progress",
   idle = "recovery was not stopped",
+  attempt = "it was for an earlier recovery attempt",
+  invalid = "the request file could not be read",
 }
 
 -- The daemon's error sources (daemon.report and reload).

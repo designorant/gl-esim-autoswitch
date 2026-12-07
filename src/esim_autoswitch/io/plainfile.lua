@@ -1,29 +1,24 @@
--- Plain-io file creation for the launcher and the RPC module, which have no injected file system of their own.
--- create_file(path, data) -> true | false, err, exists
---   Creates path and writes data; fails when path already exists (exists = true, errno 17 EEXIST). fopen mode "wx"
---   is O_CREAT|O_EXCL: Lua 5.1 and LuaJIT hand the mode to the C library unchecked, and musl and glibc honour "x".
---   (Lua 5.2 and later reject the mode: io.open raises, and the call fails without creating anything.)
---   A failed write or close removes the file.
+-- Plain-io helpers for the launcher, which has no injected file system of its own.
+-- random_id(open) -> 24 lowercase hex digits | nil   12 bytes from /dev/urandom (open: io.open), read with an exact
+--   byte count (never "*a": the device has no end). nil when the device will not open or gives fewer bytes.
 
 local M = {}
 
-local EEXIST = 17
+M.BYTES = 12
 
-function M.create_file(path, data)
-  local okopen, f, err, code = pcall(io.open, path, "wx")
-  if not okopen then
-    return false, tostring(f)
+function M.random_id(open)
+  local okopen, f = pcall(open, "/dev/urandom", "rb")
+  if not okopen or not f then
+    return nil
   end
-  if not f then
-    return false, err, code == EEXIST
+  local okread, b = pcall(f.read, f, M.BYTES)
+  pcall(f.close, f)
+  if not okread or type(b) ~= "string" or #b ~= M.BYTES then
+    return nil
   end
-  local ok, werr = f:write(data)
-  local closed = f:close()
-  if not ok or not closed then
-    os.remove(path)
-    return false, werr or "close failed"
-  end
-  return true
+  return (b:gsub(".", function(c)
+    return string.format("%02x", c:byte())
+  end))
 end
 
 return M

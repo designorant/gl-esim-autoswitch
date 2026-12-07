@@ -41,6 +41,15 @@ return {
     t.eq({ st.seed.recovery_used, st.seed.switch_at }, { true, nil })
   end,
 
+  ["get_status.seed.attempt_id: the latch's own id, the literal legacy for an id-less one, none when clear"] =
+    function(t)
+      local used = { seed = F.SEED, target = F.A, at = C.T0 - 900, attempt_id = "1800000000.4" }
+      t.eq(status({ seed = { recovery_used = used } }).seed.attempt_id, "1800000000.4")
+      used.attempt_id = nil
+      t.eq(status({ seed = { recovery_used = used } }).seed.attempt_id, "legacy")
+      t.eq(status().seed.attempt_id, nil)
+    end,
+
   ["set_config writes leave_seed; absent keeps the stored value; garbage is refused"] = function(t)
     local p, cur = P.router({})
     local profiles = { { iccid = F.A }, { iccid = F.B } }

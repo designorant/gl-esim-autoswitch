@@ -204,12 +204,12 @@ function F.runner(replies)
   return run, calls
 end
 
--- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, create_file,
--- sync_dir and the table. fail maps an operation name ("write", "rename", "create", "sync_dir") to true to make it
--- fail. fs.log lists the writes, renames and directory syncs in order.
+-- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, link, mtime,
+-- sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
+-- fail. fs.log lists the writes, renames, links, removes and directory syncs in order. fs.mtimes: path -> epoch.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
-  local fs = { files = files, log = {} }
+  local fs = { files = files, log = {}, mtimes = {} }
   function fs.read_file(path)
     return files[path]
   end
@@ -237,18 +237,25 @@ function F.fs(files, fail)
     return true
   end
   function fs.remove(path)
+    if files[path] ~= nil then
+      fs.log[#fs.log + 1] = "remove:" .. path
+    end
     files[path] = nil
   end
-  -- Exclusive create: fails with exists = true when the path is there.
-  function fs.create_file(path, data)
-    if files[path] ~= nil then
-      return false, path .. ": File exists", true
+  -- A hard link: fails with exists = true when dst is there.
+  function fs.link(src, dst)
+    if files[dst] ~= nil then
+      return false, dst .. ": File exists", true
     end
-    if fail.create then
-      return false, "create failed"
+    if fail.link or files[src] == nil then
+      return false, "link failed"
     end
-    files[path] = data
+    files[dst] = files[src]
+    fs.log[#fs.log + 1] = "link:" .. dst
     return true
+  end
+  function fs.mtime(path)
+    return fs.mtimes[path]
   end
   return fs
 end

@@ -125,4 +125,30 @@ return {
       t.ok(type(err) == "string" and err ~= "", tostring(err))
     end
   end,
+
+  ["link: true on success; EEXIST says exists; another error does not"] = function(t)
+    local seen = {}
+    local function fs(result)
+      return { fs = { link = function(a, b)
+        seen[#seen + 1] = { a, b }
+        return result[1], result[2], result[3]
+      end } }
+    end
+    t.eq(nixfile.new({ nixio = fs({ true }) }).link("/s/a.tmp", "/s/a"), true)
+    t.eq(seen[1], { "/s/a.tmp", "/s/a" })
+    local ok, err, exists = nixfile.new({ nixio = fs({ nil, 17, "File exists" }) }).link("/s/a.tmp", "/s/a")
+    t.eq({ ok, exists }, { false, true })
+    t.ok(err:find("File exists"), err)
+    ok, err, exists = nixfile.new({ nixio = fs({ nil, 28, "No space left on device" }) }).link("/s/a.tmp", "/s/a")
+    t.eq({ ok, exists }, { false, false })
+  end,
+
+  ["mtime: the stat field, or nil when stat fails or raises"] = function(t)
+    local function stat(fn) return { fs = { stat = fn } } end
+    t.eq(nixfile.new({ nixio = stat(function(path, field)
+      return (path == "/s/a" and field == "mtime") and 1800000000 or nil
+    end) }).mtime("/s/a"), 1800000000)
+    t.eq(nixfile.new({ nixio = stat(function() return nil, 2, "No such file or directory" end) }).mtime("/s/a"), nil)
+    t.eq(nixfile.new({ nixio = stat(function() error("boom") end) }).mtime("/s/a"), nil)
+  end,
 }

@@ -39,6 +39,12 @@ function M.valid_ifname(s)
   return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
 end
 
+-- A setup-profile attempt id or a rearm request id (seed.lua, rearm.lua): 1-40 of [A-Za-z0-9._-], starting with a
+-- letter or digit (never read as an option). Safe in a file name and a shell word.
+function M.valid_token(s)
+  return type(s) == "string" and #s <= 40 and s:match("^[A-Za-z0-9][A-Za-z0-9._%-]*$") ~= nil
+end
+
 -- A dotted-quad IPv4 literal: four parts 0-255, no leading zeros (some parsers read 010 as octal). Safe in a
 -- shell word.
 function M.valid_ipv4(s)

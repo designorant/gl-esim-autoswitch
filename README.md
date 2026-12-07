@@ -404,15 +404,17 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd status` | The serving network's country while the daemon runs; per profile its home country (`-` until known), use, limit, roaming use, cap and next reset (`-` when none is scheduled); alerts; a pending switch; config errors; one line while the card is on a setup profile that is not in the config. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, one per line in plain words, with each profile under the name the card has now. Runs of 12 or more digits show as their last 4 digits; byte counts show as GB with three decimals. |
 | `esim-autoswitchd discover` | A config section for each class-2 profile on the card, with full ICCIDs. The card's setup profile is listed commented out: uncomment it to use it as a plan. |
-| `esim-autoswitchd rearm` | Allows one more setup-profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`) that the running service applies on its next tick and logs as `rearm`. Refused (exit 1) while the service is stopped, while a switch is pending, when no attempt has been used, or while a request waits. |
+| `esim-autoswitchd rearm` | Allows one more setup-profile recovery attempt after `seed_stuck`. It leaves a request (`rearm.json`: a random id, the attempt it rearms and the time) that the running service applies on its next tick and logs as `rearm`. The file is written whole, then published by a hard link, so it never replaces a waiting request. Refused (exit 1) while the service is stopping or stopped, while a switch is pending, when no attempt has been used, or while a request waits. The service applies a request once, and only for the attempt it names. |
+| `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt (`get_status`'s `seed.attempt_id`); prints one JSON line, `{"ok":true}` or `{"ok":false,"errors":[...]}`. The admin page's Rearm button runs this. |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
 only one of them runs at a time. Without `nixio` they refuse to start
-(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`,
-`rearm` and `once --dry-run` still work. `once` runs a real tick: stop the service
+(`esim-autoswitchd: nixio is required`, exit 1); `status`, `log`, `discover`
+and `once --dry-run` still work, and `rearm` refuses (it publishes its request
+with `nixio`). `once` runs a real tick: stop the service
 first (`/etc/init.d/esim_autoswitch stop`).
 
 Exit codes: `0` done; `1` an error (`discover` got no answer, `flush` could not

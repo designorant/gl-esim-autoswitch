@@ -81,5 +81,9 @@ return {
     t.eq(text({ kind = "rearm" }), "Setup-profile recovery rearmed.")
     t.eq(text({ kind = "rearm", refused = "switch" }),
       "Setup-profile recovery was not rearmed: a switch was in progress.")
+    t.eq(text({ kind = "rearm", refused = "attempt" }),
+      "Setup-profile recovery was not rearmed: it was for an earlier recovery attempt.")
+    t.eq(text({ kind = "rearm", refused = "invalid" }),
+      "Setup-profile recovery was not rearmed: the request file could not be read.")
   end,
 }

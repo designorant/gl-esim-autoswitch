@@ -120,7 +120,8 @@ return {
   ["a rearm clears the latch and the timer starts from zero"] = function(t)
     local x = sim(nil, { seed = { recovery_used = { seed = S, target = A, at = T0 - 9999 } } })
     dead(x, 5)
-    local actions = F.step(x, { card = S, obs = F.merge(DEAD, { rearm = { at = x.now } }) })
+    local req = { id = "r1", attempt_id = "legacy", at = x.now } -- the fixture latch has no id: it reads as legacy
+    local actions = F.step(x, { card = S, obs = F.merge(DEAD, { rearm = req }) })
     t.eq(F.types(actions), { "log:rearm", "save", "rearm_done" })
     t.eq(x.state.seed.recovery_used, nil)
     t.eq(x.state.seed.dead_since, x.now, "the timer starts on the rearm tick")

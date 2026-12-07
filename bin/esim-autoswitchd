@@ -70,7 +70,13 @@ local prims = {
   rename = os.rename,
   remove = os.remove,
   sync_dir = nix and nix.sync_dir or nil, -- without nixio the store's save fails: never an undurable state save
-  create_file = plainfile.create_file,
+  link = nix and nix.link or function()
+    return false, "nixio is required"
+  end,
+  mtime = nix and nix.mtime or nil,
+  random_id = function()
+    return plainfile.random_id(io.open)
+  end,
   json = json,
   now = os.time,
   date = os.date,

@@ -1,7 +1,8 @@
 -- Builds the Observation engine.tick reads (plan-v2 "Observation") from the adapters. Never raises: every reading
 -- runs under pcall, and a failed or throwing reading is nil, which the engine treats as unknown.
--- M.new({netdev, modem, esim, uciconf, probe, read_file, json, now, date, uptime}) -> {build}
+-- M.new({netdev, modem, esim, uciconf, probe, read_file, json, now, date, uptime, mtime}) -> {build}
 --   uptime() -> seconds since boot (the monotonic clock: M.parse_uptime of /proc/uptime) | nil.
+--   mtime(path) -> the file's modification time (epoch) | nil.
 --   netdev, modem, esim, uciconf, probe: adapter objects from io/*.lua. read_file(path) -> content | nil, where an
 --   empty existing file reads as "" (the clock flag is 0 bytes). now() -> epoch. date(format, epoch) -> string (os.date).
 --   build(cfg, tick_no, enable_result) -> obs
@@ -9,7 +10,8 @@
 --     other ticks leave them nil. enable_result is the last enable's "ok" | "fail" | nil, passed through.
 --     has_ip4 and has_ip6: the cellular interface holds an IPv4 / a global IPv6 address (true | false | nil);
 --     has_ip is has_ip4, kept for the outage rule.
---     adjust, rearm: <state_dir>/adjust.json and rearm.json decoded (the owner's requests), when they exist.
+--     adjust, rearm: <state_dir>/adjust.json and rearm.json decoded (the owner's requests), when they exist. A
+--     rearm.json that does not decode to an object reads as {partial = true, mtime = mtime(path)} (seed.rearm).
 --     mono: uptime(), the monotonic time of the reading (seed.lua's timer); tick_no: the tick_no argument.
 --     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
 --     otherwise, and the probe is not run.
@@ -59,10 +61,11 @@ function M.new(deps)
   end
 
   -- <state_dir>/<name> decoded, when it exists and holds an object; a request file that exists but does not decode
-  -- reads as {} (the engine refuses it, and the daemon deletes it).
+  -- reads as empty(path) (nil when empty is nil).
   local function request(state_dir, name, empty)
+    local path = tostring(state_dir) .. "/" .. name
     return try(function()
-      local text = read_file(state_dir .. "/" .. name)
+      local text = read_file(path)
       if type(text) ~= "string" then
         return nil
       end
@@ -70,8 +73,12 @@ function M.new(deps)
       if type(v) == "table" then
         return v
       end
-      return empty
+      return empty and empty(path) or nil
     end)
+  end
+
+  local function partial(path)
+    return { partial = true, mtime = deps.mtime and call(deps, "mtime", path) or nil }
   end
 
   function obj.build(cfg, tick_no, enable_result)
@@ -89,7 +96,7 @@ function M.new(deps)
       has_ip = call(netdev, "has_ip", cfg.ifname),
       has_ip6 = call(netdev, "has_ip6", cfg.ifname),
       adjust = request(cfg.state_dir, "adjust.json", nil),
-      rearm = request(cfg.state_dir, "rearm.json", {}),
+      rearm = request(cfg.state_dir, "rearm.json", partial),
       enable_result = enable_result,
       mono = deps.uptime and call(deps, "uptime") or nil,
       tick_no = type(tick_no) == "number" and tick_no or nil,

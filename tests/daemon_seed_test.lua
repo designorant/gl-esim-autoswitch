@@ -6,17 +6,7 @@ local A, S = EF.A, EF.S
 
 local RAW = D.raw({ enabled = "1", leave_seed = "1", outage_minutes = "1" })
 
--- Every tick 30 s later, on the seed with no bearer; o.over adds to the reading.
-local function seed_harness(o)
-  o = o or {}
-  return D.harness({ raw = o.raw or RAW, state = o.state or EF.state({ active_iccid = S }), fail = o.fail,
-    dry_run = o.dry_run, on_save = o.on_save, build = function(h)
-      h.clock = h.clock + 30
-      return EF.obs(EF.merge({ now = h.clock, mono = h.clock - EF.T0, tick_no = #h.builds, esim = EF.esim(S),
-        reg = "none", has_ip = false, has_ip4 = false,
-        has_ip6 = false }, o.over and o.over(h) or nil))
-    end })
-end
+local seed_harness = D.seed_harness
 
 local function run(h, n)
   local c = h.d.start()

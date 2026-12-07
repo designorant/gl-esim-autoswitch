@@ -12,7 +12,9 @@
 --   act(c, a, persisted, obs) -> persisted'   runs one action; persisted: a flash save succeeded earlier in this
 --     tick; obs: the tick's reading. The dispatch protocol for an enable (dispatch.lua): the tick's save already put
 --     the prepared switch, with its undo, on flash. Then the final check (veto), with no other I/O before the modem
---     call; a Seed Profile recovery saves its latch dispatching to flash in between (a failed save vetoes: "save").
+--     call. A Seed Profile recovery first checks, saves its latch dispatching to flash (a failed save vetoes:
+--     "save") and then runs the final check again: an edit that lands during that save still vetoes. A power cut
+--     between the dispatching save and the undo save of such a veto spends the attempt (Rearm gives it back).
 --     Then the enable, and only then the logs held for it (with_enable: outage, switch_start). On a veto the
 --     switch is undone (dispatch.restore: no pending switch, fuse slot, outage timer and cooldown as before, the
 --     latch it set cleared), seed_cancel (a recovery) or switch_cancel is logged with the reason after the undo, and
@@ -115,17 +117,17 @@ function M.new(deps, paths)
     obj.persist(c)
   end
 
-  -- Final check, (recovery: dispatching save), enable, then the held logs.
+  -- Final check (recovery: then the dispatching save and the final check again), enable, then the held logs.
+  -- A veto undoes the prepared state: the dispatching copy no longer holds the undo.
   local function send(c, a, obs)
-    local why = obj.veto(a, c.state, obs)
+    local prepared = c.state
+    local why = obj.veto(a, prepared, obs)
     if why == nil and a.seed_attempt ~= nil then
-      local prepared = c.state
       c.state = dispatch.dispatching(prepared)
-      if not obj.save(c, "flash") then
-        c.state, why = prepared, "save"
-      end
+      why = not obj.save(c, "flash") and "save" or obj.veto(a, prepared, obs)
     end
     if why then
+      c.state = prepared
       return cancel(c, a, why)
     end
     c.state = dispatch.sent(c.state, a.seed_attempt) -- in memory only: no I/O before the modem call

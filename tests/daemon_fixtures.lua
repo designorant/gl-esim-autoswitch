@@ -106,6 +106,19 @@ function D.harness(o)
   return h
 end
 
+-- A harness on the Seed Profile S with no bearer, every tick 30 s later. o: as D.harness's (raw defaults to
+-- switching and leave_seed on, outage_minutes 1; state to S active); o.over(h) adds to each reading.
+function D.seed_harness(o)
+  o = o or {}
+  return D.harness({ raw = o.raw or D.raw({ enabled = "1", leave_seed = "1", outage_minutes = "1" }),
+    state = o.state or EF.state({ active_iccid = EF.S }), states = o.states, fail = o.fail, on_save = o.on_save,
+    trace_loads = o.trace_loads, dry_run = o.dry_run, build = function(h)
+      h.clock = h.clock + 30
+      return EF.obs(EF.merge({ now = h.clock, mono = h.clock - T0, tick_no = #h.builds, esim = EF.esim(EF.S),
+        reg = "none", has_ip = false, has_ip4 = false, has_ip6 = false }, o.over and o.over(h) or nil))
+    end })
+end
+
 -- The logged events of one kind, in order.
 function D.kinds(h, kind)
   local out = {}

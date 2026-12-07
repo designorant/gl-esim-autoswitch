@@ -323,8 +323,9 @@ profiles are Normal Profiles. It is not managed unless you add it to the config.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
   and its directory are both synced to flash; otherwise no enable is sent. The
-  attempt is saved as prepared; after the last settings check a second flash
-  save marks it as being sent, and only then goes the enable. A prepared attempt
+  attempt is saved as prepared; after a settings check a second flash save
+  marks it as being sent, the daemon reads the settings once more, and only
+  then goes the enable. A prepared attempt
   found at start-up was never sent: the daemon undoes it and logs
   `seed_unsent`. An interrupted recovery counts as used: an attempt saved as
   being sent never runs again without a rearm, even if a power cut hit before
@@ -442,6 +443,8 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - An ordinary switch costs one flash save, so a power cut after its enable but
   before the next save looks like a switch never sent: the restart undoes it
   and, if the card did move, adopts the new profile.
+- A power cut between a Seed Profile recovery's second flash save and the undo
+  of a last-moment veto spends the attempt; Rearm gives it back.
 - Seed Profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
   check that the card is idle at the moment of the switch: the eSIM service's
   enable names only the target, so a profile download that starts between the

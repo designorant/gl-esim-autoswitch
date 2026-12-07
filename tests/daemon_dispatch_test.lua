@@ -5,8 +5,6 @@ local D = require("daemon_fixtures")
 local EF = require("engine_fixtures")
 local A, B, C, S, T0 = EF.A, EF.B, EF.C, EF.S, EF.T0
 
-local SEED_MAIN = { enabled = "1", leave_seed = "1", outage_minutes = "1" }
-
 local function run(h, n, c)
   c = c or h.d.start()
   for _ = 1, n do
@@ -32,17 +30,7 @@ local function index_of(list, value)
   return nil
 end
 
--- Every tick 30 s later, on the seed with no bearer.
-local function seed_harness(o)
-  o = o or {}
-  return D.harness({ raw = o.raw or D.raw(SEED_MAIN), state = o.state or EF.state({ active_iccid = S }),
-    states = o.states, fail = o.fail, on_save = o.on_save, trace_loads = o.trace_loads,
-    build = function(h)
-      h.clock = h.clock + 30
-      return EF.obs({ now = h.clock, mono = h.clock - T0, tick_no = #h.builds, esim = EF.esim(S), reg = "none",
-        has_ip = false, has_ip4 = false, has_ip6 = false })
-    end })
-end
+local seed_harness = D.seed_harness
 
 -- A copy of a saved state as a restart loads it.
 local function reloaded(st, at)
@@ -121,12 +109,14 @@ return {
     t.eq(#D.kinds(h, "switch_start"), 0)
   end,
 
-  ["seed: I/O order: final settings read, dispatching flash save, enable, then the logs"] = function(t)
-    local h = seed_harness({ trace_loads = true })
-    run(h, 4)
-    local i = index_of(h.calls, "enable:" .. A)
-    t.eq({ h.calls[i - 2], h.calls[i - 1], h.calls[i + 1] }, { "load", "save:" .. D.FLASH, "log:switch_start" })
-  end,
+  ["seed: I/O order: settings read, dispatching flash save, settings read again, enable, then the logs"] =
+    function(t)
+      local h = seed_harness({ trace_loads = true })
+      run(h, 4)
+      local i = index_of(h.calls, "enable:" .. A)
+      t.eq({ h.calls[i - 3], h.calls[i - 2], h.calls[i - 1], h.calls[i + 1] },
+        { "load", "save:" .. D.FLASH, "load", "log:switch_start" }, "the settings read immediately precedes the enable")
+    end,
 
   ["ordinary: enabled=0 landing during the switch save: no enable, cancelled as off"] = function(t)
     local h = D.harness({ state = D.full_state(), on_save = function(hh, path, st)

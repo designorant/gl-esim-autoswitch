@@ -449,7 +449,7 @@ module.exports = (function () {
     ".esa-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'ord name on' 'ord state state' " +
       "'ord use use' 'ord reset act' 'ord sig act';gap:10px 12px;padding:16px 0}",
     ".esa-table td{display:block;padding:0;width:auto;min-width:0}",
-    ".esa-c-ord{grid-area:ord}", ".esa-c-ord>div,.esa-move{flex-direction:column;align-items:center}",
+    ".esa-c-ord{grid-area:ord}", ".esa-c-ord>div{flex-direction:column;align-items:center}",
     ".esa-c-name{grid-area:name;align-self:center}", ".esa-c-state{grid-area:state}", ".esa-c-use{grid-area:use}",
     ".esa-c-reset{grid-area:reset}", ".esa-c-sig{grid-area:sig}", ".esa-c-on{grid-area:on}",
     ".esa-c-act{grid-area:act;align-self:center}",
@@ -462,8 +462,9 @@ module.exports = (function () {
     W + ".esa-tips>*{margin-bottom:10px}",
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
-    W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:24px 30px}",
-    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 320px;min-width:0}",
+    W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:4px 0}",
+    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 240px;min-width:0}",
+    W + ".esa-head-switch .gl-switch{flex:none}",
     W + ".esa-head-now{flex:0 1 auto;min-width:200px}",
     W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
@@ -474,22 +475,28 @@ module.exports = (function () {
     W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
     W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
     // The profiles table (hand-made in the stock table look: gl-table is ElTable, whose fixed columns cannot stack).
-    W + ".esa-table-wrap{padding:4px 20px 6px;container-type:inline-size;container-name:esa-profiles}",
-    W + ".esa-table{width:100%;border-collapse:collapse;border-spacing:0}",
+    // No gutter of our own: gl-card's container pads 20 px, and the first and last cells drop their side padding, so the
+    // table lines up with the card header's title and button (the stock eSIM page pads its cells 15px 10px the same way).
+    W + ".esa-table-wrap{container-type:inline-size;container-name:esa-profiles}",
+    W + ".esa-table{width:100%;border-collapse:collapse;border-spacing:0;table-layout:auto}",
     W + ".esa-table th{padding:10px;text-align:left;font-weight:400;font-size:13px;color:var(--text-weak);" +
       "border-bottom:1px solid var(--divider);white-space:nowrap}",
     W + ".esa-table td{padding:15px 10px;text-align:left;vertical-align:middle;color:var(--text-regular);font-size:14px}",
+    W + ".esa-table tr>:first-child{padding-left:0}" + W + ".esa-table tr>:last-child{padding-right:0}",
     W + ".esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-row:last-child{border-bottom:0}",
     W + ".esa-row.is-changed>td:first-child{box-shadow:inset 3px 0 0 var(--warning)}",
     W + ".esa-c-ord{width:46px;white-space:nowrap}",
     W + ".esa-c-ord>div{display:flex;align-items:center;gap:10px}",
-    W + ".esa-c-use{width:32%;min-width:190px}",
-    W + ".esa-c-reset{line-height:1.4}",
-    W + ".esa-c-on{width:70px}",
-    W + ".esa-c-act{width:48px}",
+    // Fixed widths for the short columns; Usage, the one auto column, takes the rest.
+    W + ".esa-c-name{width:150px}",
+    W + ".esa-c-state{width:110px}",
+    W + ".esa-c-reset{width:100px;line-height:1.4}",
+    W + ".esa-c-sig{width:110px}",
+    W + ".esa-c-on{width:56px}",
+    W + ".esa-c-act{width:40px}",
     W + ".esa-ph{display:none}",
-    W + ".esa-move{display:flex;gap:4px;flex:none}",
+    W + ".esa-move{display:flex;flex-direction:column;gap:4px;flex:none}",
     W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",
     W + ".esa-move-btn:hover,.esa-move-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
@@ -543,15 +550,15 @@ module.exports = (function () {
       }).join("");
     }).join(""),
     W + ".esa-sig-w,.esa-sig-s{display:block}",
-    W + ".esa-sig-s{font-size:12px;color:var(--text-weak)}",
+    W + ".esa-sig-s{font-size:12px;color:var(--text-weak);white-space:nowrap}",
     W + ".esa-sig.is-none{color:var(--text-weak)}",
-    W + ".esa-plain-list>li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 30px;" +
+    W + ".esa-plain-list>li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;" +
       "border-bottom:1px solid var(--divider);color:var(--text-regular);font-size:14px}",
     W + ".esa-plain-list>li:last-child{border-bottom:0}",
     W + ".esa-plain-list>li>div{min-width:0;overflow-wrap:anywhere}",
     W + ".esa-plain-list .gl-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-strong-sm{font-weight:700;color:var(--text-regular);font-size:15px}",
-    W + ".esa-log>li{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;padding:14px 30px;" +
+    W + ".esa-log>li{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;padding:14px 0;" +
       "border-bottom:1px solid var(--divider);font-size:14px;line-height:1.5;color:var(--text-regular);overflow-wrap:anywhere}",
     W + ".esa-log>li:last-child{border-bottom:0}",
     W + ".esa-log time{color:var(--text-weak)}",
@@ -570,13 +577,12 @@ module.exports = (function () {
     W + ".esa-btns .gl-btn{margin:0;min-width:124px;height:40px}",
     "@container esa-profiles (max-width:760px){" + STACK + "}",
     "@media screen and (max-width:768px){" + STACK +
-      W + ".esa-table-wrap{padding:0 15px}" +
-      W + ".esa-head{padding:20px 15px}" +
+
       W + ".esa-head-switch{flex:1 1 100%}" +
       W + ".esa-head-now{flex:1 1 100%;min-width:0;padding-top:12px;border-top:1px solid var(--divider)}" +
       W + ".esa-save{flex:1 1 100%;justify-content:flex-end}" +
-      W + ".esa-log>li{grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 15px}" +
-      W + ".esa-plain-list>li{padding:12px 15px;flex-wrap:wrap}" + "}",
+      W + ".esa-log>li{grid-template-columns:minmax(0,1fr);gap:2px;padding:12px 0}" +
+      W + ".esa-plain-list>li{padding:12px 0;flex-wrap:wrap}" + "}",
     "@media screen and (max-width:480px){" +
       W + ".esa-form>li{flex-direction:column;align-items:stretch;gap:6px}" +
       W + ".esa-form>li>div{width:100%;max-width:none}" +

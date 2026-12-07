@@ -504,6 +504,7 @@ module.exports = (function () {
     W + ".esa-c-on{width:56px}",
     W + ".esa-c-act{width:40px}",
     W + ".esa-ph{display:none}",
+    W + ".esa-order-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-move{display:flex;flex-direction:column;gap:4px;flex:none}",
     W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
       "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",

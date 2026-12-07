@@ -534,6 +534,88 @@ test("T1: a bar with a limit is a progressbar with values and spoken text; witho
   assert.match(text(find(tree, (n) => n.data.staticClass === "esa-bar")[3]), /0\.0 GB, no limit/);
 });
 
+// A focusable stand-in: records which element got focus.
+function fakeEl(name, log, over) { return Object.assign({ name, disabled: false, focus() { log.push(name); } }, over || {}); }
+
+test("T3: Tab and Shift+Tab wrap inside a dialog; elsewhere the browser moves focus", () => {
+  assert.strictEqual(H.trapIndex(3, 2, false), 0);
+  assert.strictEqual(H.trapIndex(3, 0, true), 2);
+  assert.strictEqual(H.trapIndex(3, 1, false), -1);
+  assert.strictEqual(H.trapIndex(3, -1, false), 0);
+  assert.strictEqual(H.trapIndex(3, -1, true), 2);
+  assert.strictEqual(H.trapIndex(0, -1, false), -1);
+  const log = [], els = ["a", "b", "c"].map((n) => fakeEl(n, log));
+  const v = ready();
+  v.$refs = { "esa-dlg-edit": { $el: { querySelector: () => ({ querySelectorAll: (q) => { assert.strictEqual(q, H.FOCUSABLE); return els; } }) } } };
+  global.document = { activeElement: els[2] };
+  let prevented = 0;
+  v.dialogKey({ key: "Tab", shiftKey: false, preventDefault: () => prevented++ }, "edit");
+  global.document = { activeElement: els[1] };
+  v.dialogKey({ key: "Tab", shiftKey: false, preventDefault: () => prevented++ }, "edit");
+  v.dialogKey({ key: "Escape", preventDefault: () => prevented++ }, "edit");
+  delete global.document;
+  assert.deepStrictEqual(log, ["a"]);
+  assert.strictEqual(prevented, 1);
+  const dlg = find(render(v), (n) => n.tag === "el-dialog");
+  assert.deepStrictEqual(dlg.map((n) => n.data.ref), ["esa-dlg-edit", "esa-dlg-usage", "esa-dlg-confirm"]);
+  assert.ok(dlg.every((n) => typeof n.data.nativeOn.keydown === "function"));
+});
+
+test("T3: opening focuses the first field; closing returns focus to the opener by ICCID, even after a reorder", () => {
+  const log = [], ticks = [];
+  const v = ready();
+  v.$nextTick = (fn) => ticks.push(fn);
+  const run = () => { while (ticks.length) ticks.shift()(); };
+  global.document = { getElementById: (id) => fakeEl("#" + id, log) };
+  v.openEdit(C);
+  v.onDialog(v.dialog, null);
+  run();
+  assert.deepStrictEqual(log, ["#esa-total"]);
+  v.move(C, -1);
+  const tree = render(v);
+  const edit = find(tree, (n) => n.tag === "gl-button" && n.data.attrs["aria-label"] === "Edit Spare")[0];
+  assert.strictEqual(edit.data.ref, H.rowRefs(C).edit);
+  assert.ok(!find(tree, (n) => n.data.attrs && n.data.attrs.id).some((n) => /\d{12,}/.test(n.data.attrs.id)));
+  v.$refs = { [H.rowRefs(C).edit]: { $el: fakeEl("edit C", log) }, [H.rowRefs(A).edit]: { $el: fakeEl("edit A", log) } };
+  const prev = v.dialog;
+  v.closeDialog();
+  v.onDialog(null, prev);
+  run();
+  assert.deepStrictEqual(log, ["#esa-total", "edit C"]);
+  v.openUsage(A);
+  v.onDialog(v.dialog, null);
+  run();
+  assert.strictEqual(log[2], "#esa-used-total");
+  v.$refs = { [H.rowRefs(A).usage]: { $el: fakeEl("usage A", log, { disabled: true }) }, "esa-h-profiles": fakeEl("heading", log) };
+  v.onDialog(null, v.dialog);
+  run();
+  assert.strictEqual(log[3], "heading");
+  delete global.document;
+  v.dialog = null;
+  v.openEdit(B);
+  v.form.next_reset = "2027-01-15";
+  v.applyEdit();
+  v.save();
+  assert.strictEqual(v.opener, "esa-save");
+});
+
+test("T3: help texts are tied to their fields; units are in the labels", () => {
+  const v = ready();
+  v.openEdit(A);
+  let tree = render(v);
+  const mcc = find(tree, (n) => n.tag === "gl-number-input")[0];
+  assert.strictEqual(mcc.data.attrs["aria-describedby"], "esa-mcc-hint");
+  assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-mcc-hint")), /3 digits/);
+  assert.match(text(find(tree, (n) => n.tag === "label" && n.data.attrs.for === "esa-total")), /\(GB\)/);
+  v.closeDialog();
+  v.openUsage(A);
+  tree = render(v);
+  for (const inp of find(tree, (n) => n.tag === "el-input")) {
+    assert.strictEqual(inp.data.attrs["aria-describedby"], "esa-usage-now esa-usage-note");
+    assert.match(text(find(tree, (n) => n.tag === "label" && n.data.attrs.for === inp.data.attrs.id)), /\(GB\)/);
+  }
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

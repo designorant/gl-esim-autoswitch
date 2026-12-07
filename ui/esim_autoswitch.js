@@ -301,7 +301,7 @@ module.exports = (function () {
     return {
       iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
       name: name, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
-      labels: H.rowLabels(name, i + 1, d.order.length),
+      labels: H.rowLabels(name, i + 1, d.order.length), refs: H.rowRefs(iccid),
       enabled: f.enabled, badge: H.badge(p, isNew),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
       roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
@@ -349,6 +349,33 @@ module.exports = (function () {
     (s.config_errors || []).forEach(function (e) { out.push({ state: "error", key: "config_error", values: { error: e } }); });
     if (s.card_known === false) out.push({ state: "info", key: "card_unknown" });
     if (s.adjust_pending) out.push({ state: "info", key: "adjust_pending" });
+    return out;
+  };
+
+  // Dialog focus. The stock el-dialog has role=dialog, aria-modal, its title as name and closes on Escape; it does not
+  // move, keep or return focus, so the page does. FIRST_FIELD: the field focused on open (none: the first control).
+  H.FIRST_FIELD = { edit: "esa-total", usage: "esa-used-total", confirm: null };
+  H.FOCUSABLE = "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])," +
+    "[tabindex]:not([tabindex='-1'])";
+
+  // Tab inside a dialog with n focusable controls, from index idx (-1: focus is outside them): the index to move to,
+  // or -1 to let the browser move as usual.
+  H.trapIndex = function (n, idx, shift) {
+    if (n < 1) return -1;
+    if (idx < 0) return shift ? n - 1 : 0;
+    if (!shift && idx === n - 1) return 0;
+    if (shift && idx === 0) return n - 1;
+    return -1;
+  };
+
+  // The refs (Vue only, never in the DOM) of the controls that open a row's dialogs; focus returns to them on close.
+  H.rowRefs = function (iccid) { return { edit: "esa-edit-" + iccid, usage: "esa-usage-" + iccid, actions: "esa-more-" + iccid }; };
+
+  // aria-describedby and aria-invalid of a field: its error text first (if any), then its help texts.
+  H.fieldAria = function (id, errKey, hintIds) {
+    var ids = (errKey ? [id + "-err"] : []).concat(hintIds || []);
+    var out = { "aria-invalid": errKey ? "true" : "false" };
+    if (ids.length) out["aria-describedby"] = ids.join(" ");
     return out;
   };
 
@@ -505,7 +532,7 @@ module.exports = (function () {
       hv.dirty ? h("span", { staticClass: "esa-unsaved", attrs: { role: "status" } }, t("unsaved")) : null,
       hv.dirty ? render.button(h, t("discard"), vm.discard, { disabled: vm.saving }) : null,
       render.button(h, t("save"), vm.save, { type: "primary", disabled: !hv.dirty || vm.saving || !vm.canSave,
-        loading: vm.saving })
+        loading: vm.saving }, { ref: "esa-save" })
     ]);
   };
 
@@ -556,7 +583,7 @@ module.exports = (function () {
   render.moreMenu = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving;
     return h("GlDropdown", { staticClass: "esa-more", attrs: { disabled: locked } }, [
-      h("button", { slot: "label", staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
+      h("button", { slot: "label", ref: rv.refs.actions, staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
         "aria-label": t(rv.labels.actions.key, rv.labels.actions.values) } },
         [h("span", { staticClass: "iconfont icon-action", attrs: { "aria-hidden": "true" } })]),
       h("GlDropdownItem", { attrs: { disabled: rv.position === 1 }, on: { click: function () { vm.move(rv.iccid, -1); } } },
@@ -588,9 +615,9 @@ module.exports = (function () {
         render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
           function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked, size: "small" }),
         render.button(h, t("edit"), function () { vm.openEdit(rv.iccid); }, { disabled: locked,
-          "aria-label": t(rv.labels.edit.key, rv.labels.edit.values) }),
+          "aria-label": t(rv.labels.edit.key, rv.labels.edit.values) }, { ref: rv.refs.edit }),
         render.button(h, t("set_usage"), function () { vm.openUsage(rv.iccid); }, { disabled: !rv.canSetUsage,
-          "aria-label": t(rv.labels.usage.key, rv.labels.usage.values) }),
+          "aria-label": t(rv.labels.usage.key, rv.labels.usage.values) }, { ref: rv.refs.usage }),
         render.moreMenu(h, vm, rv)
       ])
     ]);
@@ -631,9 +658,10 @@ module.exports = (function () {
   render.dialog = function (h, vm, kind, title, body, buttons) {
     var open = !!vm.dialog && vm.dialog.kind === kind;
     return h("el-dialog", {
-      staticClass: "esa-dialog-wrap",
+      staticClass: "esa-dialog-wrap", ref: "esa-dlg-" + kind,
       attrs: { title: title, visible: open, "close-on-click-modal": false, "show-close": false },
-      on: { "update:visible": function (v) { if (!v) vm.closeDialog(); } }
+      on: { "update:visible": function (v) { if (!v) vm.closeDialog(); } },
+      nativeOn: { keydown: function (ev) { vm.dialogKey(ev, kind); } }
     }, [h("div", { staticClass: "dialog-main" }, body), h("div", { slot: "footer", staticClass: "esa-btns" }, buttons)]);
   };
 
@@ -689,11 +717,11 @@ module.exports = (function () {
             on: { input: function (v) { vm.$set(f, "repeat", v); }, change: function (v) { vm.$set(f, "repeat", v); } } },
             REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); }))),
         render.formRow(h, vm, "esa-mcc", t("f_mcc"), "home_mcc",
-          h("gl-number-input", { attrs: { id: "esa-mcc", value: f.home_mcc, max: 999, outputType: "string",
-            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving },
+          h("gl-number-input", { attrs: Object.assign({ id: "esa-mcc", value: f.home_mcc, max: 999, outputType: "string",
+            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving }, H.fieldAria("esa-mcc", null, ["esa-mcc-hint"])),
             on: { input: function (v) { vm.$set(f, "home_mcc", v == null ? "" : String(v)); } } }))
       ])]),
-      h("p", { staticClass: "esa-note" }, t("mcc_hint")),
+      h("p", { staticClass: "esa-note", attrs: { id: "esa-mcc-hint" } }, t("mcc_hint")),
       h("p", { staticClass: "esa-note" }, t("name_hint")),
       render.formErrors(h, vm)
     ];
@@ -703,18 +731,23 @@ module.exports = (function () {
     ]);
   };
 
+  var USAGE_HINTS = ["esa-usage-now", "esa-usage-note"];
+
   render.usageDialog = function (h, vm) {
     var t = vm.tr, open = vm.dialog && vm.dialog.kind === "usage";
     var p = open ? vm.liveOf(vm.dialog.iccid) : null;
     var body = !open || !p ? [] : [
-      h("p", { staticClass: "esa-note" }, t("usage_now", { total: H.gb3(p.total_bytes), roaming: H.gb3(p.roaming_bytes) })),
+      h("p", { staticClass: "esa-note", attrs: { id: "esa-usage-now" } },
+        t("usage_now", { total: H.gb3(p.total_bytes), roaming: H.gb3(p.roaming_bytes) })),
       h("ul", { staticClass: "esa-form" }, [
         h("li", [h("label", { attrs: { for: "esa-used-total" } }, t("f_used_total")),
-          h("div", [render.input(h, vm, "esa-used-total", "total_gb", { inputmode: "decimal", placeholder: t("keep") })])]),
+          h("div", [render.input(h, vm, "esa-used-total", "total_gb", Object.assign({ inputmode: "decimal", placeholder: t("keep") },
+            H.fieldAria("esa-used-total", null, USAGE_HINTS)))])]),
         h("li", [h("label", { attrs: { for: "esa-used-roaming" } }, t("f_used_roaming")),
-          h("div", [render.input(h, vm, "esa-used-roaming", "roaming_gb", { inputmode: "decimal", placeholder: t("keep") })])])
+          h("div", [render.input(h, vm, "esa-used-roaming", "roaming_gb", Object.assign({ inputmode: "decimal",
+            placeholder: t("keep") }, H.fieldAria("esa-used-roaming", null, USAGE_HINTS)))])])
       ]),
-      h("p", { staticClass: "esa-note" }, t("usage_note")),
+      h("p", { staticClass: "esa-note", attrs: { id: "esa-usage-note" } }, t("usage_note")),
       render.formErrors(h, vm)
     ];
     return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
@@ -747,7 +780,10 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "" };
+        announce: "", opener: null };
+    },
+    watch: {
+      dialog: function (next, prev) { this.onDialog(next, prev); }
     },
     computed: {
       canEdit: function () { return H.usable(this.status) && !!this.draft; },
@@ -838,10 +874,47 @@ module.exports = (function () {
         this.draft.order = this.draft.order.concat([u.iccid]);
       },
       closeDialog: function () { this.dialog = null; this.formErrors = {}; },
+      // Focus: into a dialog when it opens, back to its opener (looked up by ref, so by ICCID) when it closes.
+      onDialog: function (next, prev) {
+        var vm = this;
+        if (next && (!prev || prev.kind !== next.kind)) vm.$nextTick(function () { vm.focusFirst(next.kind); });
+        else if (!next && prev) vm.$nextTick(function () { vm.focusOpener(); });
+      },
+      dialogBox: function (kind) {
+        var r = this.$refs["esa-dlg-" + kind], el = r && (r.$el || r);
+        return el && el.querySelector ? el.querySelector(".el-dialog") || el : null;
+      },
+      focusables: function (kind) {
+        var box = this.dialogBox(kind);
+        return box ? Array.prototype.slice.call(box.querySelectorAll(H.FOCUSABLE)) : [];
+      },
+      focusFirst: function (kind) {
+        var id = H.FIRST_FIELD[kind], el = id && typeof document !== "undefined" ? document.getElementById(id) : null;
+        el = el || this.focusables(kind)[0];
+        if (el) el.focus();
+      },
+      focusOpener: function () {
+        var refs = this.$refs || {}, keys = [this.opener, "esa-h-profiles"];
+        for (var i = 0; i < keys.length; i++) {
+          var r = keys[i] && refs[keys[i]], el = r && (r.$el || r);
+          if (el && el.focus && !el.disabled) { el.focus(); return; }
+        }
+      },
+      // Tab and Shift+Tab stay inside the open dialog.
+      dialogKey: function (ev, kind) {
+        if (ev.key !== "Tab") return;
+        var list = this.focusables(kind);
+        var next = H.trapIndex(list.length, list.indexOf(typeof document !== "undefined" ? document.activeElement : null),
+          ev.shiftKey);
+        if (next < 0) return;
+        ev.preventDefault();
+        list[next].focus();
+      },
       openEdit: function (iccid) {
         if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
         this.form = H.formFor(this.liveOf(iccid), this.draft.edits[iccid]);
         this.formErrors = {};
+        this.opener = H.rowRefs(iccid).edit;
         this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyEdit: function () {
@@ -860,6 +933,7 @@ module.exports = (function () {
         if (!this.liveOf(iccid) || (this.status && this.status.adjust_pending)) return;
         this.form = { total_gb: "", roaming_gb: "" };
         this.formErrors = {};
+        this.opener = H.rowRefs(iccid).usage;
         this.dialog = { kind: "usage", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyUsage: function () {
@@ -881,6 +955,7 @@ module.exports = (function () {
         if (this.saving || !this.canSave || !H.isDirty(this.draft)) return;
         var due = H.resetsNow(this.draft, this.status), vm = this;
         if (due.length) {
+          this.opener = "esa-save";
           this.dialog = { kind: "confirm", names: due.map(function (k) { return vm.nameOf(k); }) };
           return;
         }

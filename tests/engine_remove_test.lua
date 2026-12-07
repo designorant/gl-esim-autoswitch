@@ -31,6 +31,19 @@ return {
     t.eq(x.state.profiles[B].cooldown_until, nil, "the cooldown does not come back")
   end,
 
+  ["a pending switch to a removed target fails: no cooldown survives adding it again; its usage stays"] = function(t)
+    local sw = { from = A, to = B, started_at = T0, bytes = 0, roaming_bytes = 0 }
+    local x = F.sim(NO_B, F.state({ active_iccid = A, switch = sw,
+      profiles = { [B] = { total = 5 * F.GB, roaming = 0 } } }))
+    local actions = F.step(x, { card = A, obs = { enable_result = "fail" } })
+    t.eq(#F.events(actions, "switch_failed"), 1)
+    t.eq(x.state.profiles[B].cooldown_until, nil, "the failed switch's cooldown is dropped with B's config")
+    x.cfg = ALL
+    F.step(x, { card = A })
+    t.eq(x.state.profiles[B].cooldown_until, nil, "B added again has no cooldown")
+    t.eq(x.state.profiles[B].total, 5 * F.GB, "B's usage stays")
+  end,
+
   ["the active profile removed: unmanaged on the next tick, with the alert; its outage timer is dropped"] =
     function(t)
       local x = F.sim(ALL, F.state({ active_iccid = A }))

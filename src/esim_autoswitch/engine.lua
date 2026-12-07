@@ -198,18 +198,18 @@ function M.tick(cfg, prev, obs)
   local switching_at_start = s.switch ~= nil
   ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
-  -- Order: clock step, book bytes, outage timer, forget (profiles not in the config), switch progress (settles pending bytes), resets, adjust (so a
-  -- correction is final), signal, alerts, decide (never in a tick that began mid-switch, unless progress abandoned a
-  -- resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
+  -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
+  -- config), resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
+  -- mid-switch, unless progress abandoned a resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
   -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
   -- (seed.track) runs on every tick, after those alerts, and reads ctx.kind (card.kind of this tick's reading).
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
-  forget(ctx)
   if ctx.card and switching_at_start then
     switching.progress(ctx)
   end
+  forget(ctx) -- after progress: a failed switch to a removed target leaves no cooldown behind
   resets(ctx)
   adjust(ctx)
   signal(ctx)

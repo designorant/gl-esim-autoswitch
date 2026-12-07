@@ -1508,6 +1508,23 @@ test("G4: the switch is part of the draft and Save sends leave_seed; Discard put
   assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
 });
 
+test("K3 minutes: the help and the waiting line use seed.outage_minutes; 1 is singular; a missing value keeps the old wording", () => {
+  const help = (v) => text(find(render(v), (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help"));
+  const tail = " with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.";
+  assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: 15 } }))), "After 15 minutes" + tail);
+  assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: 1 } }))), "After 1 minute" + tail);
+  for (const bad of [undefined, null, "10", 0, NaN]) {
+    assert.strictEqual(help(readyWith(status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: bad } }))),
+      "After 10 minutes" + tail, "fallback for " + String(bad));
+  }
+  assert.match(headNow(readyWith(seedStatus({ outage_minutes: 15 }))), /Waiting for 15 minutes without a mobile connection before switching\./);
+  assert.match(headNow(readyWith(seedStatus({ outage_minutes: 1 }))), /Waiting for 1 minute without a mobile connection before switching\./);
+  assert.match(headNow(readyWith(seedStatus({}))), /Waiting for several minutes without a mobile connection before switching\./);
+  const spoken = ready();
+  spoken.accept(seedStatus({ outage_minutes: 15 }));
+  assert.match(spoken.announce, /Waiting for 15 minutes without a mobile connection before switching\./);
+});
+
 // ---- G5: the setup-profile tag ----
 
 test("G5: a configured setup profile and a setup profile on the card carry a 'Setup profile' tag; Add is named for it", () => {

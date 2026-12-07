@@ -464,8 +464,28 @@ module.exports = (function () {
       out.phase = "countdown";
       // switch_at comes only with a target, so a name or its last digits is there.
       out.lines.push({ key: c.key, values: { name: H.mask(sd.target_name) || "…" + (sd.target_iccid_tail || ""), n: c.n }, tone: "plain" });
-    } else out.lines.push({ key: "seed_waiting", tone: "plain" });
+    } else {
+      var m = H.outageMinutes(sd);
+      if (m === null) out.lines.push({ key: "seed_waiting", tone: "plain" });
+      else if (m === 1) out.lines.push({ key: "seed_waiting_one", values: { n: m }, tone: "plain" });
+      else out.lines.push({ key: "seed_waiting_n", values: { n: m }, tone: "plain" });
+    }
     return out;
+  };
+
+  // The minutes the service waits with no mobile connection before leaving the setup profile (seed.outage_minutes):
+  // a positive number, else null (the older wording is shown).
+  H.outageMinutes = function (sd) {
+    var m = sd ? sd.outage_minutes : null;
+    return typeof m === "number" && isFinite(m) && m > 0 ? m : null;
+  };
+
+  // The recovery switch's help line, as { key, values }.
+  H.leaveHelp = function (s) {
+    var m = H.outageMinutes(s.seed);
+    if (m === null) return { key: "leave_seed_help" };
+    if (m === 1) return { key: "leave_seed_help_one", values: { n: m } };
+    return { key: "leave_seed_help_n", values: { n: m } };
   };
 
   // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
@@ -485,7 +505,7 @@ module.exports = (function () {
       now = H.usingLine(nameOf(s.active_iccid), s.roaming, s.network_country);
     else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
     else now = { key: "now_none" };
-    return { enabled: d.enabled, leaveSeed: d.leaveSeed, now: now, seed: s.switch ? null : H.seedView(s, sinceS),
+    return { enabled: d.enabled, leaveSeed: d.leaveSeed, leaveHelp: H.leaveHelp(s), now: now, seed: s.switch ? null : H.seedView(s, sinceS),
       fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
   };
 
@@ -879,7 +899,7 @@ module.exports = (function () {
       render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
         { disabled: locked, ref: "esa-leave", describedby: "esa-leave-help" }),
       h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
-        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t("leave_seed_help"))])
+        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
     ]);
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true), h("div", { staticClass: "esa-head" }, [
       h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [

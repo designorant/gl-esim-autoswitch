@@ -1347,7 +1347,7 @@ test("G3 seed, waiting: no countdown before the timer runs", () => {
 
 test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt_id, shows the result, and is disabled while pending", async () => {
   let resolve;
-  const stuck = seedStatus({ recovery_used: true, attempt_id: 7 });
+  const stuck = seedStatus({ recovery_used: true, attempt_id: "1765087405.1" });
   const v = readyWith(stuck, { replies: { rearm_seed: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(stuck) } });
   const tree = render(v);
   const line = find(tree, (n) => n.data.staticClass === "esa-seed-line")[0];
@@ -1360,7 +1360,7 @@ test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt
   assert.strictEqual(find(render(v), (n) => n.tag === "gl-button" && text(n) === "Rearm")[0].data.attrs.disabled, true);
   btn.data.on.click();
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(v.calls[0], ["rearm_seed", { attempt_id: 7 }]);
+  assert.deepStrictEqual(v.calls[0], ["rearm_seed", { attempt_id: "1765087405.1" }]);
   assert.strictEqual(v.calls.filter((c) => c[0] === "rearm_seed").length, 1, "a second press while pending sends nothing");
   resolve({ ok: false, errors: ["a rearm request is already waiting; it is applied within one check"] });
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
@@ -1368,14 +1368,37 @@ test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt
   const alert = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not rearmed\./.test(text(n)));
   assert.strictEqual(alert.length, 1);
   assert.match(text(alert[0]), /already waiting/);
-  const ok = readyWith(seedStatus({ recovery_used: true }), { replies: { rearm_seed: () => Promise.resolve({ ok: true }),
+  const ok = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }),
     get_status: () => Promise.resolve(stuck) } });
-  await ok.rearm(undefined);
-  assert.deepStrictEqual(ok.calls[0], ["rearm_seed", {}], "no attempt_id: the key is left out, never null");
+  await ok.rearm("1765087405.1");
+  assert.deepStrictEqual(ok.calls[0], ["rearm_seed", { attempt_id: "1765087405.1" }]);
   assert.deepStrictEqual(ok.messages[0], ["success", "Rearmed. The service allows one more attempt within a minute."]);
   const failed = readyWith(stuck, { replies: { rearm_seed: () => Promise.reject(new Error("net")), get_status: () => Promise.resolve(stuck) } });
-  await failed.rearm(7);
+  await failed.rearm("1765087405.1");
   assert.strictEqual(failed.rearming, false);
+});
+
+test("K1 rearm: attempt_id goes through as the status's own string; a missing or non-string id disables Rearm with a hint and sends nothing", async () => {
+  const rearmBtn = (v) => find(render(v), (n) => n.tag === "gl-button" && text(n) === "Rearm")[0];
+  const good = readyWith(seedStatus({ recovery_used: true, attempt_id: "1800000000.1" }));
+  assert.ok(!rearmBtn(good).data.attrs.disabled);
+  assert.doesNotMatch(headNow(good), /Reload to try again\./);
+  rearmBtn(good).data.on.click();
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(good.calls[0], ["rearm_seed", { attempt_id: "1800000000.1" }]);
+  assert.strictEqual(typeof good.calls[0][1].attempt_id, "string");
+  for (const bad of [{}, { attempt_id: 7 }, { attempt_id: "" }, { attempt_id: null }]) {
+    const v = readyWith(seedStatus(Object.assign({ recovery_used: true }, bad)));
+    const btn = rearmBtn(v);
+    assert.strictEqual(btn.data.attrs.disabled, true, JSON.stringify(bad));
+    assert.match(headNow(v), /Reload to try again\./);
+    const hint = find(render(v), (n) => n.data.attrs && n.data.attrs.id === btn.data.attrs["aria-describedby"]);
+    assert.match(text(hint), /Reload to try again\./, "the button is described by the hint");
+    btn.data.on.click();
+    await v.rearm(bad.attempt_id);
+    assert.strictEqual(v.calls.filter((c) => c[0] === "rearm_seed").length, 0, "no request: " + JSON.stringify(bad));
+    assert.strictEqual(v.rearming, false);
+  }
 });
 
 test("G3 unmanaged and unknown: plain lines, no profile claims", () => {

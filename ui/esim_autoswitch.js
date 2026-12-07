@@ -445,6 +445,10 @@ module.exports = (function () {
     return { key: "seed_countdown", n: Math.round(left / 60) };
   };
 
+  // The latch id rearm_seed needs, exactly as get_status gave it: a non-empty string, else null (the service refuses a
+  // number and a missing id, so Rearm waits for the next status).
+  H.attemptId = function (v) { return typeof v === "string" && v !== "" ? v : null; };
+
   // The setup-profile part of the header while the card is on its setup profile (active_kind "seed"), or null.
   // phase: off (leave_seed or switching is off: the daemon acts only with both, seed.lua), stuck (the one attempt is used; Rearm), countdown (switch_at present) or waiting.
   // lines: { key, values, tone } under the main line; rearm: the attempt to rearm (stuck only).
@@ -457,7 +461,7 @@ module.exports = (function () {
     } else if (sd.recovery_used === true) {
       out.phase = "stuck";
       out.lines.push({ key: "seed_stuck", tone: "warning" });
-      out.rearm = { attemptId: sd.attempt_id };
+      out.rearm = { attemptId: H.attemptId(sd.attempt_id) };
     } else if (sd.switch_at != null) {
       var c = H.countdown(s, sinceS);
       out.phase = "countdown";
@@ -902,8 +906,12 @@ module.exports = (function () {
     var t = vm.tr, out = sv.lines.map(function (l) {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
-    if (sv.rearm) out.push(h("div", { staticClass: "esa-rearm" }, [render.button(h, t("rearm"), function () { vm.rearm(sv.rearm.attemptId); },
-      { disabled: vm.rearming || vm.saving, loading: vm.rearming }, { ref: "esa-rearm" })]));
+    if (sv.rearm) {
+      var id = sv.rearm.attemptId, attrs = { disabled: id === null || vm.rearming || vm.saving, loading: vm.rearming };
+      if (id === null) attrs["aria-describedby"] = "esa-rearm-hint";
+      out.push(h("div", { staticClass: "esa-rearm" }, [render.button(h, t("rearm"), function () { vm.rearm(id); }, attrs, { ref: "esa-rearm" })]));
+      if (id === null) out.push(h("p", { staticClass: "esa-seed-hint", attrs: { id: "esa-rearm-hint" } }, t("rearm_unavailable")));
+    }
     out.push(render.refused(h, vm, "rearm"));
     out.push(h("p", { staticClass: "esa-seed-hint" }, t("seed_hint")));
     return out;
@@ -1622,14 +1630,13 @@ module.exports = (function () {
         });
       },
       // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;
-      // the attempt the owner saw goes with it (never null: the stock validator refuses null).
+      // the attempt the owner saw goes with it, a string exactly as get_status gave it. Without one nothing is sent.
       rearm: function (attemptId) {
         var vm = this;
-        if (vm.rearming) return;
+        if (vm.rearming || H.attemptId(attemptId) === null) return;
         vm.rearming = true;
         vm.refused = null;
-        var params = attemptId != null ? { attempt_id: attemptId } : {};
-        return Promise.resolve().then(function () { return vm.rpc("rearm_seed", params); })
+        return Promise.resolve().then(function () { return vm.rpc("rearm_seed", { attempt_id: attemptId }); })
           .then(function (r) { vm.report(r, "rearmed", "rearm"); }, function () { vm.report(null, "rearmed", "rearm"); })
           .then(function () { vm.rearming = false; return vm.fetch(); });
       },

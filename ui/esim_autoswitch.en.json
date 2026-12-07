@@ -27,6 +27,7 @@
         "seed_stuck": "The card went back to its setup profile after a recovery attempt. Automatic recovery is stopped.",
         "seed_hint": "To switch now, enable a profile in eSIM Management.",
         "rearm": "Rearm",
+        "rearm_unavailable": "Reload to try again.",
         "rearmed": "Rearmed. The service allows one more attempt within a minute.",
         "not_rearmed": "Not rearmed.",
         "now_switching": "Switching to {to}…",

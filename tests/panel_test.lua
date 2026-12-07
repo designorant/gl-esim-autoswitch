@@ -56,7 +56,7 @@ return {
     t.eq(a.signal, { rat = "LTE", rsrp = -100, at = C.T0 - 5 })
     t.eq(b.cooldown_until, C.T0 + 600)
     t.eq(b.total_limit_bytes, nil)
-    t.eq(b.name, F.B)
+    t.eq({ b.name, b.config_name }, { "Beta's; x", nil }, "the card's name; the config has none")
     t.eq(st.alerts.fuse, true)
     t.eq(st.alerts.exhausted, false)
     t.eq(st.today, "2027-01-15")
@@ -64,6 +64,17 @@ return {
     t.eq(st.now, C.T0)
     t.eq(#st.events, 1)
     t.eq(st.events[1].kind, "switch_done")
+  end,
+
+  ["get_status: the card's current name wins over the config name; the config name is the fallback"] = function(t)
+    local list = { { iccid = F.A, class = 2, name = "Renamed", active = true }, { iccid = F.B, class = 2, name = "" } }
+    local st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = list, card_at = C.T0 }) }))
+    t.eq({ st.profiles[1].name, st.profiles[1].config_name }, { "Renamed", "Alpha" })
+    t.eq(st.profiles[2].name, "..." .. F.B:sub(-4), "no card name, no config name")
+    st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = list, card_at = C.T0 - 600 }) }))
+    t.eq(st.profiles[1].name, "Alpha", "a stale list is unknown: the config name")
+    st = panel.get_status(P.router({ [C.LIVE] = C.state() }))
+    t.eq(st.profiles[1].name, "Alpha", "no list: the config name")
   end,
 
   ["get_status: the effective reset date comes from the state once the daemon took the config date over"] = function(t)

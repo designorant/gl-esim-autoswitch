@@ -46,7 +46,8 @@ local function profile_row(p, e, s, list, now)
     on_card = card.find(list, p.iccid) ~= nil
   end
   return {
-    iccid = p.iccid, name = p.name, enabled = p.enabled, on_card = on_card, active = s.active_iccid == p.iccid,
+    iccid = p.iccid, name = card.name(p.iccid, p, list), config_name = p.name ~= p.iccid and p.name or nil,
+    enabled = p.enabled, on_card = on_card, active = s.active_iccid == p.iccid,
     total_bytes = bytes(e.total), total_limit_bytes = p.total_bytes,
     roaming_bytes = bytes(e.roaming), roaming_limit_bytes = p.roaming_bytes,
     next_reset = view.next_reset(p, e), config_next_reset = p.next_reset, ["repeat"] = p.repeat_rule,

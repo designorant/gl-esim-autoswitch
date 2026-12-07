@@ -49,7 +49,7 @@ function M.next_reset(p, e)
   return p.next_reset
 end
 
-local function row(p, e, state, now)
+local function row(p, e, state, now, name)
   local flags = {}
   if state.active_iccid == p.iccid then
     flags[#flags + 1] = "active"
@@ -61,15 +61,20 @@ local function row(p, e, state, now)
     flags[#flags + 1] = "disabled"
   end
   -- Masked before padding: a cut ICCID used as a name would be too short for the caller's mask.
-  return pad(M.mask(p.name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
+  return pad(M.mask(name), 16) .. "  " .. pad("..." .. p.iccid:sub(-4), 7) .. "  "
     .. pad(used_of(e.total, p.total_bytes), 20) .. "  " .. pad(used_of(e.roaming, p.roaming_bytes), 20) .. "  "
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
--- status(cfg, state, now, date, unreadable) -> lines. state may be nil (nothing saved yet). Callers mask the
--- lines. unreadable: the config file could not be read, so cfg is only the defaults and the running service may
--- differ from it: the switching line is left out.
-function M.status(cfg, state, now, date, unreadable)
+-- status(cfg, state, now, date, unreadable, name_of) -> lines. state may be nil (nothing saved yet). Callers mask
+-- the lines. unreadable: the config file could not be read, so cfg is only the defaults and the running service may
+-- differ from it: the switching line is left out. name_of(iccid) -> the name shown (card.namer); default: the
+-- config name.
+function M.status(cfg, state, now, date, unreadable, name_of)
+  name_of = name_of or function(iccid)
+    local p = util.find_profile(cfg, iccid)
+    return p and p.name or iccid
+  end
   local lines = {}
   local function add(s)
     lines[#lines + 1] = s
@@ -89,7 +94,7 @@ function M.status(cfg, state, now, date, unreadable)
   add(pad("Profile", 16) .. "  " .. pad("ICCID", 7) .. "  " .. pad("Used / limit GB", 20) .. "  "
     .. pad("Roaming / cap GB", 20) .. "  " .. pad("Next reset", 10) .. "  Flags")
   for _, p in ipairs(cfg.profiles or {}) do
-    add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now))
+    add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))
   end
   if type(state.active_iccid) == "string" and not util.find_profile(cfg, state.active_iccid) then
     add("Active profile " .. state.active_iccid .. " is not in the config.")
@@ -123,19 +128,24 @@ end
 
 -- The event fields that hold a byte count: printed as GB.
 local BYTES = { total = true, roaming = true }
+-- The event fields that hold an ICCID: printed as the profile's name when a name_of is given.
+local ICCIDS = { iccid = true, from = true, to = true }
 
 -- One event field as "key=value". Text (names, ICCIDs, messages) is masked; numbers are not, so a byte count
 -- stays readable (GB with two decimals) and a timestamp stays whole.
-local function field(k, v)
+local function field(k, v, name_of)
   if BYTES[k] and type(v) == "number" then
     return k .. "=" .. gb(v) .. " GB"
+  end
+  if ICCIDS[k] and name_of and type(v) == "string" then
+    return k .. "=" .. M.mask(name_of(v))
   end
   return M.mask(k) .. "=" .. (type(v) == "number" and value(v) or M.mask(value(v)))
 end
 
 -- One event as "YYYY-MM-DD HH:MM:SS  kind  key=value ...", keys sorted. Already masked: no run of 12 or more
--- digits in any text field.
-function M.event(e, date)
+-- digits in any text field. name_of (optional, card.namer) turns ICCID fields into profile names.
+function M.event(e, date, name_of)
   local keys = {}
   for k in pairs(e) do
     if k ~= "at" and k ~= "kind" then
@@ -145,7 +155,7 @@ function M.event(e, date)
   table.sort(keys)
   local parts = { when(date, e.at), M.mask(tostring(e.kind)) }
   for _, k in ipairs(keys) do
-    parts[#parts + 1] = field(k, e[k])
+    parts[#parts + 1] = field(k, e[k], name_of)
   end
   return table.concat(parts, "  ")
 end

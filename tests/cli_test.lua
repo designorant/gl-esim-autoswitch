@@ -24,6 +24,20 @@ return {
     no_full_iccid(t, out)
   end,
 
+  ["status and log show the card's current name; the config name only without a fresh card list"] = function(t)
+    local list = { { iccid = F.A, class = 2, name = "Renamed", active = true } }
+    local ev = '{"at":' .. T0 .. ',"kind":"switch_done","from":"' .. F.B .. '","to":"' .. F.A .. '","seconds":3}\n'
+    local p, out = router({ [LIVE] = state({ card = list, card_at = T0 - 30 }), [EVENTS] = ev })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.ok(find(out, "^Renamed") and not find(out, "^Alpha"), table.concat(out, "\n"))
+    t.eq(cli.main({ "log" }, p), 0)
+    t.ok(out[#out]:find("to=Renamed", 1, true), out[#out])
+    p, out = router({ [LIVE] = state({ card = list, card_at = T0 - 600 }) })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.ok(find(out, "^Alpha"), table.concat(out, "\n"))
+    no_full_iccid(t, out)
+  end,
+
   ["status falls back to the flash copy and never prints a full ICCID"] = function(t)
     local p, out = router({ [FLASH] = state({ active_iccid = F.D }) })
     t.eq(cli.main({ "status" }, p), 0)
@@ -75,8 +89,8 @@ return {
     local p, out = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     t.eq(cli.main({ "log", "2" }, p), 0)
     t.eq(out, {
-      "2027-01-15 08:00:24  switch_start  from=...0011  reason=total  to=...0022",
-      "2027-01-15 08:00:25  switch_start  from=...0011  reason=total  to=...0022",
+      "2027-01-15 08:00:24  switch_start  from=Alpha  reason=total  to=...0022",
+      "2027-01-15 08:00:25  switch_start  from=Alpha  reason=total  to=...0022",
     })
     local p2, out2 = router({ [EVENTS] = table.concat(lines, "\n") .. "\n" })
     cli.main({ "log" }, p2)

@@ -68,7 +68,7 @@ return {
       roaming = 2500000000 })
     local p, out = C.router({ [C.EVENTS] = line .. "\n" })
     t.eq(cli.main({ "log" }, p), 0)
-    t.eq(out, { "2027-01-15 08:00:00  adjust  iccid=...0011  id=fix1  roaming=2.50 GB  total=100.00 GB" })
+    t.eq(out, { "2027-01-15 08:00:00  adjust  iccid=Alpha  id=fix1  roaming=2.50 GB  total=100.00 GB" })
   end,
 
   ["log masks a 32-digit run in a name or a message, and keeps a long number"] = function(t)

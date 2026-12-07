@@ -114,7 +114,8 @@ function commands.status(p, a, args)
   local cfg, errors, unreadable = app.config(a)
   local paths = daemon.paths(cfg)
   local state = a.store.load({ paths.live, paths.flash })
-  masked(p, view.status(cfg, state, p.now(), p.date, unreadable))
+  local names = card.namer(cfg, card.known(a.store.load({ paths.live }), p.now(), cfg.tick_s))
+  masked(p, view.status(cfg, state and card.strip(state), p.now(), p.date, unreadable, names))
   for _, e in ipairs(errors) do
     p.print(view.mask("Config error: " .. e))
   end
@@ -145,12 +146,14 @@ function commands.log(p, a, args)
     n = tonumber(args[1])
   end
   local cfg = app.config(a)
-  local events = a.new_eventlog(daemon.paths(cfg).events).tail(n)
+  local paths = daemon.paths(cfg)
+  local names = card.namer(cfg, card.known(a.store.load({ paths.live }), p.now(), cfg.tick_s))
+  local events = a.new_eventlog(paths.events).tail(n)
   if #events == 0 then
     p.print("No events yet.")
   end
   for _, e in ipairs(events) do
-    p.print(view.event(e, p.date))
+    p.print(view.event(e, p.date, names))
   end
   return 0
 end

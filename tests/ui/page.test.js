@@ -151,7 +151,7 @@ test("P1: a failed get_status shows the error state with no editable control and
     Promise.resolve(status({ config_unreadable: true, enabled: undefined }))]) {
     const v = vm({ replies: { get_status: () => reply } });
     await v.fetch();
-    assert.strictEqual(v.draft, null);
+    assert.strictEqual(v.canEdit, false);
     const tree = render(v);
     const tags = find(tree, () => true).map((n) => n.tag);
     for (const t of ["gl-switch", "el-input", "el-select", "el-dialog", "GlDropdown"]) assert.ok(!tags.includes(t), t);
@@ -161,139 +161,15 @@ test("P1: a failed get_status shows the error state with no editable control and
   }
 });
 
-test("P1: a draft exists only from a good status; a bad reply later keeps the edits but locks Save", () => {
-  assert.strictEqual(H.makeDraft({ ok: false }), null);
-  assert.strictEqual(H.makeDraft(status({ config_unreadable: true })), null);
-  const v = ready();
-  v.move(B, -1);
-  v.accept({ ok: false, errors: ["x"] });
-  assert.strictEqual(v.canEdit, false);
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
-  v.accept(status());
-  assert.strictEqual(v.canSave, true);
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
-});
-
-test("P2: Save with no field edits sends only the order and ICCIDs", () => {
-  const v = ready();
-  v.move(C, -1);
-  assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] });
-});
-
-test("P2: an edit sends only the fields changed; rounded display values are never re-sent", () => {
-  const v = ready({ status: null });
-  v.accept(status({ profiles: status().profiles.map((p) => p.iccid === A ? Object.assign({}, p, { total_limit_bytes: 50000400000 }) : p) }));
-  v.openEdit(A);
-  assert.strictEqual(v.form.total_gb, "50");
-  v.form.roaming_gb = "25";
-  v.applyEdit();
-  assert.deepStrictEqual(H.toParams(v.draft).profiles[0], { iccid: A, roaming_gb: 25 });
-  v.openEdit(A);
-  v.form.roaming_gb = "30";
-  v.applyEdit();
-  assert.deepStrictEqual(H.toParams(v.draft).profiles[0], { iccid: A });
-  v.openEdit(C);
-  v.form.total_gb = "";
-  v.form.repeat = "monthly";
-  v.applyEdit();
-  assert.deepStrictEqual(H.toParams(v.draft).profiles[2], { iccid: C, total_gb: "", repeat: "monthly" });
-  v.setEnabled(C, true);
-  assert.strictEqual(H.toParams(v.draft).profiles[2].enabled, true);
-  assert.ok(!JSON.stringify(H.toParams(v.draft)).includes("null"));
-  assert.ok(!JSON.stringify(H.toParams(v.draft)).includes("name"));
-});
-
-test("P2: Add sends the new ICCID with enabled and never a name (names come from the card)", () => {
-  const v = ready({ status: null });
-  v.accept(status({ unconfigured: [{ iccid: D, name: "Gamma's (x)" }] }));
-  v.add({ iccid: D, name: "Gamma's (x)" });
-  assert.deepStrictEqual(H.toParams(v.draft).profiles[3], { iccid: D, enabled: true });
-  assert.match(text(render(v)), /New, not saved/);
-  assert.strictEqual(H.unmanaged(v.status, v.draft).length, 0);
-});
-
 test("P3: dialogs address rows by ICCID; a row that disappears closes its dialog with a message", () => {
   const v = ready();
   v.openEdit(C);
-  v.move(C, -1);
-  v.move(C, -1);
-  v.form.total_gb = "12";
-  v.applyEdit();
-  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "12" });
-  assert.deepStrictEqual(v.draft.edits[A], undefined);
+  assert.strictEqual(v.dialog.iccid, C);
+  v.closeDialog();
   v.openUsage(B);
   v.accept(status({ profiles: status().profiles.filter((p) => p.iccid !== B) }));
   assert.strictEqual(v.dialog, null);
   assert.deepStrictEqual(v.messages.map((m) => m[0]), ["warning"]);
-});
-
-test("P4: while saving, inputs, reorder and Save are locked; success saves exactly the payload sent", async () => {
-  let resolve;
-  const saved = status();
-  saved.profiles = [saved.profiles[0], saved.profiles[2], saved.profiles[1]];
-  const v = ready({ replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(saved) } });
-  v.openEdit(A);
-  v.form.total_gb = "60";
-  v.applyEdit();
-  v.move(C, -1);
-  const pending = v.save();
-  assert.strictEqual(v.saving, true);
-  const tree = render(v);
-  const save = find(tree, (n) => n.tag === "gl-button" && text(n) === "Save")[0];
-  assert.strictEqual(save.data.attrs.disabled, true);
-  assert.strictEqual(find(tree, (n) => n.data.staticClass === "esa-move-btn" && !n.data.attrs.disabled).length, 0);
-  assert.strictEqual(find(tree, (n) => n.data.ref === "esa-order")[0].data.attrs.disabled, true);
-  for (const dd of find(tree, (n) => n.tag === "GlDropdown")) assert.strictEqual(dd.data.attrs.disabled, true);
-  for (const sw of find(tree, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
-  v.move(A, 1);
-  v.openEdit(B);
-  v.toggleOrdering();
-  v.moveRow(B, "up");
-  assert.deepStrictEqual(v.draft.order, [A, C, B]);
-  assert.strictEqual(v.ordering, false);
-  assert.strictEqual(v.dialog, null);
-  v.poll();
-  assert.strictEqual(v.calls.filter((c) => c[0] === "get_status").length, 0);
-  await new Promise((r) => setImmediate(r));
-  resolve({ ok: true });
-  await pending;
-  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A, total_gb: 60 }, { iccid: C }, { iccid: B }] }]);
-  assert.strictEqual(v.saving, false);
-  assert.deepStrictEqual(v.draft.edits, {});
-  assert.deepStrictEqual(v.draft.baseOrder, [A, C, B]);
-  assert.strictEqual(H.isDirty(v.draft), false);
-});
-
-test("P4: afterSave keeps an edit made after the payload was built; a refusal keeps every edit", async () => {
-  const s = status();
-  const d = H.makeDraft(s);
-  d.edits[A] = { total_gb: "60" };
-  const sent = H.toParams(d);
-  d.edits[A] = { total_gb: "70" };
-  assert.deepStrictEqual(H.afterSave(d, sent).edits, { [A]: { total_gb: "70" } });
-  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["profile 1: x"] }),
-    get_status: () => Promise.resolve(status()) } });
-  v.setEnabled(C, true);
-  await v.save();
-  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
-  assert.deepStrictEqual(v.messages[0], ["error", "Not saved. profile 1: x"]);
-});
-
-test("P4: polling never overwrites unsaved edits; it follows the router when clean", () => {
-  const v = ready();
-  v.setEnabled(C, true);
-  v.accept(status({ enabled: false }));
-  // Flipped by the G1(a) ruling: the master switch was not edited, so the draft follows the router (was: stays true).
-  assert.strictEqual(v.draft.enabled, false);
-  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
-  assert.strictEqual(H.isDirty(v.draft), true);
-  const w = ready();
-  w.accept(status({ enabled: false, profiles: status().profiles.slice().reverse() }));
-  assert.strictEqual(w.draft.enabled, false);
-  assert.deepStrictEqual(w.draft.order, [C, B, A]);
-  const d = H.rebase(Object.assign(H.makeDraft(status()), { enabled: false }),
-    status({ profiles: status().profiles.concat([{ iccid: D, name: "x", enabled: true, state: "ready", total_bytes: 0, roaming_bytes: 0 }]) }));
-  assert.deepStrictEqual(d.order, [A, B, C, D]);
 });
 
 test("P5: Set usage starts empty, shows exact counts and sends only what was typed", async () => {
@@ -314,35 +190,30 @@ test("P5: Set usage starts empty, shows exact counts and sends only what was typ
   assert.deepStrictEqual(H.checkUsage({ total_gb: "1", roaming_gb: "2" }, {}), { roaming_gb: "err_roaming_used" });
 });
 
-test("P6: a reset date of today or earlier asks first, in a stock el-dialog; Cancel sends nothing", async () => {
+test("P6: a reset date of today or earlier asks first, in a stock el-dialog; Cancel returns to the Edit dialog and sends nothing", async () => {
   const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) } });
   v.openEdit(B);
   v.form.next_reset = "2027-01-15";
-  v.applyEdit();
-  v.save();
-  assert.deepStrictEqual(v.dialog, { kind: "confirm", names: ["Backup"] });
+  v.saveEdit();
+  assert.strictEqual(v.dialog.kind, "confirm");
+  assert.strictEqual(v.dialog.iccid, B, "row-gone still closes it");
   assert.strictEqual(v.calls.length, 0);
   const dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
   assert.match(text(dlg), /The reset date of Backup is today or earlier/);
   assert.ok(!/confirm\(/.test(SOURCE));
-  v.closeDialog();
+  find(dlg, (n) => n.tag === "gl-button" && text(n) === "Cancel")[0].data.on.click();
+  assert.strictEqual(v.dialog.kind, "edit");
+  assert.strictEqual(v.form.next_reset, "2027-01-15", "the form is kept");
+  v.saveEdit();
+  v.dismiss();
+  assert.strictEqual(v.dialog.kind, "edit", "Escape on the question is Cancel too");
   assert.strictEqual(v.calls.length, 0);
-  v.openEdit(B);
-  v.form.next_reset = "2027-01-16";
-  v.applyEdit();
-  assert.deepStrictEqual(H.resetsNow(v.draft, v.status), []);
-});
-
-test("P7: unsaved changes show beside Save, with Discard; Discard returns to the router's values", () => {
-  const v = ready();
-  assert.doesNotMatch(text(render(v)), /Unsaved changes/);
-  v.draft.enabled = false;
-  const s = text(find(render(v), (n) => n.data.staticClass === "esa-save"));
-  assert.match(s, /Unsaved changes/);
-  assert.match(s, /Discard/);
-  v.discard();
-  assert.strictEqual(v.draft.enabled, true);
-  assert.strictEqual(H.isDirty(v.draft), false);
+  v.saveEdit();
+  await v.confirmReset();
+  assert.deepStrictEqual(v.calls[0], ["set_config", { partial: true, profiles: [{ iccid: B, next_reset: "2027-01-15" }] }]);
+  assert.strictEqual(v.dialog, null);
+  const p = status().profiles[1];
+  assert.strictEqual(H.resetsNow(H.reqEdit(p, H.formFor(p), Object.assign(H.formFor(p), { next_reset: "2027-01-16" })), status()), false);
 });
 
 test("P8: loading and empty blocks have their own states", () => {
@@ -408,7 +279,7 @@ test("checkEdit refuses what the backend would refuse", () => {
 });
 
 test("rowView and headerView: words and numbers for any layout", () => {
-  const s = status(), d = H.makeDraft(s);
+  const s = status(), d = H.view(s);
   const r = H.rowView(B, 1, d, s);
   assert.deepStrictEqual([r.position, r.count, r.last4, r.name], [2, 3, "…0022", "Backup"]);
   assert.deepStrictEqual(r.badge, { key: "state_cooldown", values: { time: hm(1800001800) }, tone: "warning" });
@@ -424,7 +295,6 @@ test("rowView and headerView: words and numbers for any layout", () => {
   assert.strictEqual(H.rowView(C, 2, d, s).reset, null);
   d.edits[A] = { total_gb: "100" };
   assert.strictEqual(H.rowView(A, 0, d, s).total.limit, 100e9);
-  assert.strictEqual(H.rowView(A, 0, d, s).changed, true);
   assert.deepStrictEqual(H.headerView(s, d).now, { key: "now_using_roaming", values: { name: "Travel EU" } });
   assert.deepStrictEqual(H.headerView(status({ switch: { from: A, to: B, started_at: 1 } }), d).now,
     { key: "now_switching", values: { to: "Backup" } });
@@ -504,29 +374,25 @@ function nameOf(n, tree) {
 }
 function pageStates() {
   const clean = ready();
-  const dirty = ready();
-  dirty.move(B, -1);
   const edit = ready();
   edit.openEdit(A);
   const usage = ready();
   usage.openUsage(A);
   const confirm = ready();
-  confirm.dialog = { kind: "confirm", names: ["Backup"] };
-  const saving = ready({ saving: true });
+  confirm.openEdit(B);
+  confirm.form.next_reset = "2027-01-15";
+  confirm.saveEdit();
+  const saving = ready({ saving: true, pending: "use" });
   const ordering = ready();
-  ordering.toggleOrdering();
+  ordering.startOrder();
   const failed = vm({ loading: false });
   failed.accept({ ok: false, errors: ["x"] });
   const removing = ready();
   removing.openRemove(A);
-  const removed = ready();
-  removed.openRemove(B);
-  removed.confirmRemove();
-  // Q3: a recovery edit dropped when the card left the Seed Profile (the quiet line by Save).
-  const dropped = readyWith(seedStatus({ leave_seed: false }));
-  dropped.draft.leaveSeed = true;
-  dropped.accept(status());
-  return { clean, dirty, edit, usage, confirm, saving, ordering, failed, removing, removed, dropped };
+  const refused = ready();
+  refused.openEdit(A);
+  refused.report({ ok: false, errors: ["profile 1: total_gb must be a number from 0 to 1000000, or \"\" for none", "x"] }, "edit");
+  return { clean, edit, usage, confirm, saving, ordering, failed, removing, refused };
 }
 
 test("T2: every button, switch, field, menu item and dialog in every state has an accessible name", () => {
@@ -546,12 +412,12 @@ test("T2: row controls are named after their profile; the master switch after wh
     assert.ok(names.includes(want), want);
   }
   const v = ready();
-  v.toggleOrdering();
+  v.startOrder();
   const ord = render(v);
   const ordNames = controls(ord).map((n) => nameOf(n, ord));
-  for (const want of ["Move Travel EU up", "Move Travel EU down", "Move Spare down", "Done"]) assert.ok(ordNames.includes(want), want);
+  for (const want of ["Move Travel EU up", "Move Travel EU down", "Move Spare down", "Cancel", "Done"]) assert.ok(ordNames.includes(want), want);
   assert.deepStrictEqual(H.rowLabels("X", 2, 4).actions, { key: "actions_label", values: { name: "X" } });
-  assert.deepStrictEqual(H.rowView(B, 1, H.makeDraft(status()), status()).labels.up,
+  assert.deepStrictEqual(H.rowView(B, 1, H.view(status()), status()).labels.up,
     { key: "move_up_label", values: { name: "Backup" } });
 });
 
@@ -611,7 +477,7 @@ test("T3: opening focuses the first field; closing returns focus to the opener b
   v.onDialog(v.dialog, null);
   run();
   assert.deepStrictEqual(log, ["#esa-total"]);
-  v.move(C, -1);
+  v.accept(status({ profiles: [2, 0, 1].map((i) => status().profiles[i]) }));
   const tree = render(v);
   assert.ok(find(tree, (n) => (n.data.attrs || {}).role === "menuitem" && n.data.attrs["aria-label"] === "Edit Spare").length);
   const more = find(tree, (n) => n.tag === "button" && n.data.attrs["aria-label"] === "Actions for Spare")[0];
@@ -635,9 +501,9 @@ test("T3: opening focuses the first field; closing returns focus to the opener b
   v.dialog = null;
   v.openEdit(B);
   v.form.next_reset = "2027-01-15";
-  v.applyEdit();
-  v.save();
-  assert.strictEqual(v.opener, "esa-save");
+  v.saveEdit();
+  assert.strictEqual(v.dialog.kind, "confirm");
+  assert.strictEqual(v.opener, H.rowRefs(B).actions, "the question keeps the row's ⋯ trigger as the opener");
 });
 
 test("T3: help texts are tied to their fields; units are in the labels", () => {
@@ -661,7 +527,8 @@ test("T4: a field error is text under its field, tied by aria-describedby and ar
   v.openEdit(A);
   v.form.roaming_gb = "60";
   v.form.next_reset = "2027-02-30";
-  v.applyEdit();
+  v.saveEdit();
+  assert.strictEqual(v.calls.length, 0);
   const tree = render(v);
   const roam = find(tree, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-roaming")[0];
   assert.strictEqual(roam.data.attrs["aria-invalid"], "true");
@@ -683,31 +550,24 @@ test("T4: a field error is text under its field, tied by aria-describedby and ar
   assert.match(text(find(u, (n) => n.data.attrs && n.data.attrs.id === "esa-used-total-err")), /Type the used total/);
 });
 
-test("T4: a refused save or usage stays listed in a role=alert region until the next attempt, Discard or close", async () => {
-  assert.strictEqual(H.refusal({ ok: true }, "save"), null);
-  assert.deepStrictEqual(H.refusal({ ok: false, errors: ["a", "b"] }, "save"), { where: "save", errors: ["a", "b"] });
-  assert.deepStrictEqual(H.refusal(null, "usage"), { where: "usage", errors: [] });
-  let reply = { ok: false, errors: ["profile 1: x", "profile 2: y"] };
-  const v = ready({ replies: { set_config: () => Promise.resolve(reply), get_status: () => Promise.resolve(status()),
-    set_usage: () => Promise.resolve({ ok: false }) } });
-  v.setEnabled(C, true);
-  await v.save();
-  const alerts = () => find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert");
-  const lines = find(alerts(), (n) => n.tag === "gl-tips").map((n) => n.data.attrs.tips);
-  assert.ok(lines.includes("Not saved. profile 1: x") && lines.includes("Not saved. profile 2: y"));
-  v.discard();
-  assert.strictEqual(v.refused, null);
+test("T4: a refusal is said once by the stock message; a dialog keeps it on screen with no second live alert until the next attempt or close", async () => {
+  assert.strictEqual(H.refusal({ ok: true }, "use"), null);
+  assert.deepStrictEqual(H.refusal({ ok: false, errors: ["a", "b"] }, "use"), { where: "use", errors: ["a", "b"], fields: {} });
+  assert.deepStrictEqual(H.refusal(null, "usage"), { where: "usage", errors: [], fields: {} });
+  const above = "profile 2.roaming_gb: '30' is above total_gb '10': a roaming cap cannot be more than the total";
+  const date = "profile 1: the reset date is not a valid YYYY-MM-DD date", rep = "profile 1: repeat must be monthly, 30d or none";
+  assert.deepStrictEqual(H.refusal({ ok: false, errors: [above, date, rep, "the config could not be saved"] }, "edit"),
+    { where: "edit", errors: ["the config could not be saved"], fields: { roaming_gb: above, next_reset: date, repeat: rep } });
+  const v = ready({ replies: { set_usage: () => Promise.resolve({ ok: false, errors: ["used total must be a number from 0 to 1000000"] }) } });
   v.openUsage(A);
   v.form.total_gb = "3";
   await v.applyUsage();
   assert.ok(v.dialog);
-  assert.match(text(find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)), /Not saved\./);
+  const dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+  assert.match(text(dlg), /Not saved\. used total must be a number/);
+  assert.strictEqual(find(dlg, (n) => n.data.attrs && n.data.attrs.role === "alert").length, 0, "no second live alert");
+  assert.deepStrictEqual(v.messages, [["error", "Not saved. used total must be a number from 0 to 1000000"]]);
   v.closeDialog();
-  assert.strictEqual(v.refused, null);
-  reply = { ok: true };
-  v.setEnabled(C, true);
-  v.refused = { where: "save", errors: ["old"] };
-  await v.save();
   assert.strictEqual(v.refused, null);
 });
 
@@ -740,7 +600,7 @@ test("T5: one polite live region; the once-a-second counter is outside every liv
   }
 });
 
-test("T5: announcements for stale and back, a switch, a drag, Discard and Save; none on first load", async () => {
+test("T5: announcements for stale and back, a switch and a move; none on first load; a switch that applies is not announced", async () => {
   assert.strictEqual(H.announcement(null, H.watchState(status(), 0, false)), null);
   const ok = H.watchState(status(), 0, false);
   assert.deepStrictEqual(ok, { active: A, name: "Travel EU", fresh: "ok", stale: false });
@@ -766,19 +626,16 @@ test("T5: announcements for stale and back, a switch, a drag, Discard and Save; 
   assert.match(v.announce, /did not answer/);
   v.accept(status({ active_iccid: B }));
   assert.strictEqual(v.announce, "Updating again.");
+  v.startOrder();
   v.moveRow(A, "down");
   v.moveRow(A, "down");
   assert.strictEqual(v.announce, "Travel EU moved to position 3 of 3.");
-  v.discard();
-  assert.strictEqual(v.announce, "Changes discarded.");
-  v.discard();
-  assert.strictEqual(v.announce.trim(), "Changes discarded.");
-  assert.notStrictEqual(v.announce, "Changes discarded.");
-  v.setEnabled(C, true);
+  v.cancelOrder();
   const before = v.announce;
-  await v.save();
-  assert.strictEqual(v.announce, before, "Saved is spoken by the stock role=alert message only");
-  assert.deepStrictEqual(v.messages[v.messages.length - 1], ["success", "Saved. The router uses the new settings within a minute."]);
+  await v.setEnabled(C, true);
+  assert.strictEqual(v.calls[0][0], "set_config");
+  assert.strictEqual(v.announce, before, "the switch's own state is the feedback");
+  assert.deepStrictEqual(v.messages, [], "no Saved message for a switch");
 });
 
 test("T6: the stock GlDropdown is keyboard operable from outside: named trigger, menu roles, arrows, Escape, focus return", () => {
@@ -888,7 +745,7 @@ test("reorder: pure moves and ends; the focus helper keeps the pressed button or
   assert.strictEqual(H.focusAfterMove(2, 3, "down"), "down");
 });
 
-test("reorder mode: Change order shows move buttons first in each row, hides the menu, locks Use; Done keeps the order unsaved", () => {
+test("reorder mode: Change order shows move buttons first in each row, hides the menu, takes Use out; Cancel and Done in the header", () => {
   const v = ready();
   let tree = render(v);
   const btn = () => find(render(v), (n) => n.data.ref === "esa-order")[0];
@@ -897,8 +754,10 @@ test("reorder mode: Change order shows move buttons first in each row, hides the
   assert.strictEqual(find(tree, (n) => n.data.staticClass === "esa-move-btn").length, 0);
   assert.ok(!/drag|Drag/.test(JSON.stringify(EN)) && !/GlDraggableSort|esa-handle/.test(SOURCE));
   btn().data.on.click();
-  assert.strictEqual(text(btn()), "Done");
   tree = render(v);
+  const hdr = find(tree, (n) => n.data.staticClass === "esa-order-btns")[0];
+  assert.strictEqual(hdr.data.slot, "header");
+  assert.deepStrictEqual(find(hdr, (n) => n.tag === "gl-button").map(text), ["Cancel", "Done"]);
   const rows = find(tree, (n) => n.data.staticClass === "esa-row");
   const first = find(rows[0], (n) => n.data.staticClass === "esa-c-ord")[0].children[0].children[0];
   assert.strictEqual(first.data.staticClass, "esa-move");
@@ -907,30 +766,23 @@ test("reorder mode: Change order shows move buttons first in each row, hides the
     [["Move Travel EU up", true], ["Move Travel EU down", false], ["Move Backup up", false], ["Move Backup down", false],
       ["Move Spare up", false], ["Move Spare down", true]]);
   assert.strictEqual(find(tree, (n) => n.tag === "GlDropdown").length, 0);
-  for (const sw of find(rows, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
+  for (const sw of find(rows, (n) => n.tag === "gl-switch")) assert.deepStrictEqual([sw.data.attrs.disabled, sw.data.attrs.tabindex], [true, -1]);
   const log = [];
   v.$refs = { [H.rowRefs(A).up]: fakeEl("A up", log), [H.rowRefs(A).down]: fakeEl("A down", log),
     [H.rowRefs(C).up]: fakeEl("C up", log), [H.rowRefs(C).down]: fakeEl("C down", log) };
   moves[1].data.on.click();
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  assert.deepStrictEqual(v.work, [B, A, C]);
   assert.strictEqual(v.announce, "Travel EU moved to position 2 of 3.");
   assert.deepStrictEqual(log, ["A down"]);
   v.moveRow(A, "down");
-  assert.deepStrictEqual(v.draft.order, [B, C, A]);
+  assert.deepStrictEqual(v.work, [B, C, A]);
   assert.deepStrictEqual(log, ["A down", "A up"]);
   v.moveRow(C, "up");
   v.moveRow(C, "up");
-  assert.deepStrictEqual(v.draft.order, [C, B, A]);
+  assert.deepStrictEqual(v.work, [C, B, A]);
   assert.deepStrictEqual(log.slice(2), ["C down", "C down"]);
   assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-sr")), /Spare moved to position 1 of 3/);
-  btn().data.on.click();
-  assert.strictEqual(v.ordering, false);
-  assert.strictEqual(H.isDirty(v.draft), true);
-  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-save")), /Unsaved changes/);
-  v.toggleOrdering();
-  v.discard();
-  assert.strictEqual(v.ordering, false);
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  assert.deepStrictEqual(v.calls, [], "moves stay local to the mode");
 });
 
 test("L4: narrow widths stack each row from a container query and the panel's 768 px breakpoint; header kept for readers", () => {
@@ -950,33 +802,6 @@ test("L4: narrow widths stack each row from a container query and the panel's 76
   assert.match(css, /\.esa-more-btn\{[^}]*border:0;/);
   assert.match(css, /\.esa-more-btn:focus-visible\{outline:2px solid/);
   assert.match(css, /\.esa-table-wrap\{container-type:inline-size;container-name:esa-profiles\}/);
-});
-
-test("L5: after Save or Discard, focus moves to a control still there, unless it already moved elsewhere", async () => {
-  assert.strictEqual(H.focusAfterSave(true), "esa-master");
-  assert.strictEqual(H.focusAfterSave(false), "esa-save");
-  const log = [];
-  let reply = { ok: true };
-  const v = ready({ replies: { set_config: () => Promise.resolve(reply), get_status: () => Promise.resolve(status()) } });
-  const master = fakeEl("master", log), save = fakeEl("save", log, { contains: (x) => x === save });
-  v.$refs = { "esa-master": { $el: master }, "esa-save": { $el: save } };
-  assert.strictEqual(find(render(v), (n) => n.tag === "gl-switch")[0].data.ref, "esa-master");
-  const body = {};
-  global.document = { activeElement: body, body };
-  v.setEnabled(C, true);
-  await v.save();
-  assert.deepStrictEqual(log, ["master"]);
-  reply = { ok: false, errors: ["x"] };
-  v.setEnabled(C, true);
-  await v.save();
-  assert.deepStrictEqual(log, ["master", "save"]);
-  v.discard();
-  assert.deepStrictEqual(log, ["master", "save", "master"]);
-  global.document = { activeElement: { name: "elsewhere", isConnected: true }, body };
-  v.setEnabled(C, true);
-  v.discard();
-  delete global.document;
-  assert.strictEqual(log.length, 3);
 });
 
 test("L1: Change order shows only with two or more rows; each state is a dot and a word; signal bars light by level", () => {
@@ -1038,23 +863,9 @@ test("P1 home: the Edit dialog shows the home network read-only and no save payl
     assert.strictEqual(Object.prototype.hasOwnProperty.call(v.form, "home_mcc"), false);
     v.form.total_gb = "75";
     v.form.home_mcc = "310"; // even a stray form value is never sent
-    v.applyEdit();
-    v.setEnabled(A, false);
-    const row = H.toParams(v.draft).profiles.find((r) => r.iccid === A);
-    assert.deepStrictEqual(row, { iccid: A, total_gb: 75, enabled: false }, JSON.stringify(c.over));
+    assert.deepStrictEqual(H.reqEdit(s.profiles[0], v.dialog.opened, v.form), { partial: true, profiles: [{ iccid: A, total_gb: 75 }] },
+      JSON.stringify(c.over));
   }
-  // An added card profile has no status row: not known yet, and its payload has no home_mcc either.
-  const v = ready();
-  v.add({ iccid: D, name: "New plan" });
-  v.openEdit(D);
-  assert.match(text(render(v)), /Home network: not known yet/);
-  v.form.total_gb = "5";
-  v.applyEdit();
-  assert.deepStrictEqual(H.toParams(v.draft).profiles.find((r) => r.iccid === D), { iccid: D, enabled: true, total_gb: 5 });
-  // toParams sends only the page's own fields, whatever a draft holds.
-  const d = H.makeDraft(status());
-  d.edits[A] = { home_mcc: "234", total_gb: "1" };
-  assert.deepStrictEqual(H.toParams(d).profiles[0], { iccid: A, total_gb: 1 });
   assert.deepStrictEqual(H.homeView(undefined), { known: false, name: null, mcc: "", note: "home_note_unknown" });
 });
 
@@ -1205,137 +1016,6 @@ test("P4 keyboard: the last-signal tooltip stays in the Tab order (el-tooltip ge
 function withProfile(iccid, over) {
   return status({ profiles: status().profiles.map((p) => p.iccid === iccid ? Object.assign({}, p, over) : p) });
 }
-
-test("G1a: an order change after switching was turned off elsewhere does not turn it back on", async () => {
-  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status({ enabled: false })) } });
-  v.move(C, -1);
-  v.accept(status({ enabled: false }));
-  assert.strictEqual(v.draft.enabled, false);
-  assert.strictEqual(H.isDirty(v.draft), true);
-  await v.save();
-  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] }]);
-});
-
-test("K2 set_config: enabled goes only when the owner changed the master switch; leave_seed only when they changed that one", async () => {
-  const seed = { leave_seed: false, recovery_used: false };
-  // Order only (and a profile edit): neither setting is sent.
-  const v = readyWith(status({ seed }));
-  v.move(C, -1);
-  v.openEdit(A);
-  v.form.roaming_gb = "25";
-  v.applyEdit();
-  let params = H.toParams(v.draft);
-  assert.ok(!("enabled" in params) && !("leave_seed" in params), JSON.stringify(params));
-  await v.save();
-  assert.ok(!("enabled" in v.calls[0][1]) && !("leave_seed" in v.calls[0][1]), "the request carries neither");
-  // Master switch only.
-  const m = readyWith(status({ seed }));
-  m.draft.enabled = false;
-  params = H.toParams(m.draft);
-  assert.strictEqual(params.enabled, false);
-  assert.ok(!("leave_seed" in params));
-  // Recovery switch only.
-  const l = readyWith(status({ seed }));
-  l.draft.leaveSeed = true;
-  params = H.toParams(l.draft);
-  assert.strictEqual(params.leave_seed, true);
-  assert.ok(!("enabled" in params));
-  // After a save of the master switch, the saved value is the base: the next save sends it no more.
-  const after = H.afterSave(m.draft, H.toParams(m.draft));
-  assert.strictEqual(after.baseEnabled, false);
-  assert.ok(!("enabled" in H.toParams(after)));
-  // Changing it back to the router's value is no change.
-  m.draft.enabled = true;
-  assert.ok(!("enabled" in H.toParams(m.draft)));
-});
-
-test("G1a: a setting the owner changed is kept across polls and sent; an untouched leave_seed is never sent", () => {
-  const seed = (on) => ({ leave_seed: on, recovery_used: false });
-  // Q3 ruling: the recovery switch is edited only on the Seed Profile (elsewhere a recovery edit is dropped), so the
-  // replies are on the Seed Profile.
-  const v = vm({ loading: false });
-  v.accept(seedStatus(seed(false)));
-  v.draft.enabled = false;
-  v.accept(seedStatus(seed(true)));
-  assert.strictEqual(v.draft.enabled, false);
-  assert.strictEqual(v.draft.leaveSeed, true, "untouched leave_seed follows the router");
-  assert.ok(!("leave_seed" in H.toParams(v.draft)));
-  assert.strictEqual(H.toParams(v.draft).enabled, false);
-  assert.ok(!("leave_seed" in H.toParams(v.draft)));
-  v.draft.leaveSeed = false;
-  v.accept(seedStatus(seed(true)));
-  assert.strictEqual(H.toParams(v.draft).leave_seed, false);
-  // Changed elsewhere to the owner's own value: nothing left to send, no conflict.
-  v.accept(seedStatus(seed(false), { enabled: false }));
-  assert.strictEqual(H.isDirty(v.draft), false);
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-});
-
-test("G1b: a blank cap left alone never sends \"\" after a cap was set elsewhere (Sol's scenario)", async () => {
-  const blank = withProfile(C, { total_limit_bytes: undefined });
-  const v = vm({ loading: false, replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(blank) } });
-  v.accept(blank);
-  v.openEdit(C);
-  assert.strictEqual(v.form.total_gb, "");
-  v.accept(withProfile(C, { total_limit_bytes: 50e9 }));
-  v.form.repeat = "monthly";
-  v.applyEdit();
-  assert.strictEqual(v.dialog, null);
-  assert.deepStrictEqual(v.draft.edits[C], { repeat: "monthly" });
-  await v.save();
-  const row = v.calls[0][1].profiles.find((r) => r.iccid === C);
-  assert.deepStrictEqual(row, { iccid: C, repeat: "monthly" });
-  assert.ok(!("total_gb" in row));
-});
-
-test("G1c: a field edited in the dialog that changed elsewhere since it opened is marked and not applied", () => {
-  const v = ready();
-  v.openEdit(C);
-  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
-  v.form.total_gb = "15";
-  v.applyEdit();
-  assert.strictEqual(v.dialog.kind, "edit", "stays open");
-  assert.deepStrictEqual(v.formErrors, { total_gb: "err_conflict" });
-  assert.strictEqual(v.draft.edits[C], undefined);
-  const tree = render(v);
-  assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-total-err")),
-    /Changed elsewhere since you opened this\. Reload to see the current values\./);
-  assert.strictEqual(find(tree, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-total")[0].data.attrs["aria-invalid"], "true");
-  // Typing the value set elsewhere is no conflict and no edit.
-  v.form.total_gb = "20";
-  v.applyEdit();
-  assert.strictEqual(v.dialog, null);
-  assert.deepStrictEqual(v.draft.edits[C] || {}, {});
-});
-
-test("G1c: Save stops with the notice when an applied edit changed on the router meanwhile; nothing is sent", async () => {
-  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) } });
-  v.openEdit(C);
-  v.form.total_gb = "15";
-  v.applyEdit();
-  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ iccid: C, field: "total_gb" }]);
-  await v.save();
-  assert.strictEqual(v.calls.length, 0);
-  const alert = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Changed elsewhere/.test(text(n)));
-  assert.strictEqual(alert.length, 1);
-  assert.strictEqual(find(alert[0], (n) => n.tag === "gl-tips")[0].data.attrs.state, "warning");
-  v.discard();
-  assert.strictEqual(v.refused, null);
-});
-
-test("G1c: a reorder elsewhere while the owner's order is unsaved is a conflict; an added profile is not", () => {
-  const v = ready();
-  v.move(C, -1);
-  v.accept(status({ profiles: status().profiles.concat([{ iccid: D, name: "x", enabled: true, state: "ready", total_bytes: 0, roaming_bytes: 0 }]) }));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-  const p = status().profiles;
-  v.accept(status({ profiles: [p[1], p[0], p[2]] }));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ field: "order" }]);
-  v.save();
-  assert.strictEqual(v.calls.length, 0);
-  assert.strictEqual(v.refused.conflict, true);
-});
 
 test("G2: 'Of which Roaming' is capitalised exactly so in the bar, its column help and both dialogs", () => {
   const E = EN.esim_autoswitch;
@@ -1498,27 +1178,6 @@ test("G4: a named stock gl-switch under the master switch, with its help tied by
   assert.strictEqual(find(render(ready()), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the Seed Profile automatically").length, 0);
 });
 
-test("G4: the switch is part of the draft and Save sends leave_seed; Discard puts it back; locked while saving", async () => {
-  const s = seedStatus({ leave_seed: false }); // M7: the switch shows on the Seed Profile only
-  let resolve;
-  const v = readyWith(s, { replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(s) } });
-  const sw = () => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the Seed Profile automatically")[0];
-  sw().data.on.change(true);
-  assert.strictEqual(v.draft.leaveSeed, true);
-  assert.strictEqual(H.isDirty(v.draft), true);
-  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-save")), /Unsaved changes/);
-  v.discard();
-  assert.strictEqual(v.draft.leaveSeed, false);
-  sw().data.nativeOn.keydown({ key: " ", preventDefault() {} });
-  assert.strictEqual(v.draft.leaveSeed, true);
-  const pending = v.save();
-  assert.strictEqual(sw().data.attrs.disabled, true);
-  await new Promise((r) => setImmediate(r));
-  resolve({ ok: true });
-  await pending;
-  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
-});
-
 test("K3 minutes: the help and the waiting line use seed.outage_minutes; 1 is singular; a missing value keeps the old wording", () => {
   const help = (v) => text(find(render(v), (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help"));
   const tail = " with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.";
@@ -1574,11 +1233,11 @@ test("K4 rearm failure: spoken once (the stock message); the in-page block stays
   assert.strictEqual(failed.messages.length, 1, "the stock message call stays");
   assert.strictEqual(failed.messages[0][0], "error");
   assert.strictEqual(failed.announce, "", "the page's own region adds nothing");
-  // A failed save keeps its live alert block.
+  // A refused switch: the stock message only, no block of the page's own.
   const save = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["bad"] }), get_status: () => Promise.resolve(status()) } });
-  save.move(C, -1);
-  await save.save();
-  assert.strictEqual(find(render(save), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Not saved/.test(text(n))).length, 1);
+  await save.setMaster(false);
+  assert.strictEqual(find(render(save), (n) => /Not saved/.test(text(n)) && n.tag === "gl-tips").length, 0);
+  assert.deepStrictEqual(save.messages, [["error", "Not saved. bad"]]);
   const ok = readyWith(stuck, { replies: { rearm_seed: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(stuck) } });
   await ok.rearm("1765087405.1");
   assert.deepStrictEqual(ok.messages[0], ["success", "Rearmed. The service allows one more attempt within a minute."]);
@@ -1601,7 +1260,9 @@ test("G5: a configured setup profile and a setup profile on the card carry a 'Se
   assert.strictEqual(text(find(items[1], (n) => n.data.staticClass === "esa-tag")), "Seed Profile");
   const labels = find(list, (n) => n.tag === "gl-button").map((b) => b.data.attrs["aria-label"]);
   assert.deepStrictEqual(labels, ["Add New plan to the list", "Add Seed Profile Setup"]);
-  v.add(s.unconfigured[1]);
+  // Added: the row comes from the router's next status, with its tag.
+  v.accept(Object.assign({}, s, { profiles: s.profiles.concat([{ iccid: SEED, name: "Setup", is_seed: true, enabled: true, state: "ready",
+    total_bytes: 0, roaming_bytes: 0, signal_level: 0 }]), unconfigured: [s.unconfigured[0]] }));
   const added = find(render(v), (n) => n.tag === "tr" && n.data.key === SEED)[0];
   assert.strictEqual(text(find(added, (n) => n.data.staticClass === "esa-tag")), "Seed Profile");
   assert.ok(/\.esa-tag\{[^}]*border:1px solid currentColor[^}]*color:" \+ INK\("primary"\)/.test(SOURCE), "outlined, INK colour");
@@ -1638,7 +1299,8 @@ test("G6: names carrying an ICCID never show it, in text or in any accessible la
   const w = H.watchState(s, 0, false, 0);
   assert.strictEqual(w.name, SHOWN);
   assert.strictEqual(H.watchState(status({ profiles: s.profiles }), 0, false).name, "Card " + SHOWN);
-  v.add(s.unconfigured[0]);
+  v.accept(Object.assign({}, s, { profiles: s.profiles.concat([{ iccid: D, name: LONG, enabled: true, state: "ready",
+    total_bytes: 0, roaming_bytes: 0, signal_level: 0 }]), unconfigured: [s.unconfigured[1]] }));
   // An added row (refs are Vue-only and keep the ICCID; nothing in the DOM does).
   const row = find(render(v), (n) => n.tag === "tr" && n.data.key === D)[0];
   const rowAttrs = [];
@@ -1695,63 +1357,8 @@ test("G3 review: a switch leaving the setup profile is spoken as switching, then
     "off wins over a used attempt: no Rearm while recovery is off");
 });
 
-// ---- M1: Remove from list (a draft change; set_config's `remove`) ----
+// ---- M1: Remove from list (set_config's `remove`) ----
 
-function removeRow(v, iccid) {
-  v.openRemove(iccid);
-  assert.strictEqual(v.dialog.kind, "remove");
-  v.confirmRemove();
-}
-const saveOk = () => ({ set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) });
-
-test("M1 payload: removing one profile sends `remove` with its ICCID and leaves it out of `profiles`", async () => {
-  const v = ready({ replies: saveOk() });
-  removeRow(v, B);
-  assert.deepStrictEqual(v.draft.order, [A, C], "the row leaves the table at once");
-  assert.strictEqual(H.isDirty(v.draft), true);
-  assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: A }, { iccid: C }], remove: [B] });
-  await v.save();
-  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: C }], remove: [B] }]);
-  assert.deepStrictEqual(v.draft.removed, {}, "the saved removal is no longer pending");
-});
-
-test("M1 payload: remove plus a reorder sends both; the removed row is never in `profiles`; a poll keeps the removal", () => {
-  const v = ready();
-  removeRow(v, A);
-  v.move(C, -1);
-  v.accept(status());
-  assert.deepStrictEqual(v.draft.order, [C, B], "a poll does not bring the removed row back");
-  const params = H.toParams(v.draft);
-  assert.deepStrictEqual(params, { profiles: [{ iccid: C }, { iccid: B }], remove: [A] });
-  assert.ok(!params.profiles.some((r) => r.iccid === A));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-});
-
-test("M1 payload: remove then Undo sends nothing; Discard restores; a removed row's edits are dropped", async () => {
-  const v = ready({ replies: saveOk() });
-  v.openEdit(B);
-  v.form.total_gb = "33";
-  v.applyEdit();
-  removeRow(v, B);
-  assert.strictEqual(v.draft.edits[B], undefined, "its edits go with it");
-  v.undoRemove(B);
-  assert.deepStrictEqual(v.draft.order, [A, B, C], "back at its place");
-  assert.deepStrictEqual(v.draft.removed, {});
-  assert.strictEqual(H.isDirty(v.draft), false);
-  await v.save();
-  assert.strictEqual(v.calls.length, 0, "nothing to send");
-  removeRow(v, C);
-  v.discard();
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  assert.deepStrictEqual(v.draft.removed, {});
-  // A profile added in this draft and removed again is only un-added: no dialog, no `remove`.
-  v.add({ iccid: D, name: "New plan" });
-  v.openRemove(D);
-  assert.strictEqual(v.dialog, null);
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  assert.ok(!("remove" in H.toParams(v.draft)));
-  assert.strictEqual(H.isDirty(v.draft), false);
-});
 
 test("M1 dialog: stock el-dialog with the exact title and body, the in-use sentence only for the profile in use; Cancel changes nothing", () => {
   const v = ready();
@@ -1765,47 +1372,20 @@ test("M1 dialog: stock el-dialog with the exact title and body, the in-use sente
   assert.strictEqual(H.FIRST_FIELD.remove, "esa-remove-cancel");
   assert.strictEqual(find(dlg, (n) => n.tag === "gl-button")[0].data.attrs.id, "esa-remove-cancel", "focus starts on Cancel");
   v.closeDialog();
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  assert.strictEqual(H.isDirty(v.draft), false);
+  assert.deepStrictEqual(v.calls, [], "Cancel sends nothing");
   assert.strictEqual(v.opener, H.rowRefs(B).actions, "Cancel returns focus to the row's ⋯ trigger");
   v.openRemove(A);
   dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
   assert.match(text(dlg.children[0]), /It is the profile in use: the daemon will not switch away from it\./);
-  v.confirmRemove();
-  assert.strictEqual(v.opener, "esa-h-profiles", "after removal focus goes to the profiles heading");
-  assert.match(v.announce, /Travel EU will be removed from the list when you save\./);
 });
 
-test("M1 not managed list: a pending removal shows there with 'Will be removed on Save' and a named Undo, even when the card is unknown", () => {
-  const v = ready();
-  removeRow(v, B);
-  const card = () => find(render(v), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0];
-  const s = text(card());
-  assert.match(s, /Backup/);
-  assert.match(s, /Will be removed on Save/);
-  assert.match(s, /New plan/, "the card's own unmanaged profiles stay listed");
-  const undo = find(card(), (n) => n.tag === "gl-button" && text(n) === "Undo")[0];
-  assert.strictEqual(undo.data.attrs["aria-label"], "Undo removing Backup");
-  assert.strictEqual(find(render(v), (n) => n.tag === "tr" && n.data.key === B).length, 0, "not in the table");
-  undo.data.on.click();
-  assert.match(v.announce, /Backup is back in the list\./);
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  const u = readyWith(status({ card_known: false, unconfigured: [] }));
-  removeRow(u, C);
-  const t = text(find(render(u), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0]);
-  assert.match(t, /Spare/);
-  assert.match(t, /Will be removed on Save/);
-  assert.match(t, /could not be read/);
-});
-
-test("M1 names: the menu's third item is 'Remove from list', named after its profile; the dialog and Undo have names", () => {
+test("M1 names: the menu's third item is 'Remove from list', named after its profile; the dialog has names", () => {
   const tree = render(ready());
   const dd = find(tree, (n) => n.tag === "GlDropdown")[1];
   const items = find(dd, (n) => (n.data.attrs || {}).role === "menuitem");
   assert.deepStrictEqual(items.map(text), ["Edit", "Set usage", "Remove from list"]);
   assert.strictEqual(items[2].data.attrs["aria-label"], "Remove Backup from the list");
   const v = ready();
-  removeRow(v, B);
   v.openRemove(A);
   const t2 = render(v);
   for (const n of controls(t2)) assert.ok(nameOf(n, t2), "no name on " + n.tag + " " + JSON.stringify(n.data.attrs || {}));
@@ -1823,69 +1403,6 @@ test("M2: 'Use: off' explained: the Use column help says it keeps counting and p
 });
 
 // ---- M3: an order the owner did not edit follows the router ----
-
-test("M3 (Astra): only the master switch changed, a reorder elsewhere is adopted: no conflict, the payload has the router's order", async () => {
-  const p = status().profiles;
-  const v = ready({ replies: saveOk() });
-  v.draft.enabled = false;
-  v.accept(status({ profiles: [p[1], p[0], p[2]] }));
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-  await v.save();
-  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: false, profiles: [{ iccid: B }, { iccid: A }, { iccid: C }] }]);
-});
-
-test("M3: a field edit or a removal is not an order edit; each poll's order is the one sent", () => {
-  const p = status().profiles;
-  const v = ready();
-  v.setEnabled(C, true);
-  v.accept(status({ profiles: [p[2], p[0], p[1]] }));
-  assert.deepStrictEqual(H.toParams(v.draft).profiles.map((r) => r.iccid), [C, A, B]);
-  v.accept(status({ profiles: [p[1], p[2], p[0]] }));
-  assert.deepStrictEqual(H.toParams(v.draft).profiles, [{ iccid: B }, { iccid: C, enabled: true }, { iccid: A }]);
-  removeRow(v, A);
-  v.accept(status({ profiles: [p[0], p[2], p[1]] }));
-  assert.deepStrictEqual(v.draft.order, [C, B]);
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-});
-
-test("M3 (Sol ui:116): an added profile is appended to the router's latest order; a reorder elsewhere is no conflict", () => {
-  const p = status().profiles;
-  const v = ready();
-  v.add({ iccid: D, name: "New plan" });
-  v.accept(status({ profiles: [p[2], p[1], p[0]] }));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-  assert.deepStrictEqual(H.toParams(v.draft).profiles, [{ iccid: C }, { iccid: B }, { iccid: A }, { iccid: D, enabled: true }]);
-  // Once the owner reorders, the owner's order stays and a reorder elsewhere is a conflict (G1c).
-  v.move(D, -1);
-  assert.strictEqual(H.orderEdited(v.draft), true);
-  v.accept(status({ profiles: [p[0], p[1], p[2]] }));
-  assert.deepStrictEqual(v.draft.order, [C, B, D, A]);
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ field: "order" }]);
-});
-
-test("M4 (Sol ui:166): when the router reaches the drafted value, that edit and its baseline clear; a later edit compares with the new value", () => {
-  const v = ready();
-  v.openEdit(C);
-  v.form.total_gb = "20";
-  v.applyEdit();
-  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "20" });
-  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
-  assert.strictEqual(v.draft.edits[C], undefined, "the router holds the drafted value: no edit left");
-  assert.strictEqual((v.draft.seen[C] || {}).total_gb, undefined, "and no baseline");
-  assert.strictEqual(H.isDirty(v.draft), false);
-  v.openEdit(C);
-  assert.strictEqual(v.form.total_gb, "20");
-  v.form.total_gb = "30";
-  v.applyEdit();
-  assert.strictEqual(v.dialog, null, "no conflict");
-  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "30" });
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-  // Other fields of the same row stay drafted.
-  v.setEnabled(C, true);
-  v.accept(withProfile(C, { total_limit_bytes: 30e9 }));
-  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
-});
 
 // ---- M5: header ----
 
@@ -1915,22 +1432,20 @@ const LEAVE = "Leave the Seed Profile automatically";
 const head = (tree) => find(tree, (n) => n.data.staticClass === "esa-head")[0];
 const kidsOf = (n) => (n.children || []).filter(Boolean);
 
-test("M5c: header card: switches left; Now over the actions in one right column; stacks switches, Now, actions when narrow", () => {
+test("M5c: header card: the master switch left, Now right; stacks the switch over Now when narrow", () => {
   const v = ready();
-  v.move(C, -1);
   const hd = head(render(v));
   assert.deepStrictEqual(kidsOf(hd).map((n) => n.data.staticClass), ["esa-head-left", "esa-head-right"]);
-  assert.deepStrictEqual(kidsOf(kidsOf(hd)[1]).map((n) => n.data.staticClass), ["esa-head-now", "esa-save"]);
+  assert.deepStrictEqual(kidsOf(kidsOf(hd)[1]).map((n) => n.data.staticClass), ["esa-head-now"]);
   const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
   const rule = (sel) => (new RegExp('W \\+ "' + sel.replace(/[.]/g, "\\.") + '\\{([^}]*)\\}').exec(css) || [])[1] || "";
   // The left column grows and keeps a minimum, so its help lines stay long; the right column has its own width and
   // wraps below as a whole when both do not fit.
   assert.match(rule(".esa-head-left"), /flex:999 1 0/);
-  // Review fix: the right column holds the dirty Save group on one line (about 370 px); 280 + 32 + 400 fits 730 px.
+  // 280 + 32 + 400 fits a 730 px card body.
   assert.match(rule(".esa-head-left"), /min-width:min\(100%,280px\)/);
   assert.match(rule(".esa-head-right"), /flex:1 1 400px/);
   assert.match(rule(".esa-head-right"), /flex-direction:column/);
-  assert.match(rule(".esa-save"), /justify-content:flex-end/);
   const narrow = /@media screen and \(max-width:768px\)\{(.*?)"\s*,\s*\n?\s*"@media screen and \(max-width:480px\)/s.exec(SOURCE)[1];
   assert.match(narrow, /\.esa-head-left\{flex:1 1 100%/);
   assert.match(narrow, /\.esa-head-right\{flex:1 1 100%/);
@@ -1957,13 +1472,12 @@ test("M7: the recovery switch shows only on the setup profile, inside its block 
   assert.deepStrictEqual(find(find(tree, (n) => n.data.staticClass === "esa-head-left")[0], (n) => n.tag === "gl-switch").length, 1);
 });
 
-test("M7: keyboard order on the setup profile is master switch, recovery switch, Rearm, Save", () => {
+test("M7: keyboard order on the setup profile is master switch, recovery switch, Rearm; no Save", () => {
   const v = readyWith(seedStatus({ recovery_used: true, attempt_id: "1765087405.1" }));
-  v.draft.leaveSeed = false;
   const names = controls(head(render(v))).map((n) => nameOf(n, render(v)));
-  assert.deepStrictEqual(names, ["Automatic switching", LEAVE, "Rearm", "Discard", "Save"]);
+  assert.deepStrictEqual(names, ["Automatic switching", LEAVE, "Rearm"]);
   const plain = readyWith(seedStatus({}));
-  assert.deepStrictEqual(controls(head(render(plain))).map((n) => nameOf(n, render(plain))), ["Automatic switching", LEAVE, "Save"]);
+  assert.deepStrictEqual(controls(head(render(plain))).map((n) => nameOf(n, render(plain))), ["Automatic switching", LEAVE]);
 });
 
 test("M6: README's Admin page covers Remove from list, what Use off means, the last save wins, and where the recovery switch shows", () => {
@@ -1976,27 +1490,6 @@ test("M6: README's Admin page covers Remove from list, what Use off means, the l
   assert.match(admin, /the last save wins\s+if two people save between refreshes/);
   assert.match(admin, /The switch appears only while the card is on its Seed Profile/);
   assert.doesNotMatch(admin, /The page never removes a profile/);
-});
-
-test("review fixes: Add from the rendered list keeps the setup-profile tag; an order no longer edited drops a stale order conflict", () => {
-  const v = readyWith(status({ unconfigured: [{ iccid: SEED, name: "Setup", is_seed: true }] }));
-  const card = find(render(v), (n) => n.tag === "gl-card" && /not managed yet/.test(text(n)))[0];
-  find(card, (n) => n.tag === "gl-button" && text(n) === "Add")[0].data.on.click();
-  assert.strictEqual(v.draft.added[SEED].isSeed, true);
-  const p = status().profiles;
-  const w = ready();
-  w.move(C, -1);
-  w.accept(status({ profiles: [p[1], p[0], p[2]] }));
-  assert.strictEqual(w.draft.orderMoved, true);
-  // The owner adds a profile and moves rows to the router's new order: no longer an order edit (the added row is
-  // appended), so the stale conflict must go; a later reorder is made against the order shown.
-  w.add({ iccid: D, name: "New plan" });
-  w.move(B, -1);
-  w.move(B, -1);
-  assert.deepStrictEqual(w.draft.order, [B, A, C, D]);
-  w.accept(status({ profiles: [p[1], p[0], p[2]] }));
-  w.move(C, -1);
-  assert.deepStrictEqual(H.conflicts(w.draft, w.status), [], "the owner's new order is made against the order now shown");
 });
 
 test("M8: the stock eSIM Management terms: 'Seed Profile' everywhere on the page and in README's Admin page, never 'setup profile'", () => {
@@ -2020,142 +1513,8 @@ test("M8: the stock eSIM Management terms: 'Seed Profile' everywhere on the page
 
 // ---- Round 4 ----
 
-const ids = (d) => H.toParams(d).profiles.map((r) => r.iccid);
 
-test("Q1: Undo puts a row back at its drafted position when the order was edited (B,A,C less B; C,A,B less C)", () => {
-  const v = ready();
-  v.move(B, -1);
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
-  removeRow(v, B);
-  v.undoRemove(B);
-  assert.deepStrictEqual(v.draft.order, [B, A, C]);
-  assert.strictEqual(H.isDirty(v.draft), true, "the reorder is still an unsaved change");
-  assert.deepStrictEqual(ids(v.draft), [B, A, C]);
-  assert.ok(!("remove" in H.toParams(v.draft)));
-  const w = ready();
-  w.move(C, -1);
-  w.move(C, -1);
-  assert.deepStrictEqual(w.draft.order, [C, A, B]);
-  removeRow(w, C);
-  w.undoRemove(C);
-  assert.deepStrictEqual(w.draft.order, [C, A, B]);
-  assert.strictEqual(H.isDirty(w.draft), true);
-  assert.deepStrictEqual(ids(w.draft), [C, A, B]);
-});
 
-test("Q1: Undo with the order not edited puts the row back at the router's position, and the draft is clean", () => {
-  const v = ready();
-  removeRow(v, B);
-  v.undoRemove(B);
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  assert.strictEqual(H.isDirty(v.draft), false);
-  // The router's order moved while B waited for removal: B goes back where the router has it now.
-  const p = status().profiles;
-  const w = ready();
-  removeRow(w, B);
-  w.accept(status({ profiles: [p[2], p[1], p[0]] }));
-  assert.deepStrictEqual(w.draft.order, [C, A]);
-  w.undoRemove(B);
-  assert.deepStrictEqual(w.draft.order, [C, B, A]);
-  assert.strictEqual(H.isDirty(w.draft), false, "equal to the router state: clean");
-});
-
-test("Q1: two removals from an edited order come back to it in either Undo order", () => {
-  for (const undo of [[B, A], [A, B]]) {
-    const v = ready();
-    v.move(B, -1);
-    removeRow(v, B);
-    removeRow(v, A);
-    assert.deepStrictEqual(v.draft.order, [C]);
-    assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: C }], remove: [B, A] });
-    v.undoRemove(undo[0]);
-    v.undoRemove(undo[1]);
-    assert.deepStrictEqual(v.draft.order, [B, A, C], undo.join());
-    assert.strictEqual(H.isDirty(v.draft), true);
-    assert.deepStrictEqual(ids(v.draft), [B, A, C]);
-  }
-});
-
-const P4 = { active: false, enabled: true, iccid: D, name: "Fourth", on_card: true, repeat: "none", roaming_bytes: 0,
-  signal_level: 0, state: "ready", total_bytes: 0, used_percent: 0 };
-function four(order) {
-  const all = status().profiles.concat([P4]);
-  return status({ profiles: (order || [A, B, C, D]).map((k) => all.find((p) => p.iccid === k)), unconfigured: [] });
-}
-
-test("Q2 (Astra): a remote move of a row pending removal is not an order conflict (remove C, swap A/B; C moved to the front)", () => {
-  const p = status().profiles;
-  const v = ready();
-  removeRow(v, C);
-  v.move(B, -1);
-  v.accept(status({ profiles: [p[2], p[0], p[1]] }));
-  assert.deepStrictEqual(v.draft.order, [B, A]);
-  assert.strictEqual(v.draft.orderMoved, false);
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-});
-
-test("Q2 (Sol): swap A/B and remove D; another admin moves only D to the front: Save is not blocked; a real move of a kept row still is", async () => {
-  const v = readyWith(four(), { replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(four([D, A, B, C])) } });
-  v.move(B, -1);
-  removeRow(v, D);
-  v.accept(four([D, A, B, C]));
-  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
-  await v.save();
-  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: B }, { iccid: A }, { iccid: C }], remove: [D] }]);
-  const w = readyWith(four());
-  w.move(B, -1);
-  removeRow(w, D);
-  w.accept(four([C, A, B, D]));
-  assert.deepStrictEqual(H.conflicts(w.draft, w.status), [{ field: "order" }], "C moved among the kept rows: a conflict");
-});
-
-const DROPPED = "The Seed Profile recovery change was dropped: the card is no longer on its Seed Profile.";
-const leaveSwitch = (v) => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === LEAVE)[0];
-const saveGroup = (v) => find(render(v), (n) => n.data.staticClass === "esa-save")[0];
-
-test("Q3: the card leaves the Seed Profile with an unsaved recovery edit: that edit is dropped and said once; other edits stay", async () => {
-  const v = readyWith(seedStatus({ leave_seed: false }), { replies: saveOk() });
-  leaveSwitch(v).data.on.change(true);
-  v.move(C, -1);
-  assert.strictEqual(H.toParams(v.draft).leave_seed, true);
-  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
-  assert.strictEqual(leaveSwitch(v), undefined, "the switch is gone");
-  assert.ok(!("leave_seed" in H.toParams(v.draft)), JSON.stringify(H.toParams(v.draft)));
-  assert.deepStrictEqual(v.draft.order, [A, C, B], "the reorder is untouched");
-  assert.strictEqual(H.isDirty(v.draft), true);
-  assert.ok(v.announce.includes(DROPPED), v.announce);
-  assert.strictEqual(v.announce, "Now using Travel EU. " + DROPPED, "one string: the switch, then the dropped edit");
-  const line = find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped")[0];
-  assert.strictEqual(text(line), DROPPED);
-  assert.strictEqual((line.data.attrs || {}).role, undefined, "a quiet line, not a second alert");
-  const said = v.announce;
-  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
-  assert.strictEqual(v.announce, said, "said once");
-  await v.save();
-  assert.ok(!("leave_seed" in v.calls[0][1]));
-  assert.strictEqual(find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped").length, 0, "a successful Save clears the line");
-});
-
-test("Q3: a recovery edit that was the only change: the draft is clean, the line still shows; a pending switch hides and drops it too; Discard clears the line", () => {
-  const v = readyWith(seedStatus({ leave_seed: false }));
-  leaveSwitch(v).data.on.change(true);
-  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
-  assert.strictEqual(H.isDirty(v.draft), false);
-  assert.strictEqual(text(find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped")), DROPPED);
-  const w = readyWith(seedStatus({ leave_seed: false }));
-  leaveSwitch(w).data.on.change(true);
-  w.move(C, -1);
-  w.accept(seedStatus({ leave_seed: false }, { switch: { from: SEED, to: A, started_at: 1799999990 } }));
-  assert.strictEqual(leaveSwitch(w), undefined);
-  assert.ok(!("leave_seed" in H.toParams(w.draft)));
-  assert.ok(w.announce.includes(DROPPED));
-  w.discard();
-  assert.strictEqual(find(saveGroup(w), (n) => n.data.staticClass === "esa-dropped").length, 0);
-  // An untouched switch that disappears drops nothing and says nothing.
-  const u = readyWith(seedStatus({ leave_seed: false }));
-  u.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
-  assert.ok(!u.announce.includes(DROPPED));
-});
 
 const removeBody = (v) => text(find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0].children[0]);
 
@@ -2283,4 +1642,311 @@ test("A1: Add, Remove and order send the smallest partial request; never a name"
   assert.strictEqual(H.sameSet([A, B, C], [A, B, D]), false);
   for (const r of [H.reqAdd({ iccid: D, name: "n" }), H.reqRemove(B), H.reqOrder(s, [C, B, A])])
     assert.ok(!/name|null/.test(JSON.stringify(r)), JSON.stringify(r));
+});
+
+// ---- B1: auto-save. One request per action, locked while in flight, optimistic until the router's next status ----
+const sets = (v) => v.calls.filter((c) => c[0] === "set_config").map((c) => c[1]);
+function deferred() { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; }
+const flush = () => new Promise((r) => setImmediate(r));
+async function settle() { for (let i = 0; i < 10; i++) await flush(); }
+const okReplies = (over) => Object.assign({ set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) }, over || {});
+const ROW_D = { iccid: D, name: "New plan", enabled: true, state: "ready", repeat: "none", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
+const LIST_CHANGED = "The list changed on the router. Reload and try again.";
+const visibleDialog = (v) => find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+
+test("B1: each action sends exactly its H.req* request, once; an action that changes nothing sends nothing", async () => {
+  const p = (k) => live(k);
+  const cases = [
+    ["master switch", (v) => { find(render(v), (n) => n.data.ref === "esa-master")[0].data.on.change(false); return settle(); },
+      H.reqMaster(status(), false)],
+    ["Use", (v) => { find(render(v), (n) => n.data.ref === H.rowRefs(C).use)[0].data.on.change(true); return settle(); },
+      H.reqUse(p(C), true)],
+    ["Add", (v) => { find(render(v), (n) => n.data.ref === "esa-add-" + D)[0].data.on.click(); return settle(); }, H.reqAdd({ iccid: D })],
+    ["Remove", (v) => { v.openRemove(B); return v.confirmRemove(); }, H.reqRemove(B)],
+    ["Edit", (v) => { v.openEdit(A); v.form.total_gb = "60"; return v.saveEdit(); },
+      H.reqEdit(p(A), H.formFor(p(A)), Object.assign(H.formFor(p(A)), { total_gb: "60" }))],
+    ["order", (v) => { v.startOrder(); v.moveRow(C, "up"); return v.doneOrder(); }, H.reqOrder(status(), [A, C, B])]
+  ];
+  for (const [name, act, want] of cases) {
+    const v = ready({ replies: okReplies() });
+    await act(v);
+    assert.ok(want && want.partial === true, name);
+    assert.deepStrictEqual(sets(v), [want], name);
+    assert.strictEqual(v.saving, false, name);
+  }
+  const r = readyWith(seedStatus({ leave_seed: false }), { replies: okReplies({ get_status: () => Promise.resolve(seedStatus({ leave_seed: true })) }) });
+  find(render(r), (n) => n.data.ref === "esa-leave")[0].data.on.change(true);
+  await settle();
+  assert.deepStrictEqual(sets(r), [{ partial: true, leave_seed: true }]);
+  const n = ready({ replies: okReplies() });
+  await n.setMaster(true);
+  await n.setEnabled(A, true);
+  n.openEdit(A);
+  await n.saveEdit();
+  assert.strictEqual(n.dialog, null, "an untouched Edit closes");
+  n.startOrder();
+  await n.doneOrder();
+  assert.strictEqual(n.ordering, false, "an unchanged order leaves the mode");
+  assert.deepStrictEqual(n.calls, []);
+});
+
+test("B1: every control is locked from the send until the follow-up get_status lands (no queue); a locked switch keeps its tab stop", async () => {
+  const w = deferred(), g = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => g.p } });
+  const pending = v.setEnabled(C, true);
+  assert.strictEqual(v.saving, true);
+  const tree = render(v);
+  for (const sw of find(tree, (n) => n.tag === "gl-switch")) assert.deepStrictEqual([sw.data.attrs.disabled, sw.data.attrs.tabindex], [true, 0]);
+  for (const dd of find(tree, (n) => n.tag === "GlDropdown")) assert.strictEqual(dd.data.attrs.disabled, true);
+  assert.strictEqual(find(tree, (n) => n.data.ref === "esa-order")[0].data.attrs.disabled, true);
+  assert.strictEqual(find(tree, (n) => n.data.ref === "esa-add-" + D)[0].data.attrs.disabled, true);
+  await v.setMaster(false);
+  await v.add({ iccid: D });
+  v.openEdit(A);
+  v.openRemove(A);
+  v.startOrder();
+  v.poll();
+  assert.strictEqual(v.dialog, null);
+  assert.strictEqual(v.ordering, false);
+  assert.deepStrictEqual(v.calls.map((c) => c[0]), ["set_config"]);
+  let called = 0;
+  v.setMaster = () => { called++; };
+  let prevented = false;
+  find(render(v), (n) => n.data.ref === "esa-master")[0].data.nativeOn.keydown({ key: " ", preventDefault() { prevented = true; } });
+  assert.deepStrictEqual([called, prevented], [0, true], "Space on a locked switch does nothing (and does not scroll)");
+  w.resolve({ ok: true });
+  await flush();
+  assert.deepStrictEqual(v.calls.map((c) => c[0]), ["set_config", "get_status"], "re-polls at once");
+  assert.strictEqual(v.saving, true, "still locked until the re-poll lands");
+  g.resolve(status({ profiles: status().profiles.map((x) => x.iccid === C ? Object.assign({}, x, { enabled: true, state: "ready" }) : x) }));
+  await pending;
+  assert.strictEqual(v.saving, false);
+  assert.strictEqual(v.overlay, null);
+  assert.ok(find(render(v), (n) => n.tag === "gl-switch").every((sw) => sw.data.attrs.disabled === false));
+});
+
+test("B1: the new value shows at once, survives a poll that lands meanwhile and yields to the follow-up reply; a late reply never wins", async () => {
+  const w = deferred(), old = deferred(), follow = deferred();
+  let gets = 0;
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => (++gets === 1 ? old.p : follow.p) } });
+  v.fetch();
+  const pending = v.setEnabled(C, true);
+  const useC = () => H.rowView(C, 2, v.view(), v.status).enabled;
+  assert.strictEqual(useC(), true, "shown at once");
+  old.resolve(status({ enabled: false }));
+  await flush();
+  assert.ok(v.held, "a reply that lands while the request is in flight is held");
+  assert.strictEqual(v.status.enabled, true);
+  w.resolve({ ok: true });
+  await flush();
+  assert.strictEqual(useC(), true);
+  follow.resolve(status({ profiles: status().profiles.map((x) => x.iccid === C ? Object.assign({}, x, { enabled: true }) : x) }));
+  await pending;
+  assert.strictEqual(v.overlay, null);
+  assert.strictEqual(useC(), true, "now from the router");
+  assert.strictEqual(v.status.enabled, true, "the older held reply was dropped");
+  assert.strictEqual(v.held, null);
+  const x = vm({ loading: false });
+  x.land(2, status({ enabled: false }), false);
+  x.land(1, status({ enabled: true }), false);
+  assert.strictEqual(x.status.enabled, false);
+  x.land(1, null, true);
+  assert.strictEqual(x.loadError, false, "a late failure is dropped too");
+  // A failed follow-up leaves the value up until a later reply is accepted.
+  const y = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.reject(new Error("net")) } });
+  await y.setMaster(false);
+  assert.deepStrictEqual([y.view().enabled, y.loadError, y.saving], [false, true, false]);
+  y.land(y.fetchSeq + 1, status({ enabled: false }), false);
+  assert.strictEqual(y.overlay, null);
+});
+
+test("B1: a refusal takes the control back to the router's value, shows the router's text once and keeps focus on the control", async () => {
+  const w = deferred(), poll = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => poll.p } });
+  const log = [];
+  v.$refs = { [H.rowRefs(C).use]: fakeEl("use C", log), "esa-master": fakeEl("master", log) };
+  v.fetch();
+  const pending = v.setEnabled(C, true);
+  poll.resolve(status({ enabled: false }));
+  await flush();
+  assert.strictEqual(v.status.enabled, true, "held while in flight");
+  w.resolve({ ok: false, errors: ["profile 3: enabled must be true or false"] });
+  const r = await pending;
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(v.status.enabled, false, "the held reply is applied once the request settles");
+  assert.strictEqual(H.rowView(C, 2, v.view(), v.status).enabled, false, "back to the router's value");
+  assert.deepStrictEqual(v.messages, [["error", "Not saved. profile 3: enabled must be true or false"]]);
+  assert.strictEqual(find(render(v), (n) => n.tag === "gl-tips" && /Not saved/.test(text(n))).length, 0, "shown once");
+  assert.deepStrictEqual(log, ["use C"]);
+  assert.deepStrictEqual(v.calls.map((c) => c[0]), ["get_status", "set_config"], "no re-poll after a refusal");
+  const x = ready({ replies: { set_config: () => Promise.reject(new Error("net")) } });
+  await x.setMaster(false);
+  assert.deepStrictEqual([x.view().enabled, x.saving], [true, false]);
+  assert.deepStrictEqual(x.messages, [["error", "Not saved."]]);
+});
+
+test("B1 Add: applies at once; after the re-poll the row is in the table, focus is on its ⋯ trigger and it is announced", async () => {
+  const added = status({ profiles: status().profiles.concat([ROW_D]), unconfigured: [] });
+  const w = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => Promise.resolve(added) } });
+  const log = [];
+  v.$refs = { [H.rowRefs(D).actions]: fakeEl("more D", log) };
+  const addBtn = () => find(render(v), (n) => n.data.ref === "esa-add-" + D)[0];
+  addBtn().data.on.click();
+  await flush();
+  assert.deepStrictEqual([addBtn().data.attrs.loading, addBtn().data.attrs.disabled], [true, false], "the stock loading state");
+  assert.deepStrictEqual(sets(v), [{ partial: true, profiles: [{ iccid: D, enabled: true }] }]);
+  w.resolve({ ok: true });
+  await settle();
+  assert.strictEqual(find(render(v), (n) => n.tag === "tr" && n.data.key === D).length, 1);
+  assert.deepStrictEqual(log, ["more D"]);
+  assert.strictEqual(v.announce, "New plan added to the list.");
+  const y = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["at most 32 profiles"] }) } });
+  const ylog = [];
+  y.$refs = { ["esa-add-" + D]: fakeEl("add D", ylog) };
+  await y.add({ iccid: D, name: "New plan" });
+  assert.deepStrictEqual(ylog, ["add D"], "focus back on Add");
+  assert.deepStrictEqual(y.messages, [["error", "Not saved. at most 32 profiles"]]);
+  assert.strictEqual(y.announce, "");
+});
+
+test("B1 Remove: Remove applies at once with its loading state, closes on success, focus to the heading, announced; a refusal stays in the dialog", async () => {
+  const w = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => Promise.resolve(status({ profiles: status().profiles.filter((p) => p.iccid !== B) })) } });
+  v.openRemove(B);
+  const pending = v.confirmRemove();
+  assert.deepStrictEqual(find(visibleDialog(v), (n) => n.tag === "gl-button").map((b) => [text(b), !!b.data.attrs.loading, !!b.data.attrs.disabled]),
+    [["Cancel", false, true], ["Remove", true, false]]);
+  v.dismiss();
+  assert.strictEqual(v.dialog.kind, "remove", "Escape waits for the router");
+  assert.deepStrictEqual(v.view().order, [A, C], "the row leaves the table at once");
+  w.resolve({ ok: true });
+  await pending;
+  assert.strictEqual(v.dialog, null);
+  assert.strictEqual(v.opener, "esa-h-profiles");
+  assert.strictEqual(v.announce, "Backup removed from the list.");
+  assert.ok(!v.messages.some((m) => m[0] === "warning"), "its own removal is not 'no longer in the list'");
+  assert.doesNotMatch(JSON.stringify(EN), /on Save|Undo|Unsaved|Discard/);
+  const x = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["cannot remove profile ...0022: it is not in the config"] }) } });
+  x.openRemove(B);
+  await x.confirmRemove();
+  assert.strictEqual(x.dialog.kind, "remove");
+  assert.match(text(visibleDialog(x)), /Not saved\. cannot remove profile/);
+  assert.deepStrictEqual(x.view().order, [A, B, C]);
+  x.closeDialog();
+  assert.strictEqual(x.refused, null);
+});
+
+test("B1 Edit: Save sends only the fields changed in the dialog and closes on success; router errors show in the dialog under their fields", async () => {
+  const w = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => Promise.resolve(status()) } });
+  v.openEdit(A);
+  assert.deepStrictEqual(find(visibleDialog(v), (n) => n.tag === "gl-button").map(text), ["Cancel", "Save"]);
+  v.form.roaming_gb = "25";
+  const pending = v.saveEdit();
+  await flush();
+  assert.deepStrictEqual(sets(v), [{ partial: true, profiles: [{ iccid: A, roaming_gb: 25 }] }]);
+  assert.strictEqual(find(visibleDialog(v), (n) => n.data.ref === "esa-edit-save")[0].data.attrs.loading, true);
+  v.dismiss();
+  assert.strictEqual(v.dialog.kind, "edit", "Escape waits for the router");
+  assert.strictEqual(H.rowView(A, 0, v.view(), v.status).roaming.limit, 25e9, "the row shows the new cap at once");
+  w.resolve({ ok: true });
+  await pending;
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(v.messages, [["success", "Saved. The router uses the new settings within a minute."]]);
+  const above = "profile 1.roaming_gb: '45' is above total_gb '40': a roaming cap cannot be more than the total";
+  const x = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: [above, "the config could not be saved"] }) } });
+  x.openEdit(A);
+  x.form.roaming_gb = "45";
+  await x.saveEdit();
+  assert.strictEqual(x.dialog.kind, "edit");
+  const dlg = visibleDialog(x);
+  const roam = find(dlg, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-roaming")[0];
+  assert.deepStrictEqual([roam.data.attrs["aria-invalid"], roam.data.attrs["aria-describedby"]], ["true", "esa-roaming-err"]);
+  assert.strictEqual(text(find(dlg, (n) => n.data.attrs && n.data.attrs.id === "esa-roaming-err")), above);
+  assert.deepStrictEqual(find(dlg, (n) => n.tag === "gl-tips").map(text), ["Not saved. the config could not be saved"]);
+  assert.strictEqual(find(dlg, (n) => n.data.attrs && n.data.attrs.role === "alert").length, 0, "no second live alert");
+  assert.strictEqual(x.messages.length, 1);
+});
+
+test("B1 order: Cancel sends nothing; polls keep the working order; Done sends it once with its loading state; a refusal keeps the mode", async () => {
+  const w = deferred();
+  const v = ready({ replies: { set_config: () => w.p, get_status: () => Promise.resolve(status({ profiles: [2, 0, 1].map((i) => status().profiles[i]) })) } });
+  const log = [];
+  v.$refs = { "esa-order": fakeEl("order", log) };
+  v.startOrder();
+  v.moveRow(C, "up");
+  v.cancelOrder();
+  assert.strictEqual(v.ordering, false);
+  assert.deepStrictEqual(v.view().order, [A, B, C]);
+  assert.deepStrictEqual([v.calls, log], [[], ["order"]]);
+  v.startOrder();
+  v.moveRow(C, "up");
+  v.moveRow(C, "up");
+  v.accept(status({ profiles: [1, 0, 2].map((i) => status().profiles[i]) }));
+  assert.strictEqual(v.ordering, true);
+  assert.deepStrictEqual(v.view().order, [C, A, B], "a poll does not reorder the working list");
+  const pending = v.doneOrder();
+  const done = find(render(v), (n) => n.data.ref === "esa-order")[0];
+  assert.deepStrictEqual([text(done), done.data.attrs.loading], ["Done", true]);
+  assert.strictEqual(find(render(v), (n) => n.data.ref === "esa-order-cancel")[0].data.attrs.disabled, true);
+  v.onDocKey({ key: "Escape" });
+  assert.strictEqual(v.ordering, true, "Escape does not cancel while Done is in flight");
+  w.resolve({ ok: true });
+  await pending;
+  assert.deepStrictEqual(sets(v), [{ partial: true, order: [C, A, B] }]);
+  assert.strictEqual(v.ordering, false);
+  assert.strictEqual(v.announce, "Order saved.");
+  assert.deepStrictEqual(log, ["order", "order"]);
+  const x = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["the config could not be saved"] }) } });
+  x.startOrder();
+  x.moveRow(B, "up");
+  await x.doneOrder();
+  assert.strictEqual(x.ordering, true);
+  assert.deepStrictEqual(x.work, [B, A, C]);
+  assert.deepStrictEqual(x.messages, [["error", "Not saved. the config could not be saved"]]);
+  x.onDocKey({ key: "Escape" });
+  assert.strictEqual(x.ordering, false, "Escape is Cancel");
+  assert.strictEqual(x.calls.length, 1);
+});
+
+test("B1 order: when the set of profiles changes on the router, the mode ends with the router's own wording, said once", async () => {
+  assert.strictEqual(EN.esim_autoswitch.list_changed, LIST_CHANGED);
+  assert.ok(SOURCE.includes('"' + LIST_CHANGED + '"'), "the page matches the router's text byte for byte");
+  const v = ready();
+  const log = [];
+  v.$refs = { "esa-order": fakeEl("order", log) };
+  v.startOrder();
+  v.moveRow(C, "up");
+  v.accept(status({ profiles: status().profiles.slice(0, 2) }));
+  assert.strictEqual(v.ordering, false);
+  assert.deepStrictEqual(v.messages, [["warning", LIST_CHANGED]]);
+  assert.deepStrictEqual(log, ["order"]);
+  const w = deferred(), poll = deferred();
+  const x = ready({ replies: { set_config: () => w.p, get_status: () => poll.p } });
+  x.startOrder();
+  x.moveRow(C, "up");
+  x.fetch();
+  const pending = x.doneOrder();
+  poll.resolve(status({ profiles: status().profiles.concat([ROW_D]), unconfigured: [] }));
+  await flush();
+  w.resolve({ ok: false, errors: [LIST_CHANGED] });
+  await pending;
+  assert.strictEqual(x.ordering, false);
+  assert.deepStrictEqual(x.messages, [["warning", LIST_CHANGED]], "one message, not two");
+  const y = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: [LIST_CHANGED] }) } });
+  y.startOrder();
+  y.moveRow(C, "up");
+  await y.doneOrder();
+  assert.strictEqual(y.ordering, false);
+  assert.deepStrictEqual(y.messages, [["warning", LIST_CHANGED]]);
+});
+
+test("B1 header: no Save, no Discard, no unsaved hint; the master switch left, Now right", () => {
+  const tree = render(ready());
+  assert.deepStrictEqual(controls(head(tree)).map((n) => nameOf(n, tree)), ["Automatic switching"]);
+  assert.doesNotMatch(text(tree), /Unsaved|Discard/);
+  const inDialogs = new Set(find(find(tree, (n) => n.tag === "el-dialog"), (n) => n.tag === "gl-button"));
+  assert.strictEqual(find(tree, (n) => n.tag === "gl-button" && text(n) === "Save" && !inDialogs.has(n)).length, 0, "Save only in the Edit dialog");
+  assert.doesNotMatch(EN.esim_autoswitch.stale + EN.esim_autoswitch.usage_note, /Save/);
 });

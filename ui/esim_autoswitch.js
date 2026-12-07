@@ -14,9 +14,6 @@ module.exports = (function () {
   var NS = "esim_autoswitch.";
   var POLL_MS = 10000;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // The fields the page edits and sends. Never home_mcc: the status gives the effective home country (config or
-  // learned), so the page shows it read-only and set_config keeps a config override because it is never sent.
-  var FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat", "enabled"];
   var GB_FIELDS = { total_gb: true, roaming_gb: true };
   var REPEATS = ["monthly", "30d", "none"];
 
@@ -61,111 +58,13 @@ module.exports = (function () {
 
   H.order = function (s) { return s.profiles.map(function (p) { return p.iccid; }); };
 
-  // The page-wide settings: the draft key, its base key, and how to read the router's value. A setting the router
-  // does not report (null) is never shown or sent.
-  var GLOBALS = [
-    { field: "enabled", base: "baseEnabled", param: "enabled", read: function (s) { return s.enabled; } },
-    { field: "leaveSeed", base: "baseLeaveSeed", param: "leave_seed",
-      read: function (s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; } }
-  ];
-  var LEAVE = GLOBALS[1];
-
-  // The draft: what the owner changed this session, never a copy of stored values.
-  // edits[iccid] holds only the fields changed; seen[iccid][field] the router's value when that edit was made (to
-  // notice a change elsewhere); added[iccid] marks a card profile added to the list; removed[iccid] = { name, isSeed }
-  // a configured profile taken off the list (out of `order`, sent as set_config's `remove`); orderMoved: the router's
-  // order changed while the owner's order was unsaved.
-  H.makeDraft = function (s) {
-    if (!H.usable(s)) return null;
-    var d = { baseOrder: H.order(s), order: H.order(s), edits: {}, seen: {}, added: {}, removed: {}, orderMoved: false };
-    GLOBALS.forEach(function (g) { d[g.field] = d[g.base] = g.read(s); });
-    return d;
-  };
+  // The recovery setting as the router reports it (seed.leave_seed), or null: a setting the router does not report is
+  // never shown or sent.
+  function leaveOf(s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; }
 
   function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
-  function touched(d, g) { return d[g.field] !== d[g.base]; }
-  // Two orders compared on the profiles both hold (a profile added or removed elsewhere is not a reorder).
-  function sameShared(a, b) {
-    var inB = function (k) { return b.indexOf(k) >= 0; }, inA = function (k) { return a.indexOf(k) >= 0; };
-    return sameList(a.filter(inB), b.filter(inA));
-  }
 
-  // The order the draft has when the owner did not reorder: the router's order (base) less the removed rows, then the
-  // rows added here, in the draft's own order.
-  function natural(d, base) {
-    var rm = d.removed || {};
-    return base.filter(function (k) { return !rm[k]; }).concat(d.order.filter(function (k) { return base.indexOf(k) < 0; }));
-  }
-  // The owner reordered rows (adding or removing a row is not a reorder).
-  H.orderEdited = function (d) { return !!d && !sameList(d.order, natural(d, d.baseOrder)); };
-
-  H.isDirty = function (d) {
-    if (!d) return false;
-    if (GLOBALS.some(function (g) { return touched(d, g); }) || H.orderEdited(d)) return true;
-    if (Object.keys(d.removed || {}).length) return true;
-    if (Object.keys(d.edits).some(function (k) { return Object.keys(d.edits[k]).length > 0; })) return true;
-    return Object.keys(d.added).some(function (k) { return !d.added[k].saved; });
-  };
-
-  // A new status under an existing draft. A clean draft follows the router. A dirty one keeps the owner's edits; every
-  // setting the owner did not change follows the router. An order the owner did not edit is the router's latest, less
-  // the removed rows, with the rows added here appended. An edited order keeps the owner's; rows the router no longer
-  // has drop out and rows it gained are appended (set_config needs every configured ICCID).
-  H.rebase = function (d, s) {
-    if (!H.usable(s)) return d;
-    if (!d || !H.isDirty(d)) return H.makeDraft(s);
-    var out = copy(d), configured = {};
-    out.seen = out.seen || {};
-    out.removed = out.removed || {};
-    s.profiles.forEach(function (p) { configured[p.iccid] = true; });
-    Object.keys(out.added).forEach(function (k) { if (configured[k] || out.added[k].saved) delete out.added[k]; });
-    Object.keys(out.removed).forEach(function (k) { if (!configured[k]) delete out.removed[k]; });
-    out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
-    if (H.orderEdited(d)) H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
-    else { out.order = natural(out, H.order(s)); out.orderMoved = false; }
-    Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
-    // A field the router now holds as drafted is no longer an edit: it and its baseline go, so a later edit compares
-    // with the router's new value.
-    s.profiles.forEach(function (p) {
-      var e = out.edits[p.iccid], seen = out.seen[p.iccid] || {}, now = H.baseForm(p);
-      if (!e) return;
-      Object.keys(e).forEach(function (f) {
-        if (same(f, norm(f, now[f]), norm(f, e[f]))) { delete e[f]; delete seen[f]; }
-      });
-      if (!Object.keys(e).length) { delete out.edits[p.iccid]; delete out.seen[p.iccid]; }
-    });
-    GLOBALS.forEach(function (g) {
-      var v = g.read(s);
-      if (!touched(d, g)) out[g.field] = v;
-      out[g.base] = v;
-    });
-    // Only the rows the owner keeps count: a row pending removal moved elsewhere is not an order conflict.
-    var kept = function (k) { return !out.removed[k]; }, router = H.order(s).filter(kept);
-    if (H.orderEdited(d) && !sameShared(router, d.baseOrder.filter(kept))) out.orderMoved = true;
-    if (sameList(out.order, router)) out.orderMoved = false;
-    out.baseOrder = H.order(s);
-    return out;
-  };
-
-  // What changed on the router since the owner edited it, as [{ iccid, field }] ({ field: "order" } for the order).
-  // A field counts only while the router's value differs both from what the owner saw and from the owner's value.
-  H.conflicts = function (d, s) {
-    var out = [];
-    if (!d || !H.usable(s)) return out;
-    Object.keys(d.edits).forEach(function (k) {
-      var live = s.profiles.filter(function (p) { return p.iccid === k; })[0];
-      var seen = (d.seen || {})[k] || {}, now = H.baseForm(live || null);
-      Object.keys(d.edits[k]).forEach(function (f) {
-        if (!own(seen, f)) return;
-        var cur = norm(f, now[f]);
-        if (!same(f, cur, seen[f]) && !same(f, cur, norm(f, d.edits[k][f]))) out.push({ iccid: k, field: f });
-      });
-    });
-    if (d.orderMoved && H.orderEdited(d)) out.push({ field: "order" });
-    return out;
-  };
-
-  // What the Edit form shows for a row before any edit: the stored values, rounded for display.
+  // What the Edit form shows for a row: the stored values, rounded for display.
   H.baseForm = function (p) {
     p = p || {};
     return { total_gb: H.limitInput(p.total_limit_bytes), roaming_gb: H.limitInput(p.roaming_limit_bytes),
@@ -179,34 +78,6 @@ module.exports = (function () {
     if (GB_FIELDS[k] && a !== "" && b !== "" && isFinite(Number(a)) && isFinite(Number(b))) return Number(a) === Number(b);
     return a === b;
   }
-
-  // A form applied to one row of the draft. opened: { base, form }, the stored values and the form as the dialog
-  // showed them when it opened. Only the fields the owner changed in the form count (a blank field left alone never
-  // sends ""); untouched fields keep the row's earlier edits. A changed field equal to the stored value now is no longer
-  // an edit. A changed field whose stored value moved since it was seen is a conflict: { draft: null, conflicts }.
-  H.editRow = function (d, iccid, live, opened, form) {
-    var now = H.baseForm(live || null), edits = Object.assign({}, d.edits[iccid] || {});
-    var seen = Object.assign({}, (d.seen || {})[iccid] || {}), conflicts = [];
-    FIELDS.forEach(function (k) {
-      if (!own(form, k)) return;
-      var v = norm(k, form[k]);
-      if (same(k, v, norm(k, opened.form[k]))) return;
-      var was = own(seen, k) ? seen[k] : norm(k, opened.base[k]), cur = norm(k, now[k]);
-      if (same(k, v, cur)) { delete edits[k]; delete seen[k]; return; }
-      if (!same(k, cur, was)) { conflicts.push(k); return; }
-      edits[k] = v;
-      seen[k] = was;
-    });
-    if (conflicts.length) return { draft: null, conflicts: conflicts };
-    var out = copy(d);
-    out.edits[iccid] = edits;
-    out.seen = out.seen || {};
-    out.seen[iccid] = seen;
-    return { draft: out, conflicts: [] };
-  };
-
-  // What a dialog remembers when it opens, for H.editRow.
-  H.opened = function (live, edits) { return { base: H.baseForm(live || null), form: H.formFor(live || null, edits) }; };
 
   function isGb(s) { return /^\d{1,7}(\.\d{1,3})?$/.test(trim(s)) && Number(s) <= 1e6; }
   function realDate(s) {
@@ -229,46 +100,10 @@ module.exports = (function () {
 
   function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
 
-  // set_config's params: the order, `enabled` and leave_seed only when the owner changed that switch (an omitted one
-  // keeps the router's stored value), per row its ICCID plus only the fields changed here (FIELDS only), and `remove`
-  // (the ICCIDs taken off the list, never also in `profiles`) only when there is one.
-  H.toParams = function (d) {
-    var rm = d.removed || {};
-    var out = {
-      profiles: d.order.filter(function (k) { return !rm[k]; }).map(function (iccid) {
-        var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
-        if (a && !a.saved) row.enabled = true;
-        Object.keys(e).forEach(function (k) { if (FIELDS.indexOf(k) >= 0) row[k] = param(k, e[k]); });
-        return row;
-      })
-    };
-    GLOBALS.forEach(function (g) { if (g.param && touched(d, g) && typeof d[g.field] === "boolean") out[g.param] = d[g.field]; });
-    if (Object.keys(rm).length) out.remove = Object.keys(rm);
-    return out;
-  };
-
-  // After a successful save: exactly the payload sent becomes the saved base; later edits stay.
-  H.afterSave = function (d, params) {
-    var out = copy(d);
-    out.seen = out.seen || {};
-    GLOBALS.forEach(function (g) { if (g.param && own(params, g.param)) out[g.base] = params[g.param]; });
-    out.baseOrder = params.profiles.map(function (r) { return r.iccid; });
-    out.orderMoved = false;
-    out.removed = out.removed || {};
-    (params.remove || []).forEach(function (k) { delete out.removed[k]; });
-    params.profiles.forEach(function (r) {
-      var e = out.edits[r.iccid], seen = out.seen[r.iccid] || {};
-      if (e) {
-        Object.keys(e).forEach(function (k) { if (own(r, k) && param(k, e[k]) === r[k]) { delete e[k]; delete seen[k]; } });
-        if (!Object.keys(e).length) { delete out.edits[r.iccid]; delete out.seen[r.iccid]; }
-      }
-      if (out.added[r.iccid]) out.added[r.iccid].saved = true;
-    });
-    return out;
-  };
-
   // ---- Auto-save requests: one per action, the smallest partial set_config (null: it would change nothing) ----
-  // The fields the Edit dialog sends (Use is a switch in the row, never in the dialog).
+  // The fields the Edit dialog sends (Use is a switch in the row, never in the dialog). Never home_mcc: the status
+  // gives the effective home country (config or learned), so the page shows it read-only and set_config keeps a
+  // config override because it is never sent.
   var EDIT_FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat"];
   function partial(extra) { return Object.assign({ partial: true }, extra); }
 
@@ -279,7 +114,7 @@ module.exports = (function () {
 
   // leave_seed only when the status reports it (a setting the router does not report is never sent).
   H.reqRecovery = function (s, v) {
-    var cur = LEAVE.read(s);
+    var cur = leaveOf(s);
     return cur === null || v === cur ? null : partial({ leave_seed: v });
   };
 
@@ -309,53 +144,44 @@ module.exports = (function () {
     return !H.sameSet(stored, order) || sameList(stored, order) ? null : partial({ order: order.slice() });
   };
 
-  // A pending removal put back into an order: after the nearest of the rows before it that is still in the order, else
-  // first. The rows before it are r.after (nearest first) when it was removed from an edited order, else the rows
-  // before it in the router's order now (base).
-  function putBack(order, iccid, r, base) {
-    var i = base.indexOf(iccid), refs = r.after || (i < 0 ? [] : base.slice(0, i).reverse()), at = 0;
-    for (var j = 0; j < refs.length; j++) {
-      var k = order.indexOf(refs[j]);
-      if (k >= 0) { at = k + 1; break; }
-    }
-    var out = order.slice();
-    out.splice(at, 0, iccid);
-    return out;
-  }
-  // The drafted order with every pending removal put back.
-  function fullOrder(d) {
-    var rm = d.removed || {};
-    return Object.keys(rm).reduce(function (o, k) { return putBack(o, k, rm[k], d.baseOrder); }, d.order);
-  }
+  // The router's refusal of an order whose set of profiles is not the stored one.
+  var LIST_CHANGED = "The list changed on the router. Reload and try again.";
+  H.listChanged = function (r) { return !!r && Array.isArray(r.errors) && r.errors.indexOf(LIST_CHANGED) >= 0; };
 
-  // A row taken off the list (pure): it leaves the order and its edits go. A configured row becomes a pending removal
-  // (info: { name, isSeed }, for the not-managed list); a row added in this draft is only un-added. When the owner had
-  // reordered (judged with the pending removals put back), the removal keeps the rows drafted before it, nearest first
-  // (after), so Undo puts it back there.
-  H.removeRow = function (d, iccid, info) {
-    var out = copy(d), full = fullOrder(d);
-    var plain = d.baseOrder.concat(full.filter(function (k) { return d.baseOrder.indexOf(k) < 0; }));
-    out.removed = out.removed || {};
-    out.order = out.order.filter(function (k) { return k !== iccid; });
-    delete out.edits[iccid];
-    if (out.seen) delete out.seen[iccid];
-    var a = out.added[iccid];
-    delete out.added[iccid];
-    if (a && !a.saved) return out;
-    out.removed[iccid] = { name: (info && info.name) || "", isSeed: !!(info && info.isSeed) };
-    if (!sameList(full, plain.filter(function (k) { return full.indexOf(k) >= 0; })))
-      out.removed[iccid].after = full.slice(0, full.indexOf(iccid)).reverse();
-    return out;
+  // A request that sets a reset date of today or earlier: saving it resets the counter at once.
+  H.resetsNow = function (req, s) {
+    return ((req && req.profiles) || []).some(function (r) {
+      return typeof r.next_reset === "string" && r.next_reset !== "" && r.next_reset <= s.today;
+    });
   };
 
-  // Undo of a removal (pure): the row comes back with its stored values, at its drafted position when it was removed
-  // from an edited order, else at its router position, so an untouched order is unchanged again.
-  H.restoreRow = function (d, iccid) {
-    if (!d.removed || !d.removed[iccid]) return d;
-    var out = copy(d);
-    out.order = putBack(out.order, iccid, out.removed[iccid], out.baseOrder);
-    delete out.removed[iccid];
-    return out;
+  // The optimistic value of a request (pure): what the page shows from the send until a get_status issued after it
+  // is accepted. { enabled?, leaveSeed?, edits: { iccid: sent fields }, removed: { iccid: true }, order? }.
+  H.overlayOf = function (req) {
+    var ov = { edits: {}, removed: {} };
+    if (own(req, "enabled")) ov.enabled = req.enabled;
+    if (own(req, "leave_seed")) ov.leaveSeed = req.leave_seed;
+    (req.profiles || []).forEach(function (r) {
+      var e = {};
+      Object.keys(r).forEach(function (k) { if (k !== "iccid") e[k] = r[k]; });
+      ov.edits[r.iccid] = e;
+    });
+    (req.remove || []).forEach(function (k) { ov.removed[k] = true; });
+    if (req.order) ov.order = req.order.slice();
+    return ov;
+  };
+
+  // What the page shows (pure): the router's status under an overlay (ov) and the order mode's working order (work),
+  // as { enabled, leaveSeed, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
+  // names, then any it lacks in the router's order; a removal in flight is left out.
+  H.view = function (s, ov, work) {
+    ov = ov || { edits: {}, removed: {} };
+    var stored = H.order(s), rm = ov.removed || {};
+    var want = (work || ov.order || stored).filter(function (k) { return stored.indexOf(k) >= 0; });
+    var order = want.concat(stored.filter(function (k) { return want.indexOf(k) < 0; }))
+      .filter(function (k) { return !rm[k]; });
+    return { enabled: own(ov, "enabled") ? ov.enabled : s.enabled, leaveSeed: own(ov, "leaveSeed") ? ov.leaveSeed : leaveOf(s),
+      order: order, edits: ov.edits || {} };
   };
 
   // The Remove dialog's line for the profile in use, as { key, values }, or null for another profile. The daemon never
@@ -369,9 +195,6 @@ module.exports = (function () {
     if (m === 1) return { key: "remove_in_use_seed_one", values: { n: m } };
     return { key: "remove_in_use_seed_n", values: { n: m } };
   };
-
-  // Where focus goes after a save: the master switch when Save is disabled again (saved), else Save to retry.
-  H.focusAfterSave = function (ok) { return ok ? "esa-master" : "esa-save"; };
 
   // Reorder, pure: the item at `from` moves to `to`; out-of-range moves return the list unchanged.
   H.moveTo = function (list, from, to) {
@@ -389,14 +212,6 @@ module.exports = (function () {
     if (dir === "up" && position <= 1) return "down";
     if (dir === "down" && position >= count) return "up";
     return dir;
-  };
-
-  // Rows whose edited reset date is today or earlier: saving resets their counter at once.
-  H.resetsNow = function (d, s) {
-    return d.order.filter(function (k) {
-      var e = d.edits[k];
-      return e && e.next_reset && e.next_reset <= s.today;
-    });
   };
 
   // Usage correction: only the fields typed; errors as { field: key }.
@@ -504,8 +319,7 @@ module.exports = (function () {
   };
 
   // A state badge: translation key, values, tone (success, warning, error, plain).
-  H.badge = function (p, isNew) {
-    if (isNew) return { key: "state_new", tone: "info" };
+  H.badge = function (p) {
     var st = p.state;
     if (st === "active") return { key: "state_active", tone: "success" };
     if (st === "cooldown") return { key: p.cooldown_until ? "state_cooldown" : "state_cooldown_plain",
@@ -526,31 +340,27 @@ module.exports = (function () {
       remove: { key: "remove_label", values: v } };
   };
 
-  // The view model of one profile row: everything a row layout draws, already in words and numbers.
-  H.rowView = function (iccid, i, d, s) {
-    var p = s.profiles.filter(function (x) { return x.iccid === iccid; })[0];
-    var a = d.added[iccid], e = d.edits[iccid] || {};
-    var isNew = !p;
-    if (!p) {
-      var u = (s.unconfigured || []).filter(function (x) { return x.iccid === iccid; })[0] || {};
-      p = { iccid: iccid, name: (a && a.cardName) || u.name || "", total_bytes: 0, roaming_bytes: 0, signal_level: 0,
-        is_seed: u.is_seed === true || (!!a && a.isSeed === true) };
-    }
-    var f = H.formFor(isNew ? null : p, e);
-    var limit = function (v) { return v === "" ? null : Number(v) * 1e9; };
+  // The view model of one profile row: everything a row layout draws, already in words and numbers. v: the page's view
+  // (H.view); a request in flight shows its values (v.edits).
+  H.rowView = function (iccid, i, v, s) {
+    var p = s.profiles.filter(function (x) { return x.iccid === iccid; })[0] ||
+      { iccid: iccid, name: "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
+    var e = v.edits[iccid] || {};
+    var f = H.formFor(p, e);
+    var limit = function (x) { return x === "" ? null : Number(x) * 1e9; };
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
     var name = H.mask(p.name) || H.last4(iccid);
     return {
-      iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
-      name: name, isSeed: p.is_seed === true, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
+      iccid: iccid, position: i + 1, count: v.order.length, last4: H.last4(iccid),
+      name: name, isSeed: p.is_seed === true,
       labels: H.rowLabels(name), refs: H.rowRefs(iccid),
-      enabled: f.enabled, badge: H.badge(p, isNew),
+      enabled: f.enabled, badge: H.badge(p),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
       roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
       reset: resetDate ? { date: H.dateText(resetDate, s.today), repeat: f.repeat } : null,
       signal: sig ? H.signalView(p.signal_level, sig, s.now) : null,
-      canSetUsage: !isNew && s.adjust_pending !== true
+      canSetUsage: s.adjust_pending !== true
     };
   };
 
@@ -639,23 +449,15 @@ module.exports = (function () {
   // The recovery switch is on the page: the card is on its Seed Profile, no switch is pending (the Seed Profile block is
   // hidden then) and the status reports leave_seed.
   H.recoveryShown = function (s) {
-    return !!s && !s.switch && s.active_kind === "seed" && LEAVE.read(s) !== null;
+    return !!s && !s.switch && s.active_kind === "seed" && leaveOf(s) !== null;
   };
 
-  // A recovery edit the page no longer shows is never saved: { draft, dropped } with that one edit taken back when the
-  // switch is hidden. Other edits stay.
-  H.dropHidden = function (d, s) {
-    if (!d || !touched(d, LEAVE) || H.recoveryShown(s)) return { draft: d, dropped: false };
-    var out = copy(d);
-    out[LEAVE.field] = out[LEAVE.base];
-    return { draft: out, dropped: true };
-  };
-
-  // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
-  H.headerView = function (s, d, ageS, sinceS) {
-    return { enabled: d.enabled, leaveSeed: d.leaveSeed, showLeave: H.recoveryShown(s) && typeof d.leaveSeed === "boolean",
+  // The header's view model from the page's view (H.view): what runs now (now), the setup-profile part (seed) and the
+  // freshness.
+  H.headerView = function (s, v, ageS, sinceS) {
+    return { enabled: v.enabled, leaveSeed: v.leaveSeed, showLeave: H.recoveryShown(s) && typeof v.leaveSeed === "boolean",
       leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
-      seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
+      seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS) };
   };
 
   // The page-level phase of the active profile, for the live region: a setup-profile phase, unmanaged or unknown;
@@ -734,14 +536,28 @@ module.exports = (function () {
 
   // The refs (Vue only, never in the DOM) of the controls that open a row's dialogs; focus returns to them on close.
   H.rowRefs = function (iccid) {
-    return { actions: "esa-more-" + iccid, up: "esa-up-" + iccid, down: "esa-down-" + iccid };
+    return { actions: "esa-more-" + iccid, up: "esa-up-" + iccid, down: "esa-down-" + iccid, use: "esa-use-" + iccid };
   };
 
   // aria-describedby and aria-invalid of a field: its error text first (if any), then its help texts.
-  // A reply from set_config or set_usage as a refusal to keep on the page: null when it was accepted.
+  // A reply from set_config, set_usage or rearm_seed as a refusal to keep on screen: null when it was accepted. For the
+  // Edit dialog an error about one of its fields goes under that field (fields), the rest stay in errors.
   H.refusal = function (r, where) {
     if (r && r.ok) return null;
-    return { where: where, errors: ((r && r.errors) || []).map(String) };
+    var out = { where: where, errors: [], fields: {} };
+    ((r && r.errors) || []).map(String).forEach(function (e) {
+      var f = where === "edit" ? H.errorField(e) : null;
+      if (f && !out.fields[f]) out.fields[f] = e;
+      else out.errors.push(e);
+    });
+    return out;
+  };
+
+  // The Edit field a router error names (its option word, or "reset date"), or null. Never by the profile's position:
+  // with partial, a validation error numbers the stored order.
+  H.errorField = function (e) {
+    var m = /\b(total_gb|roaming_gb|next_reset|repeat)\b/.exec(String(e));
+    return m ? m[1] : /reset date/.test(String(e)) ? "next_reset" : null;
   };
 
   H.fieldAria = function (id, errKey, hintIds) {
@@ -780,22 +596,17 @@ module.exports = (function () {
     return null;
   };
 
-  // Card profiles not in the list yet (and not added in this draft).
-  H.unmanaged = function (s, d) {
-    return (s.unconfigured || []).filter(function (u) { return d.order.indexOf(u.iccid) < 0; });
+  // Card profiles not in the list yet.
+  H.unmanaged = function (s) {
+    var stored = H.order(s);
+    return (s.unconfigured || []).filter(function (u) { return stored.indexOf(u.iccid) < 0; });
   };
 
-  // The "not managed" list: the removals waiting for Save first (removed: true, Undo), then the card's profiles not in
-  // the list (Add) when the card list is known. name: masked, or null for an unnamed card profile.
-  H.notManaged = function (s, d) {
-    var rm = d.removed || {};
-    var pending = Object.keys(rm).map(function (k) {
-      return { iccid: k, name: H.mask(rm[k].name) || H.last4(k), isSeed: rm[k].isSeed === true, removed: true };
-    });
-    var card = s.card_known === false ? [] : H.unmanaged(s, d).filter(function (u) { return !rm[u.iccid]; }).map(function (u) {
-      return { iccid: u.iccid, name: H.mask(u.name) || null, isSeed: u.is_seed === true, removed: false };
-    });
-    return pending.concat(card);
+  // The "not managed" list: the card's profiles not in the list (Add) when the card list is known. name: masked, or
+  // null for an unnamed card profile.
+  H.notManaged = function (s) {
+    if (s.card_known === false) return [];
+    return H.unmanaged(s).map(function (u) { return { iccid: u.iccid, name: H.mask(u.name) || null, isSeed: u.is_seed === true }; });
   };
 
   // ---- styles: theme variables only, so the panel's light and dark themes both apply ----
@@ -835,9 +646,8 @@ module.exports = (function () {
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
     W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
     // Header: the left column (the master switch) grows and keeps 280 px, so its help stays on one or two lines; the right
-    // column (Now over the Save group, aligned right) is 400 px, room for "Unsaved changes", Discard and Save on one line,
-    // and wraps below as a whole when both do not fit (under a 712 px card body). On the setup profile the right column
-    // takes the full width: its block holds the recovery switch and Rearm.
+    // column ("Now") is 400 px and wraps below as a whole when both do not fit (under a 712 px card body). On the setup
+    // profile the right column takes the full width: its block holds the recovery switch and Rearm.
     W + ".esa-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding:4px 0}",
     W + ".esa-head-left{display:flex;flex-direction:column;gap:16px;flex:999 1 0;min-width:min(100%,280px)}",
     W + ".esa-head-right{display:flex;flex-direction:column;gap:16px;flex:1 1 400px;min-width:0}",
@@ -848,8 +658,6 @@ module.exports = (function () {
     W + ".esa-head-now{min-width:0}",
     W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
-    W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
-    W + ".esa-save .gl-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-fresh{color:var(--text-weak);font-size:13px;margin-top:4px}",
     W + ".esa-fresh.is-warning{color:" + INK("warning") + ";font-weight:700}",
     W + ".esa-fresh.is-info{color:" + INK("primary") + ";font-weight:700}",
@@ -859,8 +667,6 @@ module.exports = (function () {
     W + ".esa-seed-hint{margin:4px 0 0;color:var(--text-weak);font-size:13px;line-height:1.5}",
     W + ".esa-rearm{margin-top:8px}" + W + ".esa-rearm .gl-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-rearm-tips{margin-top:8px}",
-    W + ".esa-dropped{flex:1 1 100%;margin:0;text-align:right;color:var(--text-weak);font-size:13px;line-height:1.5}",
-    W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
     // The profiles table (hand-made in the stock table look: gl-table is ElTable, whose fixed columns cannot stack).
     // No gutter of our own: gl-card's container pads 20 px, and the first and last cells drop their side padding, so the
     // table lines up with the card header's title and button (the stock eSIM page pads its cells 15px 10px the same way).
@@ -890,7 +696,6 @@ module.exports = (function () {
     W + ".esa-table tr>:first-child{padding-left:0}" + W + ".esa-table tr>:last-child{padding-right:0}",
     W + ".esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-row:last-child{border-bottom:0}",
-    W + ".esa-row.is-changed>td:first-child{box-shadow:inset 3px 0 0 var(--warning)}",
     W + ".esa-c-ord{width:46px;white-space:nowrap}",
     W + ".esa-c-ord>div{display:flex;align-items:center;gap:10px}",
     // Fixed widths for the short columns; Usage, the one auto column, takes the rest.
@@ -902,6 +707,7 @@ module.exports = (function () {
     W + ".esa-c-act{width:40px}",
     W + ".esa-ph{display:none}",
     W + ".esa-order-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-order-btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end}",
     // Move buttons: a compact pair. Each button is the hit area (24 x 18 px, 6 px apart, so 24 px circles on their
     // centres do not overlap: WCAG 2.5.8 spacing); the 22 x 18 px glyph box inside is what shows. Stacked: 40 x 40 by size.
     W + ".esa-move{display:flex;flex-direction:column;gap:6px;flex:none}",
@@ -930,7 +736,7 @@ module.exports = (function () {
       ".gl-dropdown-wrapper .esa-menuitem:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     W + ".esa-h:focus:not(:focus-visible){outline:0}",
     // The stock gl-button shows no focus at all (outline none, same look focused; measured on Cancel/Apply), so the
-    // page's own buttons (Save, Discard, Change order, Add, dialog buttons) get a keyboard ring.
+    // page's own buttons (Change order, Cancel, Done, Add, dialog buttons) get a keyboard ring.
     W + ".gl-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}",
     // The position: a light filled disc with the number in the regular text colour (the design's stock .num look).
     W + ".esa-pos{width:24px;height:24px;border-radius:50%;background:" + WASH(9, "var(--background-card)") + ";" +
@@ -1036,17 +842,19 @@ module.exports = (function () {
   // ---- render: stock components first; hand-made parts are named ----
   var render = {};
 
-  // gl-switch is a div with role=switch; it gets a tab stop and Enter/Space here.
+  // gl-switch is a div with role=switch; it gets a tab stop and Enter/Space here. disabled (locked while a request is
+  // in flight) keeps the tab stop, so a focused switch stays focused; off (not usable in this mode) takes it away.
   render.toggle = function (h, value, label, onChange, opts) {
     opts = opts || {};
+    var locked = !!opts.disabled || !!opts.off;
     return h("gl-switch", { ref: opts.ref,
-      attrs: { value: value, disabled: !!opts.disabled, size: opts.size || "medium", tabindex: opts.disabled ? -1 : 0,
+      attrs: { value: value, disabled: locked, size: opts.size || "medium", tabindex: opts.off ? -1 : 0,
         "aria-label": label, "aria-describedby": opts.describedby },
       on: { change: function (v) { onChange(v); } },
       nativeOn: { keydown: function (ev) {
-        if (opts.disabled || (ev.key !== "Enter" && ev.key !== " ")) return;
+        if (ev.key !== "Enter" && ev.key !== " ") return;
         ev.preventDefault();
-        onChange(!value);
+        if (!locked) onChange(!value);
       } }
     });
   };
@@ -1066,14 +874,14 @@ module.exports = (function () {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
-  // The header card: the master switch on the left; on the right, "Now" over the Save group. The recovery switch is a
-  // rare-case setting: it shows only on the setup profile, inside that state's block (render.seed).
+  // The header card: the master switch on the left, "Now" on the right. The recovery switch is a rare-case setting:
+  // it shows only on the setup profile, inside that state's block (render.seed). Each switch applies at once.
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true),
       h("div", { staticClass: "esa-head", class: { "is-seed": !!hv.seed } }, [
         h("div", { staticClass: "esa-head-left" }, [h("div", { staticClass: "esa-head-switch" }, [
-          render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; },
+          render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.setMaster(v); },
             { disabled: locked, ref: "esa-master" }),
           h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
             h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
@@ -1081,8 +889,7 @@ module.exports = (function () {
         h("div", { staticClass: "esa-head-right" }, [
           h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
             h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))].concat(render.seed(h, vm, hv.seed, hv), [
-            h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone }, t(hv.fresh.key, hv.fresh.values))])),
-          render.saveBar(h, vm, hv)
+            h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone }, t(hv.fresh.key, hv.fresh.values))]))
         ])
       ])]);
   };
@@ -1096,7 +903,7 @@ module.exports = (function () {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
     if (hv.showLeave) out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
-      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
+      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.setRecovery(v); },
         { disabled: vm.saving, ref: "esa-leave", describedby: "esa-leave-help" }),
       h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
         h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
@@ -1110,18 +917,6 @@ module.exports = (function () {
     out.push(render.refused(h, vm, "rearm"));
     out.push(h("p", { staticClass: "esa-seed-hint" }, t("seed_hint")));
     return out;
-  };
-
-  render.saveBar = function (h, vm, hv) {
-    var t = vm.tr;
-    return h("div", { staticClass: "esa-save" }, [
-      // A quiet line (no role): the live region already said it once.
-      vm.dropNote ? h("p", { staticClass: "esa-dropped" }, t("seed_edit_dropped")) : null,
-      hv.dirty ? h("span", { staticClass: "esa-unsaved" }, t("unsaved")) : null,
-      hv.dirty ? render.button(h, t("discard"), vm.discard, { disabled: vm.saving }) : null,
-      render.button(h, t("save"), vm.save, { type: "primary", disabled: !hv.dirty || vm.saving || !vm.canSave,
-        loading: vm.saving }, { ref: "esa-save" })
-    ]);
   };
 
   render.alerts = function (h, vm) {
@@ -1206,7 +1001,7 @@ module.exports = (function () {
     var cell = function (col, kids) { return h("td", { staticClass: "esa-c-" + col, attrs: { role: "cell" } }, kids); };
     var when = rv.reset ? [h("span", { staticClass: "esa-ph" }, t("resets_lead") + " "),
       h("span", rv.reset.date + ", " + t("repeat_" + rv.reset.repeat + "_short"))] : [h("span", t("no_reset"))];
-    return h("tr", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed }, attrs: { role: "row" } }, [
+    return h("tr", { key: rv.iccid, staticClass: "esa-row", attrs: { role: "row" } }, [
       cell("ord", [h("div", [ordering ? render.moveButtons(h, vm, rv) : null,
         h("span", { staticClass: "esa-pos" }, String(rv.position))])]),
       cell("name", [h("div", { staticClass: "esa-name-line" }, [
@@ -1217,7 +1012,7 @@ module.exports = (function () {
       cell("reset", when),
       cell("sig", [render.signal(h, vm, rv.signal)]),
       cell("on", [render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
-        function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering, describedby: H.tipId("on") })]),
+        function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked, off: ordering, ref: rv.refs.use, describedby: H.tipId("on") })]),
       cell("act", [ordering ? null : render.moreMenu(h, vm, rv)])
     ]);
   };
@@ -1268,9 +1063,9 @@ module.exports = (function () {
     return on ? [h("span", { staticClass: "esa-tag" }, vm.tr("seed_tag"))] : [];
   };
 
-  render.profiles = function (h, vm) {
-    var d = vm.draft, s = vm.status, t = vm.tr;
-    var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
+  render.profiles = function (h, vm, v) {
+    var s = vm.status, t = vm.tr;
+    var rows = v.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, v, s)); });
     var head = h("thead", { attrs: { role: "rowgroup" } }, [h("tr", { attrs: { role: "row" } }, COLUMNS.map(function (c) {
       var hidden = c === "ord" || c === "act";
       // aria-labelledby keeps the header's name to its word; the (i) button's own name is "About <column>".
@@ -1283,25 +1078,31 @@ module.exports = (function () {
       h("table", { staticClass: "esa-table",
       attrs: { role: "table", "aria-labelledby": "esa-h-profiles" } }, [head, h("tbody", { attrs: { role: "rowgroup" } }, rows)])])
       : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
-    var order = rows.length > 1 ? render.button(h, vm.ordering ? t("done") : t("change_order"), vm.toggleOrdering,
-      { disabled: vm.saving }, { slot: "header", ref: "esa-order", staticClass: "esa-order-btn" }) : null;
-    return render.card(h, t("profiles_title"), [order, body], "esa-h-profiles");
+    return render.card(h, t("profiles_title"), [rows.length > 1 || vm.ordering ? render.orderButtons(h, vm) : null, body],
+      "esa-h-profiles");
   };
 
-  // Profiles on the card not managed yet (H.notManaged): Add for a card profile; a removal waiting for Save shows here
-  // with a quiet note and Undo, also when the card cannot be read.
+  // The card header's order buttons: Change order; in the mode, Cancel (nothing is sent) and Done (sends the new order
+  // once, in the stock loading state). Done and Change order share the ref focus returns to.
+  render.orderButtons = function (h, vm) {
+    var t = vm.tr;
+    if (!vm.ordering) return render.button(h, t("change_order"), vm.startOrder, { disabled: vm.saving },
+      { slot: "header", ref: "esa-order", staticClass: "esa-order-btn" });
+    return h("div", { slot: "header", staticClass: "esa-order-btns" }, [
+      render.button(h, t("cancel"), vm.cancelOrder, { disabled: vm.saving }, { ref: "esa-order-cancel", staticClass: "esa-order-btn" }),
+      render.button(h, t("done"), vm.doneOrder, sendAttrs(vm, "order"), { ref: "esa-order", staticClass: "esa-order-btn" })
+    ]);
+  };
+
+  // Profiles on the card not managed yet (H.notManaged), each with Add. Add applies at once.
   render.unmanaged = function (h, vm) {
-    var t = vm.tr, s = vm.status, list = H.notManaged(s, vm.draft);
-    var items = list.map(function (u) {
-      var name = u.name || t("unnamed"), sub = [h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))];
-      if (u.removed) sub.push(h("div", { staticClass: "esa-sub" }, t("remove_pending_note")));
-      var btn = u.removed
-        ? render.button(h, t("undo"), function () { vm.undoRemove(u.iccid); }, { disabled: vm.saving,
-          "aria-label": t("undo_label", { name: name }) }, { ref: "esa-undo-" + u.iccid })
-        : render.button(h, t("add"), function () { vm.add(u); }, { disabled: vm.saving,
-          "aria-label": u.isSeed ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) });
+    var t = vm.tr, s = vm.status;
+    var items = H.notManaged(s).map(function (u) {
+      var name = u.name || t("unnamed");
+      var btn = render.button(h, t("add"), function () { vm.add(u); }, sendAttrs(vm, "add:" + u.iccid, { type: "default",
+        "aria-label": u.isSeed ? t("add_seed_label", { name: name }) : t("add_label", { name: name }) }), { ref: "esa-add-" + u.iccid });
       return h("li", { key: u.iccid }, [h("div", [h("div", { staticClass: "esa-name-line" }, [h("span", { staticClass: "esa-strong-sm" }, name)]
-        .concat(render.seedTag(h, vm, u.isSeed)))].concat(sub)), btn]);
+        .concat(render.seedTag(h, vm, u.isSeed))), h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: H.last4(u.iccid) }))]), btn]);
     });
     var body = [];
     if (items.length) body.push(h("ul", { staticClass: "esa-plain-list", attrs: { role: "list" } }, items));
@@ -1351,7 +1152,7 @@ module.exports = (function () {
     return h("el-dialog", {
       staticClass: "esa-dialog-wrap", ref: "esa-dlg-" + kind,
       attrs: { title: title, visible: open, "close-on-click-modal": false, "show-close": false },
-      on: { "update:visible": function (v) { if (!v) vm.closeDialog(); } },
+      on: { "update:visible": function (v) { if (!v) vm.dismiss(); } },
       nativeOn: { keydown: function (ev) { vm.dialogKey(ev, kind); } }
     }, [h("div", { staticClass: "dialog-main" }, body), h("div", { slot: "footer", staticClass: "esa-btns" }, buttons)]);
   };
@@ -1363,14 +1164,14 @@ module.exports = (function () {
 
   // Hand-made: an error as text under its field (the stock form item shows it only in a tooltip on focus).
   render.fieldError = function (h, vm, id, key) {
-    var e = (vm.formErrors || {})[key];
-    return e ? h("p", { staticClass: "esa-field-err", attrs: { id: id + "-err" } }, vm.tr(e)) : null;
+    var e = vm.fieldErr(key);
+    return e ? h("p", { staticClass: "esa-field-err", attrs: { id: id + "-err" } }, e) : null;
   };
 
   render.input = function (h, vm, id, key, extra, hints) {
     var f = vm.form;
     return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving }, extra || {},
-      H.fieldAria(id, (vm.formErrors || {})[key], hints)),
+      H.fieldAria(id, vm.fieldErr(key), hints)),
       on: { input: function (v) { vm.$set(f, key, v); } } });
   };
 
@@ -1386,17 +1187,15 @@ module.exports = (function () {
       repeat: rule("repeat") };
   }
 
-  // A refusal from the router stays on the page as a list until the next attempt, Discard or closing the dialog.
+  // A refusal from the router stays in its dialog (or by Rearm) until the next attempt or closing the dialog; an Edit
+  // error about a field is under that field instead. No live role: the stock message already said it (report).
   render.refused = function (h, vm, where) {
     var r = vm.refused;
     if (!r || r.where !== where) return null;
-    if (r.conflict) return h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } },
-      [h("gl-tips", { attrs: { state: "warning", tips: vm.tr("err_conflict") } })]);
+    if (!r.errors.length && Object.keys(r.fields).length) return null;
     var lines = r.errors.length ? r.errors : [""];
     var lead = where === "rearm" ? vm.tr("not_rearmed") : vm.tr("not_saved");
-    var cls = where === "usage" ? "esa-dialog-tips" : where === "rearm" ? "esa-tips esa-rearm-tips" : "esa-tips esa-block";
-    // The Rearm refusal is not a live alert: the stock message speaks it, and this block stays on the page to read.
-    return h("div", { staticClass: cls, attrs: where === "rearm" ? {} : { role: "alert" } },
+    return h("div", { staticClass: where === "rearm" ? "esa-tips esa-rearm-tips" : "esa-dialog-tips" },
       lines.map(function (e, i) {
         return h("gl-tips", { key: "r" + i, attrs: { state: "error", tips: lead + (e ? " " + e : "") } });
       }));
@@ -1428,17 +1227,17 @@ module.exports = (function () {
           render.input(h, vm, "esa-reset", "next_reset", { type: "date" })),
         render.formRow(h, vm, "esa-repeat", t("f_repeat"), "repeat",
           h("el-select", { attrs: Object.assign({ id: "esa-repeat", value: f.repeat, placeholder: t("choose"),
-            disabled: vm.saving }, H.fieldAria("esa-repeat", vm.formErrors.repeat)),
+            disabled: vm.saving }, H.fieldAria("esa-repeat", vm.fieldErr("repeat"))),
             on: { input: function (v) { vm.$set(f, "repeat", v); }, change: function (v) { vm.$set(f, "repeat", v); } } },
             REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); })))
       ])]),
       render.home(h, vm, H.homeView(vm.liveOf(vm.dialog.iccid))),
       h("p", { staticClass: "esa-note" }, t("name_hint")),
-      render.formErrors(h, vm)
+      render.formErrors(h, vm), render.refused(h, vm, "edit")
     ];
     return render.dialog(h, vm, "edit", name ? t("edit_title", { name: name }) : t("edit"), body, [
-      render.button(h, t("cancel"), vm.closeDialog),
-      render.button(h, t("apply"), vm.applyEdit, { type: "primary" })
+      render.button(h, t("cancel"), vm.closeDialog, { disabled: vm.saving }),
+      render.button(h, t("save"), vm.saveEdit, sendAttrs(vm, "edit"), { ref: "esa-edit-save" })
     ]);
   };
 
@@ -1475,24 +1274,33 @@ module.exports = (function () {
     ]);
   };
 
+  // "Reset usage now?" between the Edit dialog's Save and the send. Cancel returns to the Edit dialog.
   render.confirmDialog = function (h, vm) {
     var t = vm.tr, open = vm.dialog && vm.dialog.kind === "confirm";
-    var names = open ? vm.dialog.names.join(", ") : "";
     return render.dialog(h, vm, "confirm", t("confirm_title"),
-      open ? [h("p", { staticClass: "esa-muted" }, t("confirm_reset", { names: names }))] : [], [
-        render.button(h, t("cancel"), vm.closeDialog),
-        render.button(h, t("save_and_reset"), function () { vm.closeDialog(); vm.send(); }, { type: "primary" })
+      open ? [h("p", { staticClass: "esa-muted" }, t("confirm_reset", { names: vm.dialog.name }))] : [], [
+        render.button(h, t("cancel"), vm.cancelReset),
+        render.button(h, t("save_and_reset"), vm.confirmReset, { type: "primary" })
       ]);
   };
 
-  // Remove from list: a stock el-dialog. Focus starts on Cancel (H.FIRST_FIELD.remove); Remove changes the draft only.
+  // A dialog's primary button: the stock loading state while its request is in flight; every other control is
+  // disabled then.
+  function sendAttrs(vm, what, extra) {
+    var busy = vm.pending === what;
+    return Object.assign({ type: "primary", loading: busy, disabled: vm.saving && !busy }, extra || {});
+  }
+
+  // Remove from list: a stock el-dialog. Focus starts on Cancel (H.FIRST_FIELD.remove); Remove applies at once and
+  // the dialog closes when the router took it; a refusal stays in the dialog.
   render.removeDialog = function (h, vm) {
     var t = vm.tr, dl = vm.dialog, open = !!dl && dl.kind === "remove";
     var body = !open ? [] : [h("p", { staticClass: "esa-muted" }, t("remove_body"))]
-      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t(dl.inUse.key, dl.inUse.values))] : []);
+      .concat(dl.inUse ? [h("p", { staticClass: "esa-muted" }, t(dl.inUse.key, dl.inUse.values))] : [],
+        [render.refused(h, vm, "remove")]);
     return render.dialog(h, vm, "remove", open ? t("remove_title", { name: dl.name }) : t("remove"), body, [
-      render.button(h, t("cancel"), vm.closeDialog, { id: "esa-remove-cancel" }),
-      render.button(h, t("remove"), vm.confirmRemove, { type: "primary" })
+      render.button(h, t("cancel"), vm.closeDialog, { id: "esa-remove-cancel", disabled: vm.saving }),
+      render.button(h, t("remove"), vm.confirmRemove, sendAttrs(vm, "remove"), { ref: "esa-remove-ok" })
     ]);
   };
 
@@ -1508,17 +1316,20 @@ module.exports = (function () {
   var component = {
     name: "esim_autoswitch",
     data: function () {
-      return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
+      // overlay: the optimistic value of the request in flight (H.overlayOf), shown until a get_status issued after
+      // the write (number overlayUntil or later) is accepted. fetchSeq / acceptedSeq number the get_status calls;
+      // held: a reply that landed while a request was in flight. pending: what is in flight ("use", "add:<iccid>", ...).
+      // work: the order mode's working order.
+      return { status: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
         announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false, rearming: false,
-        colsOpen: false, dropNote: false };
+        colsOpen: false, overlay: null, overlayUntil: 0, fetchSeq: 0, acceptedSeq: 0, held: null, pending: null, work: null };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
     },
     computed: {
-      canEdit: function () { return H.usable(this.status) && !!this.draft; },
-      canSave: function () { return this.canEdit && !this.loadError; }
+      canEdit: function () { return H.usable(this.status); }
     },
     created: function () {
       injectStyle();
@@ -1551,7 +1362,7 @@ module.exports = (function () {
         this.notice();
       },
       // Writes to the live region; the same text twice is made different so it is spoken again.
-      say: function (text) { this.announce = text === this.announce ? text + "\u00a0" : text; },
+      say: function (text) { this.announce = text === this.announce ? text + " " : text; },
       // Announces a switch, the freshness warning coming or going, and the router not answering (or answering again);
       // extra (optional) is said after it in the same message, so neither overwrites the other.
       notice: function (extra) {
@@ -1567,17 +1378,24 @@ module.exports = (function () {
       rpc: function (method, params) {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
       },
-      // Escape anywhere closes an open column tip, whether hover or focus opened it (WCAG 1.4.13 dismissible).
-      onDocKey: function (ev) { if (ev.key === "Escape" || ev.key === "Esc") this.closeTips(); },
+      // Escape anywhere closes an open column tip, whether hover or focus opened it (WCAG 1.4.13 dismissible). With no
+      // tip open and no dialog, it cancels the order mode.
+      onDocKey: function (ev) {
+        if (ev.key !== "Escape" && ev.key !== "Esc") return;
+        if (!this.closeTips() && this.ordering && !this.dialog) this.cancelOrder();
+      },
+      // Closes every open column tip; true when one was open.
       closeTips: function () {
-        var refs = this.$refs || {};
+        var refs = this.$refs || {}, was = false;
         Object.keys(COL_TIPS).forEach(function (c) {
           var tip = refs["esa-tt-" + c];
           if (tip && tip.showPopper && tip.setExpectedState && tip.handleClosePopper) {
+            was = true;
             tip.setExpectedState(false);
             tip.handleClosePopper();
           }
         });
+        return was;
       },
       // el-tooltip sets aria-describedby to its popper's id when it mounts; point each (i) back at its own text.
       pointTips: function () {
@@ -1593,90 +1411,123 @@ module.exports = (function () {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         if (!this.busy && !this.saving) this.fetch();
       },
+      // Every get_status is numbered (land): a late reply never overwrites a newer one.
       fetch: function () {
-        var vm = this;
+        var vm = this, n = ++vm.fetchSeq;
         vm.busy = true;
-        return Promise.resolve().then(function () { return vm.rpc("get_status"); }).then(function (s) {
-          vm.accept(s);
-        }, function () { vm.loadError = true; vm.notice(); })
-          .then(function () { vm.loading = false; vm.busy = false; });
+        return Promise.resolve().then(function () { return vm.rpc("get_status"); })
+          .then(function (s) { vm.land(n, s, false); }, function () { vm.land(n, null, true); })
+          .then(function () { if (n === vm.fetchSeq) { vm.loading = false; vm.busy = false; } });
       },
-      // A get_status reply. Only a usable one feeds the draft; unsaved edits are kept, except a recovery edit whose
-      // switch is no longer shown (H.dropHidden): it is dropped and said once, with a quiet line by Save.
-      accept: function (s) {
+      // Reply n of get_status. One older than the last accepted is dropped, its failure too. While a request is in
+      // flight, a reply issued before its follow-up is held and applied when the request settles (release).
+      land: function (n, s, failed) {
+        if (n <= this.acceptedSeq) return;
+        if (this.saving && (!this.overlayUntil || n < this.overlayUntil)) {
+          if (!this.held || n > this.held.n) this.held = { n: n, s: s, failed: failed };
+          return;
+        }
+        this.acceptedSeq = n;
+        if (failed) { this.loadError = true; this.notice(); return; }
+        this.accept(s, n);
+      },
+      release: function () {
+        var x = this.held;
+        this.held = null;
+        if (x) this.land(x.n, x.s, x.failed);
+      },
+      // A get_status reply. n: its number; a reply issued after the last write settled ends that write's overlay.
+      accept: function (s, n) {
         if (!s || typeof s !== "object") { this.loadError = true; this.notice(); return; }
         this.loadError = false;
         this.status = s;
         this.receivedAt = this.nowMs = this.clock();
+        if (this.overlay && this.overlayUntil && n >= this.overlayUntil) this.overlay = null;
         if (!H.usable(s)) { this.notice(); return; }
-        var r = H.dropHidden(H.rebase(this.draft, s), s);
-        this.draft = r.draft;
-        if (r.dropped) this.dropNote = true;
-        this.notice(r.dropped ? this.tr("seed_edit_dropped") : "");
+        // The order mode keeps its working order through polls; when the set of profiles changed, it ends.
+        if (this.ordering && !this.saving && !H.sameSet(H.order(s), this.work)) this.leaveOrder(true);
+        this.notice();
         this.checkDialog();
       },
-      // P3: a dialog follows its ICCID; when the row is gone it closes and says so.
+      // What the page shows: the router's status under the request in flight and the order mode's working order.
+      view: function () { return H.view(this.status, this.overlay, this.ordering ? this.work : null); },
+      // A dialog follows its ICCID; when the row is gone it closes and says so. Not while a request is in flight: its
+      // own dialog closes when it settles.
       checkDialog: function () {
         var dl = this.dialog;
-        if (!dl || !dl.iccid) return;
-        var gone = dl.kind === "usage" ? !this.liveOf(dl.iccid) : this.draft.order.indexOf(dl.iccid) < 0;
-        if (gone) { this.closeDialog(); this.$message.warning(this.tr("row_gone")); }
+        if (!dl || !dl.iccid || this.saving) return;
+        if (!this.liveOf(dl.iccid)) { this.closeDialog(); this.$message.warning(this.tr("row_gone")); }
       },
       liveOf: function (iccid) {
         return ((this.status && this.status.profiles) || []).filter(function (p) { return p.iccid === iccid; })[0];
       },
-      nameOf: function (iccid) {
-        var i = this.draft.order.indexOf(iccid);
-        return i < 0 ? H.last4(iccid) : H.rowView(iccid, i, this.draft, this.status).name;
+      nameOf: function (iccid) { var p = this.liveOf(iccid); return (p && H.mask(p.name)) || H.last4(iccid); },
+      // One action, one set_config (a null request changes nothing and sends nothing). The control shows the new value
+      // at once (the overlay) and keeps it until the follow-up get_status is accepted; every control stays locked
+      // until that reply lands, because the requests are built from the router's last status. A refusal or an error
+      // takes the overlay back, so the control shows the router's value, and is shown once (report).
+      // opts: { focus: the ref that keeps focus on failure, done(reply): after a success and its re-poll,
+      // refused(reply): true when it handled the refusal itself }.
+      apply: function (req, what, opts) {
+        var vm = this, reply = null;
+        opts = opts || {};
+        if (!req || vm.saving || !vm.canEdit) return Promise.resolve(null);
+        vm.saving = true;
+        vm.pending = what;
+        vm.overlay = H.overlayOf(req);
+        vm.overlayUntil = 0;
+        vm.refused = null;
+        return Promise.resolve().then(function () { return vm.rpc("set_config", req); })
+          .then(function (r) { reply = r; }, function () { reply = null; })
+          .then(function () {
+            if (reply && reply.ok) { vm.overlayUntil = vm.fetchSeq + 1; return vm.fetch(); }
+            vm.overlay = null;
+          })
+          .then(function () {
+            var ok = !!(reply && reply.ok);
+            vm.saving = false;
+            vm.pending = null;
+            vm.release();
+            if (ok) { if (opts.done) opts.done(reply); }
+            else if (!(opts.refused && opts.refused(reply))) {
+              vm.report(reply, what);
+              if (opts.focus) vm.focusAfter(opts.focus);
+            }
+            vm.checkDialog();
+            return ok ? reply : reply || { ok: false, errors: [] };
+          });
       },
-      discard: function () {
-        this.draft = H.makeDraft(this.status);
-        this.dropNote = false;
-        this.refused = null;
-        this.ordering = false;
-        this.closeDialog();
-        this.say(this.tr("discarded"));
-        this.focusAfter("esa-master");
-      },
-      move: function (iccid, by) {
-        if (this.saving) return;
-        var next = H.moveBy(this.draft.order, iccid, by);
-        if (next.join() === this.draft.order.join()) return;
-        this.draft.order = next;
-        this.say(this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length }));
-      },
-      // Reorder mode: the header button enters and leaves it; the new order stays an unsaved change.
-      toggleOrdering: function () {
-        if (this.saving) return;
-        this.ordering = !this.ordering;
-        this.menuFor = null;
-      },
-      // A move button: moves the row, then keeps focus on that button (or its counterpart at an end) as the row moves.
-      moveRow: function (iccid, dir) {
-        var vm = this;
-        vm.move(iccid, dir === "up" ? -1 : 1);
-        var keep = H.focusAfterMove(vm.draft.order.indexOf(iccid) + 1, vm.draft.order.length, dir);
-        vm.$nextTick(function () {
-          var el = vm.refEl(H.rowRefs(iccid)[keep]);
-          if (el && el.focus) el.focus();
-        });
-      },
-      // The Use switch: an edit of one field, seen against the router's value now (a boolean changed elsewhere can
-      // only have changed to the owner's value, so it never conflicts).
+      setMaster: function (v) { return this.apply(H.reqMaster(this.status, v), "master", { focus: "esa-master" }); },
+      setRecovery: function (v) { return this.apply(H.reqRecovery(this.status, v), "recovery", { focus: "esa-leave" }); },
+      // The Use switch of a row.
       setEnabled: function (iccid, v) {
-        if (this.saving) return;
-        var p = this.liveOf(iccid), r = H.editRow(this.draft, iccid, p, H.opened(p, this.draft.edits[iccid]), { enabled: v });
-        if (r.draft) this.draft = r.draft;
+        var p = this.liveOf(iccid);
+        if (!p || this.ordering) return Promise.resolve(null);
+        return this.apply(H.reqUse(p, v), "use", { focus: H.rowRefs(iccid).use });
       },
+      // Add: the row arrives with the re-poll; focus goes to its ⋯ trigger and the addition is said.
       add: function (u) {
-        if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
-        this.$set(this.draft.added, u.iccid, { cardName: u.name || "", isSeed: u.is_seed === true || u.isSeed === true });
-        this.draft.order = this.draft.order.concat([u.iccid]);
+        var vm = this, k = u.iccid;
+        if (vm.liveOf(k)) return Promise.resolve(null);
+        return vm.apply(H.reqAdd(u), "add:" + k, { focus: "esa-add-" + k, done: function () {
+          if (!vm.liveOf(k)) return;
+          vm.say(vm.tr("added", { name: vm.nameOf(k) }));
+          vm.focusRef(H.rowRefs(k).actions);
+        } });
+      },
+      // Escape and the dialog's own close: a dialog whose request is in flight stays, so its refusal has a place.
+      // Closing "Reset usage now?" returns to the Edit dialog.
+      dismiss: function () {
+        var dl = this.dialog;
+        if (!dl) return;
+        if (dl.kind === "confirm") { this.cancelReset(); return; }
+        if (this.saving && (dl.kind === "edit" || dl.kind === "remove")) return;
+        this.closeDialog();
       },
       closeDialog: function () {
         this.dialog = null;
         this.formErrors = {};
-        if (this.refused && this.refused.where === "usage") this.refused = null;
+        if (this.refused && this.refused.where !== "rearm") this.refused = null;
       },
       // Focus: into a dialog when it opens, back to its opener (looked up by ref, so by ICCID) when it closes.
       onDialog: function (next, prev) {
@@ -1707,6 +1558,22 @@ module.exports = (function () {
       // The row actions menu (GlDropdown). Opening moves focus to its first item; closing returns it to the trigger
       // unless the person already moved focus elsewhere (a click outside).
       refEl: function (name) { var r = (this.$refs || {})[name]; return r ? r.$el || r : null; },
+      // Focus to a control after the next render (it may only exist then).
+      focusRef: function (ref) {
+        var vm = this;
+        vm.$nextTick(function () { var el = vm.refEl(ref); if (el && el.focus) el.focus(); });
+      },
+      // After a refusal: focus back on the control, unless the person already moved it elsewhere. A loading button is
+      // natively disabled, which drops its focus.
+      focusAfter: function (ref) {
+        var vm = this;
+        vm.$nextTick(function () {
+          var a = typeof document !== "undefined" ? document.activeElement : null;
+          var lost = !a || a === document.body || !a.isConnected || a.disabled === true;
+          var el = vm.refEl(ref);
+          if (lost && el && el.focus && !el.disabled) el.focus();
+        });
+      },
       menuShown: function (k) {
         var vm = this;
         vm.menuFor = k;
@@ -1759,70 +1626,122 @@ module.exports = (function () {
         ev.preventDefault();
         list[next].focus();
       },
-      openEdit: function (iccid) {
-        if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
-        var opened = H.opened(this.liveOf(iccid), this.draft.edits[iccid]);
-        this.form = copy(opened.form);
-        this.formErrors = {};
-        this.opener = H.rowRefs(iccid).actions;
-        this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid), opened: opened };
+      // Change order: a working order, local to the page until Done. Polls do not reorder it (H.view).
+      startOrder: function () {
+        if (this.saving || !this.canEdit) return;
+        this.work = H.order(this.status);
+        this.ordering = true;
+        this.menuFor = null;
       },
-      // Apply: only the fields changed in the form. A changed field that also changed on the router since the dialog
-      // opened is marked under the field and nothing is applied.
-      applyEdit: function () {
-        var dl = this.dialog;
-        if (!dl || dl.kind !== "edit") return;
-        if (this.draft.order.indexOf(dl.iccid) < 0) { this.checkDialog(); return; }
-        this.formErrors = H.checkEdit(this.form);
-        var ref = this.$refs && this.$refs.editForm;
-        if (ref && ref.validate) ref.validate(function () {});
-        if (Object.keys(this.formErrors).length) return;
-        var r = H.editRow(this.draft, dl.iccid, this.liveOf(dl.iccid), dl.opened, this.form), errs = {};
-        if (!r.draft) {
-          r.conflicts.forEach(function (k) { errs[k] = "err_conflict"; });
-          this.formErrors = errs;
-          return;
-        }
-        this.draft = r.draft;
-        this.closeDialog();
+      // Leaves the mode; changed: the set of profiles changed on the router, said with the router's own words.
+      leaveOrder: function (changed) {
+        this.ordering = false;
+        this.work = null;
+        if (changed) { this.$message.warning(this.tr("list_changed")); this.focusRef("esa-order"); }
       },
-      // Remove from list: asks first (a stock dialog); a row added in this draft is simply un-added.
-      openRemove: function (iccid) {
-        if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
-        var a = this.draft.added[iccid], name = this.nameOf(iccid), vm = this;
-        if (a && !a.saved) {
-          this.draft = H.removeRow(this.draft, iccid);
-          this.say(this.tr("unadded", { name: name }));
-          this.opener = "esa-h-profiles";
-          this.$nextTick(function () { vm.focusOpener(); });
-          return;
-        }
-        this.opener = H.rowRefs(iccid).actions;
-        this.dialog = { kind: "remove", iccid: iccid, name: name, inUse: H.removeInUse(this.status, iccid) };
+      // Cancel (and Escape): nothing is sent.
+      cancelOrder: function () {
+        if (!this.ordering || this.saving) return;
+        this.leaveOrder();
+        this.focusRef("esa-order");
       },
-      // Remove in the dialog: a draft change like any other; Save sends it.
-      confirmRemove: function () {
-        var dl = this.dialog;
-        if (!dl || dl.kind !== "remove") return;
-        if (this.draft.order.indexOf(dl.iccid) < 0) { this.checkDialog(); return; }
-        var p = this.liveOf(dl.iccid);
-        this.draft = H.removeRow(this.draft, dl.iccid, { name: (p && p.name) || dl.name, isSeed: !!p && p.is_seed === true });
-        this.opener = "esa-h-profiles";
-        this.closeDialog();
-        this.say(this.tr("removed_pending", { name: dl.name }));
-      },
-      // Undo in the not-managed list: the row returns with its stored values; focus goes to its ⋯ trigger.
-      undoRemove: function (iccid) {
-        if (this.saving || !(this.draft.removed || {})[iccid]) return;
+      // Done: the order goes once when it changed. A refusal keeps the mode, unless it says the list changed.
+      doneOrder: function () {
         var vm = this;
-        this.draft = H.restoreRow(this.draft, iccid);
-        this.say(this.tr("restored", { name: this.nameOf(iccid) }));
-        this.$nextTick(function () { var el = vm.refEl(H.rowRefs(iccid).actions); if (el && el.focus) el.focus(); });
+        if (!vm.ordering || vm.saving) return;
+        var req = H.reqOrder(vm.status, vm.work);
+        if (!req) { vm.cancelOrder(); return; }
+        return vm.apply(req, "order", { focus: "esa-order",
+          done: function () { vm.leaveOrder(); vm.say(vm.tr("order_saved")); vm.focusRef("esa-order"); },
+          refused: function (r) {
+            if (!H.listChanged(r)) return false;
+            if (vm.ordering) vm.leaveOrder(true);
+            return true;
+          } });
+      },
+      move: function (iccid, by) {
+        if (this.saving || !this.ordering) return;
+        var next = H.moveBy(this.work, iccid, by);
+        if (next.join() === this.work.join()) return;
+        this.work = next;
+        this.say(this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length }));
+      },
+      // A move button: moves the row, then keeps focus on that button (or its counterpart at an end) as the row moves.
+      moveRow: function (iccid, dir) {
+        var vm = this;
+        vm.move(iccid, dir === "up" ? -1 : 1);
+        if (!vm.ordering) return;
+        var keep = H.focusAfterMove(vm.work.indexOf(iccid) + 1, vm.work.length, dir);
+        vm.$nextTick(function () {
+          var el = vm.refEl(H.rowRefs(iccid)[keep]);
+          if (el && el.focus) el.focus();
+        });
+      },
+      openEdit: function (iccid) {
+        var p = this.liveOf(iccid);
+        if (this.saving || !p) return;
+        this.form = H.formFor(p);
+        this.formErrors = {};
+        this.refused = null;
+        this.opener = H.rowRefs(iccid).actions;
+        this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid), opened: copy(this.form) };
+      },
+      // The Edit dialog's Save: only the fields changed in the dialog. A reset date of today or earlier asks first.
+      saveEdit: function () {
+        var vm = this, dl = vm.dialog;
+        if (!dl || dl.kind !== "edit" || vm.saving) return;
+        var p = vm.liveOf(dl.iccid);
+        if (!p) { vm.checkDialog(); return; }
+        vm.formErrors = H.checkEdit(vm.form);
+        vm.refused = null;
+        var ref = vm.$refs && vm.$refs.editForm;
+        if (ref && ref.validate) ref.validate(function () {});
+        if (Object.keys(vm.formErrors).length) return;
+        var req = H.reqEdit(p, dl.opened, vm.form);
+        if (!req) { vm.closeDialog(); return; }
+        if (H.resetsNow(req, vm.status)) { vm.dialog = { kind: "confirm", iccid: dl.iccid, name: dl.name, back: dl, req: req }; return; }
+        return vm.sendEdit(req);
+      },
+      sendEdit: function (req) {
+        var vm = this;
+        return vm.apply(req, "edit", { focus: "esa-edit-save", done: function () {
+          vm.closeDialog();
+          vm.$message.success(vm.tr("saved"));
+        } });
+      },
+      // "Reset usage now?": Save and reset sends from the Edit dialog; Cancel returns to it with its form.
+      confirmReset: function () {
+        var dl = this.dialog;
+        if (!dl || dl.kind !== "confirm" || this.saving) return;
+        this.dialog = dl.back;
+        return this.sendEdit(dl.req);
+      },
+      cancelReset: function () {
+        var dl = this.dialog;
+        if (dl && dl.kind === "confirm") this.dialog = dl.back;
+      },
+      // Remove from list: asks first (a stock dialog); its Remove applies at once.
+      openRemove: function (iccid) {
+        if (this.saving || !this.liveOf(iccid)) return;
+        this.refused = null;
+        this.opener = H.rowRefs(iccid).actions;
+        this.dialog = { kind: "remove", iccid: iccid, name: this.nameOf(iccid), inUse: H.removeInUse(this.status, iccid) };
+      },
+      confirmRemove: function () {
+        var vm = this, dl = vm.dialog;
+        if (!dl || dl.kind !== "remove" || vm.saving) return;
+        if (!vm.liveOf(dl.iccid)) { vm.checkDialog(); return; }
+        return vm.apply(H.reqRemove(dl.iccid), "remove", { focus: "esa-remove-ok", done: function () {
+          vm.opener = "esa-h-profiles";
+          vm.closeDialog();
+          vm.say(vm.tr("removed", { name: dl.name }));
+        } });
       },
       openUsage: function (iccid) {
         if (!this.liveOf(iccid) || (this.status && this.status.adjust_pending)) return;
         this.form = { total_gb: "", roaming_gb: "" };
         this.formErrors = {};
+        this.refused = null;
         this.opener = H.rowRefs(iccid).actions;
         this.dialog = { kind: "usage", iccid: iccid, name: this.nameOf(iccid) };
       },
@@ -1837,53 +1756,12 @@ module.exports = (function () {
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("set_usage", H.usageParams(vm.form, dl.iccid)); })
           .then(function (r) {
-            vm.report(r, "usage_saved", "usage");
-            if (r && r.ok) { vm.closeDialog(); return vm.fetch(); }
-          }, function () { vm.report(null, "usage_saved", "usage"); })
+            if (!(r && r.ok)) { vm.report(r, "usage"); return; }
+            vm.$message.success(vm.tr("usage_saved"));
+            vm.closeDialog();
+            return vm.fetch();
+          }, function () { vm.report(null, "usage"); })
           .then(function () { vm.sendingUsage = false; });
-      },
-      // An edited value that changed on the router meanwhile stops the save: the notice stays (role=alert) and nothing
-      // is sent. Discard (or a reload) shows the router's values.
-      conflicted: function () {
-        if (!H.conflicts(this.draft, this.status).length) return false;
-        this.refused = { where: "save", conflict: true, errors: [] };
-        return true;
-      },
-      save: function () {
-        if (this.saving || !this.canSave || !H.isDirty(this.draft) || this.conflicted()) return;
-        var due = H.resetsNow(this.draft, this.status), vm = this;
-        if (due.length) {
-          this.opener = "esa-save";
-          this.dialog = { kind: "confirm", names: due.map(function (k) { return vm.nameOf(k); }) };
-          return;
-        }
-        return this.send();
-      },
-      send: function () {
-        var vm = this;
-        if (vm.saving || !vm.canSave || vm.conflicted()) return;
-        var params = H.toParams(vm.draft);
-        vm.saving = true;
-        vm.ordering = false;
-        vm.refused = null;
-        var ok = false;
-        return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
-          vm.report(r, "saved", "save");
-          ok = !!(r && r.ok);
-          if (ok) { vm.draft = H.afterSave(vm.draft, params); vm.dropNote = false; }
-        }, function () { vm.report(null, "saved", "save"); })
-          .then(function () { vm.saving = false; vm.focusAfter(H.focusAfterSave(ok)); return vm.fetch(); });
-      },
-      // After Save or Discard the pressed button is disabled or gone: focus moves to a control that is still there,
-      // unless the person already moved it elsewhere.
-      focusAfter: function (ref) {
-        var vm = this;
-        vm.$nextTick(function () {
-          var a = typeof document !== "undefined" ? document.activeElement : null, save = vm.refEl("esa-save");
-          var lost = !a || a === document.body || (save && save.contains && save.contains(a)) || !a.isConnected;
-          var el = vm.refEl(ref);
-          if (lost && el && el.focus && !el.disabled) el.focus();
-        });
       },
       // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;
       // the attempt the owner saw goes with it, a string exactly as get_status gave it. Without one nothing is sent.
@@ -1893,15 +1771,24 @@ module.exports = (function () {
         vm.rearming = true;
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("rearm_seed", { attempt_id: attemptId }); })
-          .then(function (r) { vm.report(r, "rearmed", "rearm"); }, function () { vm.report(null, "rearmed", "rearm"); })
+          .then(function (r) {
+            if (r && r.ok) vm.$message.success(vm.tr("rearmed"));
+            else vm.report(r, "rearm");
+          }, function () { vm.report(null, "rearm"); })
           .then(function () { vm.rearming = false; return vm.fetch(); });
       },
-      report: function (r, okKey, where) {
+      // A refusal: the stock message (role=alert) says it once; in a dialog and by Rearm it also stays on screen as a
+      // block without a live role (render.refused), an Edit error under its field.
+      report: function (r, where) {
         this.refused = H.refusal(r, where);
-        // The stock message has role=alert, so it is spoken once; the page's own region stays quiet.
-        if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr(where === "rearm" ? "not_rearmed" : "not_saved") + (errs.length ? " " + errs.join("; ") : ""));
+      },
+      // A field's error text: the form check first, else the router's refusal about that field.
+      fieldErr: function (key) {
+        var e = (this.formErrors || {})[key], r = this.refused;
+        if (e) return this.tr(e);
+        return r && r.where === "edit" && r.fields[key] ? r.fields[key] : "";
       }
     },
     render: function (h) {
@@ -1912,8 +1799,9 @@ module.exports = (function () {
       } else if (!vm.canEdit) {
         kids.push(render.errorCard(h, vm), render.footer(h, vm));
       } else {
-        kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
-          render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS(), vm.sinceS())), render.profiles(h, vm), render.unmanaged(h, vm),
+        var v = vm.view();
+        kids = kids.concat(render.alerts(h, vm), [
+          render.header(h, vm, H.headerView(vm.status, v, vm.ageS(), vm.sinceS())), render.profiles(h, vm, v), render.unmanaged(h, vm),
           render.log(h, vm), render.footer(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm),
           render.removeDialog(h, vm)]);
       }

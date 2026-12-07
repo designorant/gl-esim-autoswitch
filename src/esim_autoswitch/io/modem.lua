@@ -31,18 +31,21 @@ function M.payload(out, prefix)
   return nil
 end
 
--- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming, any other number none. nil without a numeric stat.
+-- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming; 0 (not searching), 2 (searching) and 3 (denied) none. Any
+-- other stat (4 unknown, SMS-only, emergency-only or a value this list does not know) and a reply without a numeric
+-- stat are nil: unknown, never none.
+local NOT_REGISTERED = { [0] = true, [2] = true, [3] = true }
+
 function M.parse_reg(payload)
   local stat = payload and tonumber(payload:match("^%d+%s*,%s*(%d+)"))
-  if stat == nil then
-    return nil
-  end
   if stat == 1 then
     return "home"
   elseif stat == 5 then
     return "roaming"
+  elseif NOT_REGISTERED[stat] then
+    return "none"
   end
-  return "none"
+  return nil
 end
 
 -- Roaming if either says roaming, else home if either says home, else none only when both answered (each "none").

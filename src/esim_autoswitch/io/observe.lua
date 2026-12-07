@@ -6,6 +6,8 @@
 --   build(cfg, tick_no, enable_result) -> obs
 --     tick_no counts ticks from 0; ticks 0, 10, 20, ... also read signal and stock_cap (to limit AT and UCI traffic),
 --     other ticks leave them nil. enable_result is the last enable's "ok" | "fail" | nil, passed through.
+--     has_ip4 and has_ip6: the cellular interface holds an IPv4 / a global IPv6 address (true | false | nil);
+--     has_ip is has_ip4, kept for the outage rule.
 --     data_ok: the data probe's answer (true | false | nil) on every tick with cfg.probe on and has_ip true; nil
 --     otherwise, and the probe is not run.
 
@@ -75,9 +77,11 @@ function M.new(deps)
       reg = call(modem, "registration", cfg.bus),
       mcc = call(modem, "mcc", cfg.bus),
       has_ip = call(netdev, "has_ip", cfg.ifname),
+      has_ip6 = call(netdev, "has_ip6", cfg.ifname),
       adjust = adjust(cfg.state_dir),
       enable_result = enable_result,
     }
+    obs.has_ip4 = obs.has_ip
     if cfg.probe == true and obs.has_ip == true then
       obs.data_ok = call(probe, "check", cfg.ifname, cfg.probe_hosts)
     end

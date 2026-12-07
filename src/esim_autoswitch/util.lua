@@ -89,14 +89,15 @@ local function key_count(t)
   return n
 end
 
--- The active ICCID when the reading is valid, else nil. Valid: profiles is a plain list (keys exactly 1..n, so no
--- row hides behind a gap; `#` is not used, it is unspecified on a table with holes); every row is a table with a
--- well-formed, unique ICCID; esim.active is one of them; no other row carries active=true.
-function M.esim_active(esim)
-  if type(esim) ~= "table" or type(esim.profiles) ~= "table" or not M.valid_iccid(esim.active) then
+-- The active rows of a valid reading, in list order, or nil when the reading is not valid. Valid: profiles is a
+-- plain list (keys exactly 1..n, so no row hides behind a gap; `#` is not used, it is unspecified on a table with
+-- holes); every row is a table with a well-formed, unique ICCID; esim.active, when set, is one of them. A row is
+-- active when it is esim.active or carries active=true.
+function M.active_rows(esim)
+  if type(esim) ~= "table" or type(esim.profiles) ~= "table" or (esim.active ~= nil and not M.valid_iccid(esim.active)) then
     return nil
   end
-  local seen, found = {}, false
+  local seen, found, active = {}, esim.active == nil, {}
   for i = 1, key_count(esim.profiles) do
     local row = esim.profiles[i]
     if type(row) ~= "table" or not M.valid_iccid(row.iccid) or seen[row.iccid] then
@@ -105,11 +106,18 @@ function M.esim_active(esim)
     seen[row.iccid] = true
     if row.iccid == esim.active then
       found = true
-    elseif row.active == true then
-      return nil
+    end
+    if row.iccid == esim.active or row.active == true then
+      active[#active + 1] = row
     end
   end
-  if not found then
+  return found and active or nil
+end
+
+-- The active ICCID when the reading is valid (active_rows), esim.active is set and no other row is active, else nil.
+function M.esim_active(esim)
+  local rows = type(esim) == "table" and esim.active ~= nil and M.active_rows(esim) or nil
+  if rows == nil or #rows ~= 1 then
     return nil
   end
   return esim.active

@@ -51,6 +51,16 @@ return {
     t.eq(reg("ERROR", "+C5GREG: 0,0"), nil, "LTE error reply")
   end,
 
+  ["registration: an unknown or unsupported stat is nil, never none"] = function(t)
+    t.eq(modem.parse_reg("0,4"), nil, "4 unknown")
+    t.eq(modem.parse_reg("0,8"), nil, "emergency only")
+    t.eq(modem.parse_reg("0,99"), nil, "a value the list does not know")
+    t.eq(modem.parse_reg("0,"), nil, "malformed")
+    t.eq(modem.parse_reg("0,0"), "none")
+    t.eq(modem.parse_reg("0,3"), "none", "denied")
+    t.eq(reg("+CEREG: 0,4", "+C5GREG: 0,0"), nil, "unknown LTE and not-registered 5G")
+  end,
+
   ["registration: extended n=2 replies still read the stat"] = function(t)
     t.eq(reg('+CEREG: 2,5,"1A2B","01234567",7', nil), "roaming")
   end,

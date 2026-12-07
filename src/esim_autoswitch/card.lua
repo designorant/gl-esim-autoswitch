@@ -88,6 +88,33 @@ function M.namer(cfg, list)
   end
 end
 
+-- kind(cfg, esim) -> kind, row: what the active profile is, from a fresh eSIM reading ({active?, profiles}; the
+-- live card list passes as {profiles = list}). A stale or failed reading is the caller's nil: "unknown".
+--   managed    exactly one active row, class 1 or 2, its ICCID in the config
+--   unmanaged  exactly one active row, class 2, not in the config
+--   seed       exactly one active row, class 1 (the card's setup profile), not in the config
+--   none       a valid reading with no active row
+--   unknown    anything else: no reading, an invalid list, two active rows, a class that is missing or not 1 or 2
+-- row: the active row, when there is exactly one.
+function M.kind(cfg, esim)
+  local active = util.active_rows(esim)
+  if active == nil or #active > 1 then
+    return "unknown"
+  end
+  local row = active[1]
+  if row == nil then
+    return "none"
+  end
+  local class, configured = tonumber(row.class), util.find_profile(cfg or {}, row.iccid) ~= nil
+  if class ~= 1 and class ~= 2 then
+    return "unknown", row
+  end
+  if configured then
+    return "managed", row
+  end
+  return class == 1 and "seed" or "unmanaged", row
+end
+
 -- Operational (class 2) profiles on the card that the config does not list: {{iccid, name}...}.
 function M.unconfigured(cfg, list)
   local out = {}

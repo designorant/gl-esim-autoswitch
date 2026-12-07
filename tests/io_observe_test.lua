@@ -23,7 +23,8 @@ local function with(over, files)
     end
   end
   local deps = {
-    netdev = { bytes = counted("bytes", { rx = 10, tx = 20 }), has_ip = counted("has_ip", true) },
+    netdev = { bytes = counted("bytes", { rx = 10, tx = 20 }), has_ip = counted("has_ip", true),
+      has_ip6 = counted("has_ip6", false) },
     modem = { registration = counted("registration", "home"), mcc = counted("mcc", "234"),
       signal = counted("signal", { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } }) },
     esim = { status = counted("status", CARD) },
@@ -48,11 +49,12 @@ return {
     local o, calls = with()
     t.eq(o.build(CFG, 0, "ok"), {
       now = T0, today = "2027-01-15", clock_ok = true, bytes = { rx = 10, tx = 20 }, esim = CARD,
-      reg = "home", mcc = "234", has_ip = true, signal = { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } },
+      reg = "home", mcc = "234", has_ip = true, has_ip4 = true, has_ip6 = false, signal = { rat = "LTE", rsrp = -109, raw = { -80, -109, 2, -10 } },
       stock_cap = false, enable_result = "ok",
     })
     t.eq(calls.bytes_args, { "rmnet_mhi0" })
     t.eq(calls.has_ip_args, { "rmnet_mhi0" })
+    t.eq(calls.has_ip6_args, { "rmnet_mhi0" })
     t.eq(calls.registration_args, { "0001:01:00.0" })
     t.eq(calls.signal_args, { "0001:01:00.0" })
     t.eq(calls.stock_cap_args, { 1, "modem_0001_traffic_limit" })

@@ -222,11 +222,11 @@ The daemon runs one tick every `tick_s` seconds.
   stays, raises `exhausted`, and switches as soon as a profile becomes eligible
   while the active one is still out. The `switch_start` event names
   the cause: `no_registration`, `no_address` or `no_data`. No registration
-  means both the LTE and the 5G query answered "not registered" (status 0, 2 or
-  3); any other status, such as 4 "unknown", is a reading it cannot make sense
-  of. A reading it
-  cannot make sense of, including one query unanswered or a probe that could
-  not run, neither starts nor stops the outage timer.
+  means both the LTE and the 5G query answered and neither is registered: status
+  0, 2 or 3 ("not registered"), or any other status, such as 4 "unknown" or
+  emergency-only service ("limited"). A reply cut short or malformed, one query
+  unanswered or a probe that could not run is a reading it cannot make sense
+  of: it neither starts nor stops the outage timer.
 - **Missing interface.** When `ifname` has no byte counters (the interface
   does not exist), the daemon raises the `no_interface` alert and treats the
   address as unknown, not as an outage. While `no_interface` or `stock_cap` is
@@ -281,7 +281,8 @@ call it "Data used up"). It is not managed unless you add it to the config.
   - `leave_seed 0` (the default): the daemon leaves it alone and raises
     `unmanaged`, as for any profile not in the config.
   - `leave_seed 1`: the daemon times a dead connection on it: neither an IPv4
-    nor a global IPv6 address, with a known registration status. Any address
+    nor a global IPv6 address, with registration home, roaming or "not
+    registered" (status 0, 2 or 3; "limited" is unknown here). Any address
     keeps the profile, even when the modem reports "not registered". A failed
     ping does not count: a setup connection may block pings while a download
     runs. Only consecutive ticks count, and the daemon measures their span on
@@ -290,8 +291,10 @@ call it "Data used up"). It is not managed unless you add it to the config.
     alert or a blown fuse starts the timer again from zero. After
     `outage_minutes` (10 when `0`; never at once) the daemon switches to the
     first eligible profile, through the normal switch: state saved first, fuse
-    applied, no cooldown on the setup profile. No other rule ever moves the
-    daemon off it.
+    applied, no cooldown on the setup profile. Just before the enable it reads
+    the config again: if switching or `leave_seed` is now off, it does not
+    switch, logs `seed_cancel` and keeps the attempt unused. No other rule ever
+    moves the daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
   and its directory are both synced to flash; otherwise no enable is sent. If the card comes back to the setup

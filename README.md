@@ -4,16 +4,24 @@ Usage-based eSIM profile switching for GL.iNet cellular routers.
 
 GL.iNet's stock firmware switches between SIM slots when a data cap is hit. It
 does not switch between eSIM profiles on one physical eSIM card. This project
-adds that: a limit per profile, separate limits for home and roaming, a reset
-day per profile, and a panel in the admin UI.
+adds that: a total limit per profile, a roaming cap inside it, a reset date per
+profile, and a page in the admin UI.
 
 **Status: not built yet.** The repository holds the verified groundwork below.
 This is a community project and is not affiliated with GL.iNet.
 
+## Design mockup
+
+![Design mockup of the eSIM Auto Switch page](docs/mockup.png)
+
+This is a design mockup, not a screenshot of working software. The carriers,
+plans, usage figures and dates are sample data.
+
 ## Planned features
 
-- Usage counted per eSIM profile (by ICCID), split into home and roaming.
-- A home limit, a roaming limit and a monthly reset day for each profile.
+- Usage counted per eSIM profile (by ICCID), in total and while roaming.
+- A total limit, a roaming cap inside it, and a reset date for each profile.
+  Resets repeat monthly or every 30 days.
 - Automatic switch to the next profile in order when a limit is reached.
 - Roaming detected from the modem's registration state, with a manual override.
 - A native admin panel page under Applications, next to eSIM Management.

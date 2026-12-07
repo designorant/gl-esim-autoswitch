@@ -529,6 +529,11 @@ Two findings shape the design:
   unofficial and a firmware update can break it.
 - Firmware 4.10 redesigns the cellular pages. It is untested.
 - Most eSIM profiles install only once. This project never deletes a profile.
+- A power cut in the moment between recording a switch and sending it leaves that switch unresolved. If the
+  eSIM card is also unreadable on the first check after the restart, the daemon can switch sooner than the
+  configured wait, or count data from before a reset against the new allowance.
+- A list of more than 32 profiles cannot be reordered from the page.
+- A setting changed in the same second the daemon last read the config takes up to ten checks to apply.
 
 ## Licence
 

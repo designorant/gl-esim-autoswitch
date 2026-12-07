@@ -312,14 +312,15 @@ browser tab once to see the menu entry. The page shows:
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
   pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
   "Unsaved changes" note.
-- A **Leave the setup profile automatically** switch under it (`main.leave_seed`): after 10 minutes with no
-  mobile connection on the setup profile, switch to the first profile in the list, once. It is saved with
-  **Save** like the other settings.
+- A **Leave the setup profile automatically** switch under it (`main.leave_seed`): after `outage_minutes` (10 by
+  default; the page shows the service's value) with no mobile connection on the setup profile, switch to the
+  first profile in the list, once. It is saved with **Save** like the other settings.
 - While the card is on its setup profile, the header says so ("The card is on its setup profile (…). No data
   plan is active.") and adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
   switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
   the countdown starts; or, after the one attempt, a warning that recovery is stopped with a **Rearm** button.
-  Rearm asks the service for one more attempt (`rearm_seed`) and shows its answer. A quiet line says how to
+  Rearm asks the service for one more attempt (`rearm_seed`, with the attempt id from the status) and shows its
+  answer; without an id it stays disabled and says "Reload to try again." A quiet line says how to
   switch now: enable a profile in eSIM Management. A profile the config does not list reads "Using …, which is
   not in the list below. It is counted but never switched away from."; a card the daemon could not read reads
   "Could not read the card.". Screen readers hear each change of these states once.
@@ -347,8 +348,8 @@ browser tab once to see the menu entry. The page shows:
   ("gl-esim-autoswitch 0.1.0", when `get_status` gives one), its licence (MIT), and links to report a problem,
   the source code and sponsoring. They open in a new tab and carry no router data.
 
-Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled` (the router's latest
-value unless you changed it), `main.leave_seed` only when you changed it, and for each profile its ICCID plus
+Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled` and `main.leave_seed`
+only when you changed that switch (an omitted one keeps its stored value), and for each profile its ICCID plus
 only the options changed in this session; every other option keeps its stored text exactly. A setting you did
 not touch follows the router while the page is open. If a value you changed was also changed elsewhere since
 you saw it, Save (or Apply in Edit) sends nothing and says so: "Changed elsewhere since you opened this. Reload
@@ -360,9 +361,10 @@ once. **Set usage** starts empty, shows the exact counts, and sends only the fie
 Save. When the status cannot be read, the page shows the error and no controls.
 
 The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Any name that holds
-a run of 12 or more digits shows only "…" and the last four. Its backend reads
-files only, so a slow eSIM service never holds up the admin panel: each tick the daemon writes the card's
-profile list into its live state copy (`/tmp/esim_autoswitch/state.json`, never flash), and the page shows the
+a run of 12 or more digits shows only "…" and the last four. Every page action
+reads files or leaves a request file for the daemon, except Rearm, which runs the daemon's own `rearm` command.
+The page never calls the eSIM service, so a slow eSIM service never holds up the admin panel: each tick the
+daemon writes the card's profile list into its live state copy (`/tmp/esim_autoswitch/state.json`, never flash), and the page shows the
 service as running while that copy is at most three ticks old. The page never enables, disables or deletes a
 profile.
 

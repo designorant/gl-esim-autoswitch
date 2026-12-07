@@ -37,13 +37,16 @@ function M.adapters(p)
   return a
 end
 
--- The validated config and its errors. An unreadable config: the defaults with switching off, and the reason.
+-- The validated config, its errors and whether the file was unreadable (then the defaults with switching off, and
+-- the reason). A running daemon keeps its last good config in that case: callers must not report the defaults as
+-- the live setting.
 function M.config(a)
   local raw, err = a.uciconf.load()
   if err ~= nil then
-    return config.unreadable(), { util.mask(err) .. "; switching off" }
+    return config.unreadable(), { util.mask(err) }, true
   end
-  return config.validate(raw)
+  local cfg, errors = config.validate(raw)
+  return cfg, errors, false
 end
 
 function M.daemon(p, a, dry_run)

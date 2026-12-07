@@ -51,6 +51,22 @@ return {
     t.eq(out, { "2027-01-15 08:00:00  config  error=profile 1.iccid: '...9012' bad" })
   end,
 
+  ["log shows byte counts as GB, never masked"] = function(t)
+    local line = F.json.encode({ at = C.T0, kind = "adjust", id = "fix1", iccid = F.A, total = 100000000000,
+      roaming = 2500000000 })
+    local p, out = C.router({ [C.EVENTS] = line .. "\n" })
+    t.eq(cli.main({ "log" }, p), 0)
+    t.eq(out, { "2027-01-15 08:00:00  adjust  iccid=...0011  id=fix1  roaming=2.50 GB  total=100.00 GB" })
+  end,
+
+  ["log masks a 32-digit run in a name or a message, and keeps a long number"] = function(t)
+    local line = F.json.encode({ at = C.T0, kind = "error", what = "x", name = "n " .. LONG,
+      message = "bad " .. LONG, since = 123456789012345 })
+    local p, out = C.router({ [C.EVENTS] = line .. "\n" })
+    t.eq(cli.main({ "log" }, p), 0)
+    t.eq(out, { "2027-01-15 08:00:00  error  message=bad ...9012  name=n ...9012  since=123456789012345  what=x" })
+  end,
+
   ["status shows - as next reset when none is scheduled"] = function(t)
     local profiles = {
       [F.A] = { total = 0, roaming = 0, cfg_next_reset = "2027-01-01", next_reset = nil }, -- one-time, fired

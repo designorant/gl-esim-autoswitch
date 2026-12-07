@@ -191,8 +191,8 @@ The daemon runs one tick every `tick_s` seconds.
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. |
-| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line, masked like `status`. |
+| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. When the config cannot be read, it prints `config: unreadable (the running service keeps its last good config)` and no on/off line. |
+| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line. Runs of 12 or more digits in names, ICCIDs and messages show as their last 4 digits; byte counts show as GB with two decimals. |
 | `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |

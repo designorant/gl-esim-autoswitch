@@ -31,11 +31,13 @@ return {
     no_full_iccid(t, out)
   end,
 
-  ["status with an unreadable config: switching off and the reason"] = function(t)
+  ["status with an unreadable config: no on/off line, the keeps-last-config note and the reason"] = function(t)
     local p, out = router(nil, nil, { uci = false })
     t.eq(cli.main({ "status" }, p), 0)
-    t.ok(out[1]:find("^Switching: off"), out[1])
-    t.eq(out[#out], "Config error: cannot read /etc/config/esim_autoswitch: no such package; switching off")
+    t.eq(out[1], "config: unreadable (the running service keeps its last good config)")
+    t.eq(find(out, "^Switching"), nil, table.concat(out, "\n"))
+    t.eq(find(out, "switching off"), nil, table.concat(out, "\n"))
+    t.eq(out[#out], "Config error: cannot read /etc/config/esim_autoswitch: no such package")
   end,
 
   ["status with no saved state"] = function(t)

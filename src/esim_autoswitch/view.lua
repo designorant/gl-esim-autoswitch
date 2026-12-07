@@ -65,13 +65,19 @@ local function row(p, e, state, now)
     .. pad(next_reset(p, e), 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
--- status(cfg, state, now, date) -> lines. state may be nil (nothing saved yet). Callers mask the lines.
-function M.status(cfg, state, now, date)
+-- status(cfg, state, now, date, unreadable) -> lines. state may be nil (nothing saved yet). Callers mask the
+-- lines. unreadable: the config file could not be read, so cfg is only the defaults and the running service may
+-- differ from it: the switching line is left out.
+function M.status(cfg, state, now, date, unreadable)
   local lines = {}
   local function add(s)
     lines[#lines + 1] = s
   end
-  add("Switching: " .. (cfg.enabled and "on" or "off (main.enabled is 0: counting only)"))
+  if unreadable then
+    add("config: unreadable (the running service keeps its last good config)")
+  else
+    add("Switching: " .. (cfg.enabled and "on" or "off (main.enabled is 0: counting only)"))
+  end
   if type(state) ~= "table" then
     add("No state yet: the daemon has not saved one.")
     state = {}
@@ -114,7 +120,20 @@ local function value(v)
   return tostring(v)
 end
 
--- One event as "YYYY-MM-DD HH:MM:SS  kind  key=value ...", keys sorted. Callers mask the line.
+-- The event fields that hold a byte count: printed as GB.
+local BYTES = { total = true, roaming = true }
+
+-- One event field as "key=value". Text (names, ICCIDs, messages) is masked; numbers are not, so a byte count
+-- stays readable (GB with two decimals) and a timestamp stays whole.
+local function field(k, v)
+  if BYTES[k] and type(v) == "number" then
+    return k .. "=" .. gb(v) .. " GB"
+  end
+  return M.mask(k) .. "=" .. (type(v) == "number" and value(v) or M.mask(value(v)))
+end
+
+-- One event as "YYYY-MM-DD HH:MM:SS  kind  key=value ...", keys sorted. Already masked: no run of 12 or more
+-- digits in any text field.
 function M.event(e, date)
   local keys = {}
   for k in pairs(e) do
@@ -123,9 +142,9 @@ function M.event(e, date)
     end
   end
   table.sort(keys)
-  local parts = { when(date, e.at), tostring(e.kind) }
+  local parts = { when(date, e.at), M.mask(tostring(e.kind)) }
   for _, k in ipairs(keys) do
-    parts[#parts + 1] = k .. "=" .. value(e[k])
+    parts[#parts + 1] = field(k, e[k])
   end
   return table.concat(parts, "  ")
 end

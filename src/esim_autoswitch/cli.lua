@@ -4,7 +4,8 @@
 -- run, once (without --dry-run) and flush take the lock first: held by another process, they print
 -- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
 -- status, log, discover and once --dry-run take no lock.
--- status and log never print a full ICCID (view.mask on every line); discover does, because the config needs them.
+-- status and log never print a full ICCID: status masks every line, log masks each text field (view.event) and
+-- leaves numbers, such as byte counts, alone. discover prints full ICCIDs, because the config needs them.
 
 local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
@@ -107,10 +108,10 @@ function commands.status(p, a, args)
   if args[1] ~= nil then
     return usage(p, 2)
   end
-  local cfg, errors = app.config(a)
+  local cfg, errors, unreadable = app.config(a)
   local paths = daemon.paths(cfg)
   local state = a.store.load({ paths.live, paths.flash })
-  masked(p, view.status(cfg, state, p.now(), p.date))
+  masked(p, view.status(cfg, state, p.now(), p.date, unreadable))
   for _, e in ipairs(errors) do
     p.print(view.mask("Config error: " .. e))
   end
@@ -146,7 +147,7 @@ function commands.log(p, a, args)
     p.print("No events yet.")
   end
   for _, e in ipairs(events) do
-    p.print(view.mask(view.event(e, p.date)))
+    p.print(view.event(e, p.date))
   end
   return 0
 end

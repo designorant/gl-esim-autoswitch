@@ -2,8 +2,8 @@
 # Runs on the router from the unpacked install archive (scripts/install.sh). Touches only esim_autoswitch's files.
 # Stage: the new modules go to $LIB.new (checked against the module list), the launcher, init script and page
 # files to *.new, while the old installation still runs. Swap: the service stops, every old item moves to *.old,
-# the new ones move into place. Verify: the new service starts and `/etc/init.d/esim_autoswitch running` must
-# succeed within 10 s. Only then is it enabled and are the *.old copies removed. A failure at any step after
+# the new ones move into place. Verify: the new service starts, `/etc/init.d/esim_autoswitch running` must hold
+# for 3 checks in a row within 10 s, and `esim-autoswitchd status` must exit 0. Only then is it enabled and are the *.old copies removed. A failure at any step after
 # staging stops the new service, puts every old item back (daemon and page files; a config this run created is
 # removed), restarts the old service if it ran, and exits non-zero.
 # ESIM_AUTOSWITCH_ROOT (default empty) prefixes every router path: tests run this script in a scratch directory.
@@ -78,7 +78,10 @@ on_exit() {
 	if [ "$PHASE" != stage ] && [ "$WAS_RUNNING" -eq 1 ]; then
 		"$INIT" start || true
 	fi
-	echo "Install failed (exit $rc) during $PHASE; the previous installation is back in place." >&2
+	case "$PHASE" in
+	swap | verify) echo "Install failed (exit $rc) during $PHASE; the previous installation is back in place." >&2 ;;
+	*) echo "Install failed (exit $rc) during $PHASE." >&2 ;;
+	esac
 }
 trap on_exit EXIT
 
@@ -136,15 +139,24 @@ else
 	echo "Installed the default /etc/config/esim_autoswitch (enabled '0': counting only)."
 fi
 "$INIT" start
+# Healthy: `running` holds for 3 checks in a row (a daemon that dies just after start fails) within HEALTH_S
+# seconds, and the new launcher loads its modules (`status` exits 0).
 n=0
-until "$INIT" running >/dev/null 2>&1; do
+held=0
+while [ "$held" -lt 3 ]; do
+	if "$INIT" running >/dev/null 2>&1; then held=$((held + 1)); else held=0; fi
+	[ "$held" -lt 3 ] || break
 	n=$((n + 1))
 	if [ "$n" -gt "$HEALTH_S" ]; then
-		echo "The new service is not running ${HEALTH_S} s after start." >&2
+		echo "The new service did not stay running for 3 s within ${HEALTH_S} s of start." >&2
 		exit 1
 	fi
 	sleep 1
 done
+if ! "$BIN" status >/dev/null 2>&1; then
+	echo "The new esim-autoswitchd status failed." >&2
+	exit 1
+fi
 "$INIT" enable
 
 PHASE=finish

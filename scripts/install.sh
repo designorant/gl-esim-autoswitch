@@ -62,8 +62,9 @@ if [ "$UI" -eq 1 ]; then
 	cp "$ROOT/files/esim_autoswitch.menu.json" "$STAGE/ui/esim_autoswitch.json"
 	cp "$ROOT/ui/esim_autoswitch.en.json" "$STAGE/ui/gl-sdk4-ui-esim_autoswitch.en.json"
 	printf '%s\n' "$UI_ITEMS" >"$STAGE/ui/items"
-	printf '%s\n' "$UI_ITEMS" | sed 's/^[^:]*://' >>"$STAGE/keep"
 fi
+# The page paths stay in the keep list with --no-ui too: installed page files stay, and a missing path is skipped.
+printf '%s\n' "$UI_ITEMS" | sed 's/^[^:]*://' >>"$STAGE/keep"
 # The module list the router checks its staged copy against before the swap.
 printf '%s\n' $MODULES >"$STAGE/modules"
 
@@ -91,7 +92,8 @@ if [ "$DRY" -eq 1 ]; then
 	fi
 	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then every old"
 	echo "item (modules, launcher, init script, page files) moves to *.old and the new ones move into place. The new"
-	echo "service must start and report running within 10 s; only then is it enabled and are the *.old copies removed."
+	echo "service must start, stay running for 3 checks in a row within 10 s and answer status; only then is it"
+	echo "enabled and are the *.old copies removed."
 	echo "If any step fails, every old item is put back and the old service is restarted if it ran."
 	echo
 	echo "Archive contents:"

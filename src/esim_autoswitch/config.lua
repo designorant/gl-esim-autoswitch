@@ -68,10 +68,6 @@ local function parse_bool(s)
   return nil
 end
 
-local function valid_ifname(s)
-  return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
-end
-
 local function validate_main(main, errors)
   local function err(key, value, what)
     errors[#errors + 1] = "main." .. key .. ": " .. show(value) .. " " .. what
@@ -91,7 +87,7 @@ local function validate_main(main, errors)
   local ifname = get(main, "ifname")
   cfg.ifname = "rmnet_mhi0"
   if ifname ~= nil then
-    if valid_ifname(ifname) then
+    if util.valid_ifname(ifname) then
       cfg.ifname = ifname
     else
       err("ifname", ifname, "is not an interface name; using rmnet_mhi0")

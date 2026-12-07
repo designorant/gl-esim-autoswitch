@@ -19,6 +19,11 @@ function M.valid_iccid(s)
   return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22
 end
 
+-- A Linux interface name: 1-15 of [A-Za-z0-9._-], not "." or "..". Safe in a path and a shell word.
+function M.valid_ifname(s)
+  return type(s) == "string" and #s <= 15 and s:match("^[%w%._%-]+$") ~= nil and s ~= "." and s ~= ".."
+end
+
 -- The configured profile with this ICCID, or nil.
 function M.find_profile(cfg, iccid)
   for _, p in ipairs(cfg.profiles or {}) do

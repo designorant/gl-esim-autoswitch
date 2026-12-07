@@ -21,6 +21,15 @@ return {
     t.eq(util.deep_copy(5), 5)
   end,
 
+  ["valid_ifname takes short interface names only"] = function(t)
+    for _, ok in ipairs({ "rmnet_mhi0", "wwan0", "eth0.2", "br-lan", string.rep("a", 15) }) do
+      t.ok(util.valid_ifname(ok), ok)
+    end
+    for _, bad in ipairs({ "", ".", "..", "a/b", "a b", "x'; rm -rf /; '", string.rep("a", 16), 5 }) do
+      t.ok(not util.valid_ifname(bad), tostring(bad))
+    end
+  end,
+
   ["valid_iccid takes 18-22 digit strings only"] = function(t)
     t.ok(util.valid_iccid(string.rep("1", 18)))
     t.ok(util.valid_iccid(string.rep("1", 22)))

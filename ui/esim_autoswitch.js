@@ -165,6 +165,21 @@ module.exports = (function () {
     return out;
   };
 
+  // Reorder, pure: the item at `from` moves to `to`; out-of-range moves return the list unchanged.
+  H.moveTo = function (list, from, to) {
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return list.slice();
+    var out = list.slice();
+    out.splice(to, 0, out.splice(from, 1)[0]);
+    return out;
+  };
+
+  H.moveBy = function (list, item, by) { var i = list.indexOf(item); return i < 0 ? list.slice() : H.moveTo(list, i, i + by); };
+
+  // A list from a drag is taken only if it holds exactly the same items.
+  H.isReorder = function (list, next) {
+    return Array.isArray(next) && next.length === list.length && next.slice().sort().join() === list.slice().sort().join();
+  };
+
   // Rows whose edited reset date is today or earlier: saving resets their counter at once.
   H.resetsNow = function (d, s) {
     return d.order.filter(function (k) {
@@ -341,15 +356,17 @@ module.exports = (function () {
     W + ".esa-unsaved{color:var(--warning);font-size:14px;font-weight:700}",
     W + ".esa-list>.esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-list>.esa-row:last-child{border-bottom:0}",
-    W + ".esa-row{display:grid;grid-template-columns:88px minmax(160px,1.1fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
+    W + ".esa-row{display:grid;grid-template-columns:minmax(200px,1.2fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
       "gap:12px 24px;align-items:center;padding:18px 24px;background:var(--background-card)}",
     W + ".esa-row.is-changed{box-shadow:inset 3px 0 0 var(--warning)}",
-    W + ".esa-order{display:flex;align-items:center;gap:4px}",
-    W + ".esa-order .gl-btn{margin:0;padding:0;width:40px;height:40px;border-radius:50%}",
-    W + ".esa-order .iconfont{font-size:14px}",
-    W + ".esa-order .is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
-    W + ".esa-handle{cursor:move;color:var(--icon);padding:10px 4px;font-size:16px}",
-    W + ".esa-handle:hover{color:var(--icon-hover)}",
+    W + ".esa-handle,.esa-handle-off{flex:0 0 40px;height:40px;display:flex;align-items:center;justify-content:center;" +
+      "border-radius:5px;color:var(--icon);font-size:16px;margin:-6px 0 0 -10px}",
+    W + ".esa-handle{cursor:move}",
+    W + ".esa-handle:hover,.esa-handle:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-handle-off{color:var(--icon-disabled)}",
+    W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
+    W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
+      "color:var(--icon)}",
     W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
     W + ".esa-pos{flex:0 0 28px;height:28px;border-radius:50%;background:var(--background-badge);color:var(--text-badge);" +
       "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
@@ -399,10 +416,7 @@ module.exports = (function () {
     "@media screen and (max-width:768px){" +
       W + ".esa-head{padding:20px}" +
       W + ".esa-save{width:100%;justify-content:flex-start}" +
-      W + ".esa-row{grid-template-columns:1fr auto;padding:16px}" +
-      W + ".esa-row .esa-id{grid-column:1/2;grid-row:1}" +
-      W + ".esa-row .esa-order{grid-column:2/3;grid-row:1}" +
-      W + ".esa-row .esa-bars,.esa-row .esa-when-box,.esa-row .esa-actions{grid-column:1/3}" +
+      W + ".esa-row{grid-template-columns:1fr;padding:16px}" +
       W + ".esa-row .esa-actions{justify-content:flex-start}" +
       W + ".esa-log>li{grid-template-columns:1fr;gap:2px;padding:12px 16px}" +
       W + ".esa-plain-list>li{padding:12px 16px}" + "}",
@@ -500,16 +514,28 @@ module.exports = (function () {
       h("span", words)])]);
   };
 
-  render.order = function (h, vm, rv) {
+  // The drag handle (GlDraggableSort's handle) is also the keyboard control: Arrow Up / Arrow Down move the row.
+  render.handle = function (h, vm, rv) {
+    var locked = vm.saving;
+    return h("span", { staticClass: "iconfont icon-collapse", class: locked ? "esa-handle-off" : "esa-handle",
+      attrs: { role: "button", tabindex: locked ? -1 : 0, "aria-disabled": locked ? "true" : "false", title: vm.tr("drag"),
+        "aria-label": vm.tr("reorder", { name: rv.name, n: rv.position, count: rv.count }) },
+      on: { keydown: function (ev) {
+        var by = ev.key === "ArrowUp" ? -1 : ev.key === "ArrowDown" ? 1 : 0;
+        if (!by) return;
+        ev.preventDefault();
+        vm.move(rv.iccid, by);
+      } } });
+  };
+
+  // The pointer path without dragging (WCAG 2.2 SC 2.5.7): Move up / Move down in the stock dropdown.
+  render.moreMenu = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving;
-    return h("div", { staticClass: "esa-order" }, [
-      locked ? null : h("span", { staticClass: "iconfont icon-collapse esa-handle", attrs: { title: t("drag"),
-        "aria-hidden": "true" } }),
-      render.button(h, [h("span", { staticClass: "iconfont icon-arrow-up" })], function () { vm.move(rv.iccid, -1); },
-        { disabled: locked || rv.position === 1, "aria-label": t("move_up", { name: rv.name }), title: t("move_up", { name: rv.name }) }),
-      render.button(h, [h("span", { staticClass: "iconfont icon-arrow-up" })], function () { vm.move(rv.iccid, 1); },
-        { disabled: locked || rv.position === rv.count, "aria-label": t("move_down", { name: rv.name }),
-          title: t("move_down", { name: rv.name }), cssClass: "is-down" })
+    return h("GlDropdown", { staticClass: "esa-more", attrs: { disabled: locked } }, [
+      h("GlDropdownItem", { attrs: { disabled: rv.position === 1 }, on: { click: function () { vm.move(rv.iccid, -1); } } },
+        t("move_up")),
+      h("GlDropdownItem", { attrs: { disabled: rv.position === rv.count }, on: { click: function () { vm.move(rv.iccid, 1); } } },
+        t("move_down"))
     ]);
   };
 
@@ -519,8 +545,8 @@ module.exports = (function () {
     var when = rv.reset.key === "resets_on" ? t("resets_on", rv.reset.values) + ", " + t("repeat_" + rv.reset.repeat + "_short")
       : t("no_reset");
     return h("div", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
-      render.order(h, vm, rv),
       h("div", { staticClass: "esa-id" }, [
+        render.handle(h, vm, rv),
         h("span", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: rv.position }) } }, String(rv.position)),
         h("div", { staticClass: "esa-id-text" }, [
           h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
@@ -537,7 +563,8 @@ module.exports = (function () {
         render.button(h, t("edit"), function () { vm.openEdit(rv.iccid); }, { disabled: locked,
           "aria-label": t("edit_label", { name: rv.name }) }),
         render.button(h, t("set_usage"), function () { vm.openUsage(rv.iccid); }, { disabled: !rv.canSetUsage,
-          "aria-label": t("set_usage_label", { name: rv.name }) })
+          "aria-label": t("set_usage_label", { name: rv.name }) }),
+        render.moreMenu(h, vm, rv)
       ])
     ]);
   };
@@ -547,7 +574,8 @@ module.exports = (function () {
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
     var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "div",
       handle: ".esa-handle" }, on: { change: vm.reorder } }, rows) : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body]);
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body,
+      h("div", { staticClass: "esa-sr", attrs: { "aria-live": "polite", role: "status" } }, vm.announce)]);
   };
 
   render.unmanaged = function (h, vm) {
@@ -691,7 +719,8 @@ module.exports = (function () {
     name: "esim_autoswitch",
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
-        busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0 };
+        busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
+        announce: "" };
     },
     computed: {
       canEdit: function () { return H.usable(this.status) && !!this.draft; },
@@ -762,13 +791,13 @@ module.exports = (function () {
       discard: function () { this.draft = H.makeDraft(this.status); this.closeDialog(); },
       move: function (iccid, by) {
         if (this.saving) return;
-        var list = this.draft.order.slice(), i = list.indexOf(iccid), j = i + by;
-        if (i < 0 || j < 0 || j >= list.length) return;
-        list.splice(j, 0, list.splice(i, 1)[0]);
-        this.draft.order = list;
+        var next = H.moveBy(this.draft.order, iccid, by);
+        if (next.join() === this.draft.order.join()) return;
+        this.draft.order = next;
+        this.announce = this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length });
       },
       reorder: function (list) {
-        if (this.saving || !Array.isArray(list) || list.length !== this.draft.order.length) return;
+        if (this.saving || !H.isReorder(this.draft.order, list)) return;
         this.draft.order = list.slice();
       },
       setEnabled: function (iccid, v) {

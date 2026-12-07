@@ -99,7 +99,7 @@ function render(v) { return component.render.call(v, h); }
 
 const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "gl-title", "gl-card", "gl-button",
   "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip", "GlDraggableSort",
-  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip"]);
+  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
 
 test("the file evaluates to a component with a render function, like the stock bundles", () => {
   assert.strictEqual(typeof component.render, "function");
@@ -236,7 +236,8 @@ test("P4: while saving, inputs, reorder and Save are locked; success saves exact
   const tree = render(v);
   const save = find(tree, (n) => n.tag === "gl-button" && text(n) === "Save")[0];
   assert.strictEqual(save.data.attrs.disabled, true);
-  assert.strictEqual(find(tree, (n) => n.data.staticClass && /esa-handle/.test(n.data.staticClass)).length, 0);
+  assert.strictEqual(find(tree, (n) => n.data.class === "esa-handle").length, 0);
+  for (const dd of find(tree, (n) => n.tag === "GlDropdown")) assert.strictEqual(dd.data.attrs.disabled, true);
   for (const sw of find(tree, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
   v.move(A, 1);
   v.openEdit(B);
@@ -457,4 +458,36 @@ test("freshness: counts up between polls, warns past 3 ticks or when stopped, sa
   assert.match(text(render(v)), /Not updating: the service may be stopped/);
   v.accept(status());
   assert.match(text(render(v)), /Updated 0 s ago/);
+});
+
+test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
+  assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
+  assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);
+  assert.deepStrictEqual(H.moveTo([A, B, C], 0, 3), [A, B, C]);
+  assert.deepStrictEqual(H.moveBy([A, B, C], A, -1), [A, B, C]);
+  assert.deepStrictEqual(H.moveBy([A, B, C], C, 1), [A, B, C]);
+  assert.deepStrictEqual(H.moveBy([A, B, C], B, 1), [A, C, B]);
+  assert.strictEqual(H.isReorder([A, B, C], [C, A, B]), true);
+  assert.strictEqual(H.isReorder([A, B, C], [C, A, A]), false);
+  const v = ready();
+  v.reorder([C, A, A]);
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
+  v.reorder([C, A, B]);
+  assert.deepStrictEqual(v.draft.order, [C, A, B]);
+  const tree = render(v);
+  const handle = find(tree, (n) => n.data.class === "esa-handle")[1];
+  assert.strictEqual(handle.data.attrs["aria-label"], "Reorder Travel EU, position 2 of 3. Use the up and down arrow keys.");
+  assert.strictEqual(handle.data.attrs.tabindex, 0);
+  let prevented = false;
+  handle.data.on.keydown({ key: "ArrowDown", preventDefault: () => { prevented = true; } });
+  assert.ok(prevented);
+  assert.deepStrictEqual(v.draft.order, [C, B, A]);
+  assert.strictEqual(v.announce, "Travel EU moved to position 3 of 3.");
+  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-sr")), /moved to position 3 of 3/);
+  const items = find(render(v), (n) => n.tag === "GlDropdownItem");
+  assert.deepStrictEqual(items.map((n) => [text(n), n.data.attrs.disabled]),
+    [["Move up", true], ["Move down", false], ["Move up", false], ["Move down", false], ["Move up", false], ["Move down", true]]);
+  items[2].data.on.click();
+  assert.deepStrictEqual(v.draft.order, [B, C, A]);
+  assert.ok(!find(render(v), (n) => n.tag === "gl-button" && /icon-arrow/.test(JSON.stringify(n.children))).length);
 });

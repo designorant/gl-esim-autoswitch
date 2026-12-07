@@ -23,8 +23,8 @@
 --   timer is due and the latch is clear; switching.decide starts no switch on a tick with obs.switch_veto).
 -- latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before the switch starts, so it goes to flash
 --   in the switch's own save, before the enable. attempt_id names this latch alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
---   The latch starts prepared; the daemon marks it used when it sends the enable (latch.lua). Only the owner clears
---   a used latch (rearm).
+--   The latch starts prepared; the daemon saves it dispatching before it sends the enable, used once sent
+--   (latch.lua). Only the owner clears a used latch (rearm).
 -- rearm(ctx): handles a rearm request (obs.rearm, rearm.json = {id, attempt_id, at}; rearm.lua writes it). A
 --   request whose id is the last one handled (state.seed.rearm_id) is only cleaned up again: rearm_done, no log, never
 --   applied twice (its unlink failed). Otherwise it clears the latch and the timer, logs `rearm` and saves, only when
@@ -33,12 +33,11 @@
 --   attempt). Either way its id becomes rearm_id, in the save before the delete, and rearm_done is emitted. A file
 --   that did not decode (obs.rearm = {partial = true, mtime}) is left alone while its mtime is under 2 s from now
 --   either way (still being written); otherwise, or with no mtime, it is refused as "invalid" and deleted.
--- unsent(state, attempt_id) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no
+-- unsent(state, attempt_id) -> state': the daemon's copy for an enable a dry run did not send: no
 --   pending switch, and the latch cleared only when this enable created it (its seed_attempt equals the latch's
 --   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets. The
---   switch time the engine recorded stays, so the hourly fuse bounds these retries.
--- cancel(state, attempt_id) -> state': unsent, and the switch's fuse slot (its entry in switch_times) is given
---   back: for an enable the owner's settings vetoed at the last moment.
+--   switch time the engine recorded stays, so the hourly fuse bounds these retries. An enable the final check
+--   vetoes, or whose prepared save failed, is undone by dispatch.restore instead.
 
 local policy = require("esim_autoswitch.policy")
 local latch_mod = require("esim_autoswitch.latch")
@@ -219,19 +218,6 @@ function M.unsent(state, attempt_id)
   s.switch = nil
   if attempt_id ~= nil and type(used) == "table" and used.attempt_id == attempt_id then
     s.seed.recovery_used = nil
-  end
-  return s
-end
-
-function M.cancel(state, attempt_id)
-  local started = type(state.switch) == "table" and state.switch.started_at or nil
-  local s = M.unsent(state, attempt_id)
-  local times = type(s.switch_times) == "table" and s.switch_times or {}
-  for i = #times, 1, -1 do
-    if times[i] == started then
-      table.remove(times, i)
-      break
-    end
   end
   return s
 end

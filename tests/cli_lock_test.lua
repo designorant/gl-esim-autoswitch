@@ -97,6 +97,18 @@ return {
     end
   end,
 
+  ["flush on a saved_at tie writes the live copy's sent switch over flash's prepared one"] = function(t)
+    local sw = { from = F.A, to = F.B, started_at = C.T0 - 30, bytes = 0, roaming_bytes = 0 }
+    local prepared = { state = "prepared", undo = { outage_since = C.T0 - 900 } }
+    for k, v in pairs(sw) do
+      prepared[k] = v
+    end
+    local p, _, _, fs = C.router({ [FLASH] = C.state({ saved_at = C.T0 - 30, switch = prepared }),
+      [LIVE] = C.state({ saved_at = C.T0 - 30, switch = sw }) })
+    t.eq(cli.main({ "flush" }, p), 0)
+    t.eq(decoded(fs, FLASH).switch, sw, "flash holds the sent switch")
+  end,
+
   ["flush with no flash copy writes the live one"] = function(t)
     local p, _, _, fs = C.router({ [LIVE] = C.state({ active_iccid = F.B }) })
     t.eq(cli.main({ "flush" }, p), 0)

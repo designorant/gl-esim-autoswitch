@@ -3,7 +3,8 @@
 -- set_config(p, params) -> {ok = true} | {ok = false, errors}. p.new_cursor() -> a uci cursor.
 -- One cursor and one get_all snapshot serve the checks, the merge, config.validate and the write. Each profile
 -- section is edited in place: only the options the request sent are set ("" deletes one), an ICCID new to the
--- config gets a new section, then the sections are reordered. An option the request left out keeps its stored
+-- config gets a new section, then the sections are reordered (a partial request without order reorders nothing:
+-- uci appends a new section at the end). An option the request left out keeps its stored
 -- string byte for byte. Nothing is written on any refusal; a failed write is reverted, never committed.
 -- A profile section is deleted only when the request names its ICCID in `remove` (each must be a stored profile);
 -- those sections go in the same commit. A list that leaves out any other configured ICCID, or is empty while the
@@ -12,11 +13,14 @@
 -- partial (panel_input): profiles lists only the profiles to change or add. A listed stored ICCID gets the sent
 -- options; a new one goes at the end; the others and the stored order are left as they are, and the "drops a
 -- stored ICCID" refusal does not apply. order (with or without partial): the complete wanted order; it must name
--- exactly the stored ICCIDs after this request's adds and removes, else the request is refused as STALE.
+-- exactly the stored ICCIDs after this request's adds and removes, else the request is refused as STALE, before
+-- any other list check (panel_order.lua). The
+-- 32-profile cap refuses only a request that adds a profile and ends above 32 after its removals.
 
 local util = require("esim_autoswitch.util")
 local config = require("esim_autoswitch.config")
 local input = require("esim_autoswitch.panel_input")
+local order = require("esim_autoswitch.panel_order")
 local uciconf = require("esim_autoswitch.io.uciconf")
 
 local M = {}
@@ -24,82 +28,17 @@ local M = {}
 local PKG = uciconf.PACKAGE
 local KEYS = { "name", "enabled", "total_gb", "roaming_gb", "home_mcc", "next_reset", "repeat" }
 
-M.STALE = "The list changed on the router. Reload and try again."
+M.STALE = order.STALE
 
 local function fail(errors)
   return { ok = false, errors = errors }
 end
 
--- The profiles after the request, in order: {iccid, sent (the request's profile, or {} when not listed)}...
--- current: the stored option tables in file order; removing: iccid -> true. -> list | nil, errors.
-function M.sequence(req, current, removing)
-  local listed, out = {}, {}
-  for _, rp in ipairs(req.profiles) do
-    listed[rp.iccid] = rp
-  end
-  if req.partial then
-    local stored = {}
-    for _, o in ipairs(current) do
-      stored[o.iccid] = true
-      if not removing[o.iccid] then
-        out[#out + 1] = { iccid = o.iccid, sent = listed[o.iccid] or {} }
-      end
-    end
-    for _, rp in ipairs(req.profiles) do
-      if not stored[rp.iccid] then
-        out[#out + 1] = { iccid = rp.iccid, sent = rp }
-      end
-    end
-  else
-    for _, rp in ipairs(req.profiles) do
-      out[#out + 1] = { iccid = rp.iccid, sent = rp }
-    end
-  end
-  if req.order == nil then
-    return out
-  end
-  local at = {}
-  for _, e in ipairs(out) do
-    at[e.iccid] = e
-  end
-  local sorted = {}
-  for i, iccid in ipairs(req.order) do
-    sorted[i] = at[iccid]
-    if not at[iccid] then
-      return nil, { M.STALE }
-    end
-  end
-  if #sorted ~= #out then
-    return nil, { M.STALE }
-  end
-  return sorted
-end
-
--- Refusals for a request that would drop a configured profile it does not remove. current: the stored option
--- tables in file order. remove: the ICCIDs the request removes (optional).
-function M.dropped(current, new, remove)
-  local sent, errors = {}, {}
-  for _, rp in ipairs(new) do
-    sent[rp.iccid] = true
-  end
-  for _, iccid in ipairs(remove or {}) do
-    sent[iccid] = true
-  end
-  if #new == 0 and #current > #(remove or {}) then
-    errors[1] = "the profile list is empty, but the config has " .. #current .. " profiles"
-  end
-  for _, rp in ipairs(current) do
-    if util.valid_iccid(rp.iccid) and not sent[rp.iccid] then
-      errors[#errors + 1] = "missing profile ..." .. rp.iccid:sub(-4)
-    end
-  end
-  return errors
-end
-
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
 -- plan: {main = <section name>, enabled, leave_seed (each "1" | "0", or nil: not sent, and not written),
 -- raw = {main, profiles} (the result, for config.validate), first (the position of the first profile section),
--- rows = {{section | nil, stored = options, sent}}, removed = {section...}}.
+-- reorder (false for a partial request without order), rows = {{section | nil, stored = options, sent}},
+-- removed = {section...}}.
 function M.plan(all, req)
   local mains = uciconf.of_type(all, "main")
   if not mains[1] then
@@ -122,14 +61,22 @@ function M.plan(all, req)
     end
     removed[#removed + 1], removing[iccid] = by[iccid].section, true
   end
-  local gone = req.partial and {} or M.dropped(current, req.profiles, req.remove)
+  if order.stale(req, current, removing) then
+    return nil, { M.STALE }
+  end
+  local gone = req.partial and {} or order.dropped(current, req.profiles, req.remove)
   if #gone > 0 then
     return nil, gone
   end
-  local seq, stale = M.sequence(req, current, removing)
+  local seq, stale = order.sequence(req, current, removing)
   if not seq then
     return nil, stale
-  elseif #seq > input.MAX_PROFILES then -- a partial add appends to the stored list
+  end
+  local adds = 0
+  for _, e in ipairs(seq) do
+    adds = adds + (by[e.iccid] and 0 or 1)
+  end
+  if adds > 0 and #seq > input.MAX_PROFILES then -- a list already above the cap may still be edited or shrunk
     return nil, { "at most " .. input.MAX_PROFILES .. " profiles" }
   end
   local main = uciconf.options(mains[1].section)
@@ -157,6 +104,7 @@ function M.plan(all, req)
   return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = enabled,
     stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
     raw = { main = main, profiles = merged }, rows = rows, removed = removed,
+    reorder = not (req.partial and req.order == nil),
     first = secs[1] and secs[1].index or count }
 end
 
@@ -175,7 +123,7 @@ local function write(cursor, plan)
       return false
     end
   end
-  local order = {}
+  local sections = {}
   for i, row in ipairs(plan.rows) do
     local sec = row.section
     if not sec then
@@ -194,9 +142,9 @@ local function write(cursor, plan)
         return false
       end
     end
-    order[i] = sec
+    sections[i] = sec
   end
-  for i, sec in ipairs(order) do
+  for i, sec in ipairs(plan.reorder and sections or {}) do
     if not cursor:reorder(PKG, sec, plan.first + i - 1) then
       return false
     end

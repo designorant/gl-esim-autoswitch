@@ -7,24 +7,25 @@
 --   save(c, where) -> ok    saves c.state to "flash" or "live" (the live copy carries the card list). A flash save
 --                           that succeeds clears c.undo: the undone switch is on flash.
 --   persist(c) -> ok        flash, then the live copy (kept at least as new as flash while a long enable blocks).
---   veto(a, state, obs) -> reason | nil   why the enable a may not be sent under the settings as they are now
---                           (uciconf.load, not the tick's copy): "unreadable" (they do not read: fails closed),
---                           "off" (a setup-profile attempt while switching or leave_seed is off) or "target" (a.iccid
---                           is not a profile policy.target_ok accepts for this state and reading). nil: send it.
+--   veto(a, state, obs) -> reason | nil   dispatch.check of enable a under the settings as they are now (uciconf.load,
+--                           not the tick's copy) and the tick's reading. nil: send it.
 --   act(c, a, persisted, obs) -> persisted'   runs one action; persisted: a flash save succeeded earlier in this
---     tick; obs: the tick's reading. An enable first asks veto: when it vetoes, the enable is not sent, the switch
---     is cancelled (seed.cancel: no pending switch, a setup-profile latch it set is not used up, the fuse slot is
---     given back), seed_cancel (a setup-profile attempt) or switch_cancel is logged with the reason and c.undo is
---     set until a flash save succeeds (daemon.step retries it every tick). No enable is sent while c.undo is set.
---     A log action with with_enable (switch_start) is held in c.held and logged just before its enable is sent
---     (or, as before, when a failed save leaves it unsent); a vetoed enable drops it. Sending marks a prepared
---     setup-profile latch used (latch.dispatched) first.
+--     tick; obs: the tick's reading. The dispatch protocol for an enable (dispatch.lua): the tick's save already put
+--     the prepared switch, with its undo, on flash. Then the final check (veto), with no other I/O before the modem
+--     call. A Seed Profile recovery first checks, saves its latch dispatching to flash (a failed save vetoes:
+--     "save") and then runs the final check again: an edit that lands during that save still vetoes. A power cut
+--     between the dispatching save and the undo save of such a veto spends the attempt (Rearm gives it back).
+--     Then the enable, and only then the logs held for it (with_enable: outage, switch_start). On a veto the
+--     switch is undone (dispatch.restore: no pending switch, fuse slot, outage timer and cooldown as before, the
+--     latch it set cleared), seed_cancel (a recovery) or switch_cancel is logged with the reason after the undo, and
+--     c.undo is set until a flash save succeeds (daemon.step retries it every tick). No enable is sent while c.undo
+--     is set. An enable whose prepared save failed is undone the same way (dispatch.restore, its held logs
+--     dropped) and logged as a cancel with reason "save"; flash never held it, so no undo save is owed. A dry run
+--     writes dry_run instead of the held logs and clears the switch (seed.unsent).
 
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
-local latch = require("esim_autoswitch.latch")
-local config = require("esim_autoswitch.config")
-local policy = require("esim_autoswitch.policy")
+local dispatch = require("esim_autoswitch.dispatch")
 
 local M = {}
 
@@ -35,17 +36,10 @@ local DONE = { adjust_done = "adjust", rearm_done = "rearm" }
 
 local function veto(uciconf, a, state, obs)
   local ok, raw, err = pcall(uciconf.load)
-  if not ok or err ~= nil or type(raw) ~= "table" then
+  if not ok then
     return "unreadable"
   end
-  local cfg = config.validate(raw)
-  if a.seed_attempt ~= nil and not seed.on(cfg) then
-    return "off"
-  end
-  if not policy.target_ok(cfg, state, obs, state.roaming, a.iccid) then
-    return "target"
-  end
-  return nil
+  return dispatch.check(raw, err, a, state, obs)
 end
 
 function M.new(deps, paths)
@@ -109,34 +103,62 @@ function M.new(deps, paths)
     return veto(deps.uciconf, a, state, obs)
   end
 
+  local function emit_all(c, events)
+    for _, e in ipairs(events or {}) do
+      obj.emit(c, e)
+    end
+  end
+
+  -- An enable not sent: undo first, then log.
+  local function undo(c, a, why)
+    c.state = dispatch.restore(c.state)
+    obj.emit(c, { at = obj.now(), kind = a.seed_attempt ~= nil and "seed_cancel" or "switch_cancel",
+      iccid = a.iccid, reason = why })
+  end
+
+  -- The final veto: undo, log, then try to put the undo on flash (the prepared switch is there).
+  local function cancel(c, a, why)
+    undo(c, a, why)
+    c.undo = true
+    obj.persist(c)
+  end
+
+  -- Final check (recovery: then the dispatching save and the final check again), enable, then the held logs.
+  -- A veto undoes the prepared state: the dispatching copy no longer holds the undo.
+  local function send(c, a, obs)
+    local prepared = c.state
+    local why = obj.veto(a, prepared, obs)
+    if why == nil and a.seed_attempt ~= nil then
+      c.state = dispatch.dispatching(prepared)
+      why = not obj.save(c, "flash") and "save" or obj.veto(a, prepared, obs)
+    end
+    if why then
+      c.state = prepared
+      return cancel(c, a, why)
+    end
+    c.state = dispatch.sent(c.state, a.seed_attempt) -- in memory only: no I/O before the modem call
+    c.enable_result = deps.esim.enable(a.iccid)
+    emit_all(c, c.held)
+  end
+
   function obj.act(c, a, persisted, obs)
     if a.type == "save" then
       return not dry and obj.persist(c)
     elseif a.type == "log" and a.with_enable then
-      c.held = a.event -- switch_start: logged with its enable
+      c.held = c.held or {}
+      c.held[#c.held + 1] = a.event -- outage, switch_start: logged with their enable
     elseif a.type == "log" then
       if not dry then
         obj.emit(c, a.event)
       end
     elseif a.type == "enable" then
-      local why = persisted and not dry and obj.veto(a, c.state, obs)
-      if why then
-        c.state = seed.cancel(c.state, a.seed_attempt)
-        obj.emit(c, { at = obj.now(), kind = a.seed_attempt ~= nil and "seed_cancel" or "switch_cancel",
-          iccid = a.iccid, reason = why })
-        c.undo = true
-        obj.persist(c)
-      elseif persisted and not dry and c.undo == nil then
-        c.state = latch.dispatched(c.state, a.seed_attempt) -- used from here: the enable is being sent
-        if c.held then
-          obj.emit(c, c.held)
-        end
-        c.enable_result = deps.esim.enable(a.iccid)
-      else
-        if dry or c.held then
-          obj.emit(c, dry and { at = obj.now(), kind = "dry_run", iccid = a.iccid } or c.held)
-        end
+      if dry then
+        obj.emit(c, { at = obj.now(), kind = "dry_run", iccid = a.iccid })
         c.state = seed.unsent(c.state, a.seed_attempt)
+      elseif persisted and c.undo == nil then
+        send(c, a, obs)
+      else
+        undo(c, a, "save") -- the prepared save failed: nothing was sent
       end
       c.held = nil
     elseif DONE[a.type] and not dry then

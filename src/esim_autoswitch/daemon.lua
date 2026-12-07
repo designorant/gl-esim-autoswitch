@@ -3,8 +3,9 @@
 --   deps: uciconf, observe, store, esim (adapters from io/*.lua); new_eventlog(path) -> eventlog; remove(path);
 --   now() -> epoch; sleep(seconds); should_stop(cfg) -> bool; warn(line) (optional, stderr); dry_run (bool);
 --   list_dir(dir), file_mtime(path) (optional, for scavenge.rearm_temps).
---   start() -> ctx           loads the config and the newest state ({flash, live}) as M.restarted gives it; none: a
---                            fresh state, logged. Outside a dry run it first removes abandoned rearm temp files.
+--   start() -> ctx           loads the config and the newest state of flash and the live copy (flash on a tie) as
+--                            M.restarted gives it, with the other copy for its latch; none: a fresh state, logged.
+--                            Outside a dry run it first removes abandoned rearm temp files.
 --   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
 --                            state, tick_no, enable_result, actions, errors_at, dry_events, card, card_at,
 --                            undo}. step never changes the ctx it is given. Config reload: reload.lua.
@@ -16,10 +17,10 @@
 -- to flash on every tick until one succeeds.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
--- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
--- not sent (failed save, dry run) state.switch is cleared (with a setup-profile latch it set: seed.unsent), so the
--- engine decides again on the next tick; the switch time the engine recorded stays, so the hourly fuse also bounds
--- these retries.
+-- An enable is sent only when the state that records the switch was saved to flash in the same tick. When that
+-- save fails the switch is undone (daemon_act: fuse slot, outage timer and cooldown as before, a cancel with reason
+-- "save"), so the engine decides again on the next tick. A dry run clears state.switch (with a setup-profile latch
+-- it set: seed.unsent); the switch time the engine recorded stays, so the hourly fuse bounds its retries.
 -- adjust_done (rearm_done) removes adjust.json (rearm.json) only after a flash save of this tick's state succeeded; with no save earlier in
 -- the tick the daemon saves first. The engine records the correction's id, so a file left by a failed save is not
 -- applied twice.
@@ -35,6 +36,7 @@ local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
 local act_mod = require("esim_autoswitch.daemon_act")
+local dispatch = require("esim_autoswitch.dispatch")
 local scavenge = require("esim_autoswitch.scavenge")
 
 local M = {}
@@ -62,13 +64,16 @@ local function shallow(t)
   return out
 end
 
--- A loaded state ready for a restart (a copy; the argument is not changed). The counter baseline is dropped, so the
--- first tick only sets a new one: the time the daemon was down is not booked to anyone. A pending switch is marked
--- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept. The setup-profile
--- timer starts again from zero; a used latch stays, a prepared one (latch.lua: its enable may never have been sent)
--- is dropped and returned as the second value.
-function M.restarted(state)
-  local s, dropped = latch.drop(card.strip(state))
+-- A loaded state ready for a restart (a copy; the arguments are not changed). other: the other saved copy (flash or
+-- live), whose setup-profile latch wins when it is further along for the same attempt (latch.merge). The counter
+-- baseline is dropped, so the first tick only sets a new one: the time the daemon was down is not booked to anyone.
+-- A prepared recovery (never sent) is undone and a prepared latch cleared (dispatch.recover): the event to log once
+-- is the second value. Any other pending switch, a prepared ordinary one included (it may have been sent), is
+-- marked resumed: the engine resolves it on the first valid eSIM reading (a prepared one: dispatch.resolve); bytes
+-- pending in it are kept. The setup-profile timer starts again from zero; a dispatching or used latch
+-- stays.
+function M.restarted(state, other)
+  local s, event = dispatch.recover(latch.merge(card.strip(state), other and card.strip(other)))
   s = shallow(s)
   s.last = nil
   if type(s.seed) == "table" then
@@ -79,7 +84,18 @@ function M.restarted(state)
     s.switch = shallow(s.switch)
     s.switch.resumed = true
   end
-  return s, dropped
+  return s, event
+end
+
+-- The newer of two loaded copies by saved_at (a on a tie), and the other one.
+local function newest(a, b)
+  local function at(st)
+    return type(st) == "table" and type(st.saved_at) == "number" and st.saved_at or -math.huge
+  end
+  if a == nil or (b ~= nil and at(b) > at(a)) then
+    return b, a
+  end
+  return a, b
 end
 
 -- The enable action that starts a switch, or nil.
@@ -116,16 +132,17 @@ function M.new(deps)
         now())
     end
     local p = M.paths(c.cfg)
-    local state = deps.store.load({ p.flash, p.live })
+    local state, other = newest(deps.store.load({ p.flash }), deps.store.load({ p.live }))
     if state == nil then
       state = engine.new_state()
       emit(c, { at = now(), kind = "state", what = "fresh" })
       c.state = state
     else
-      local dropped
-      c.state, dropped = M.restarted(state)
-      if dropped then -- logged once: the clear goes to flash at once
-        emit(c, { at = now(), kind = "seed_unsent", iccid = dropped.target })
+      local event
+      c.state, event = M.restarted(state, other)
+      if event then -- logged once: the undo goes to flash at once
+        event.at = now()
+        emit(c, event)
         if not dry then
           fx.persist(c)
         end

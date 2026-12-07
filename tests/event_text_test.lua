@@ -99,4 +99,15 @@ return {
     t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "unreadable" }),
       "Did not switch to Alpha: the settings could not be read.")
   end,
+
+  ["the dispatch protocol's reasons and the undone switch read in plain words"] = function(t)
+    t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "off" }),
+      "Did not switch to Alpha: switching was turned off.")
+    t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "source" }),
+      "Did not switch to Alpha: the active profile's settings changed.")
+    t.eq(text({ kind = "seed_cancel", iccid = F.A, reason = "save" }),
+      "Seed Profile recovery did not switch to Alpha: the attempt could not be saved.")
+    t.eq(text({ kind = "switch_unsent", from = F.B, to = F.A }),
+      "A switch from Beta to Alpha was prepared but not confirmed sent: it was undone after a restart.")
+  end,
 }

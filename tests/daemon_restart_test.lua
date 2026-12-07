@@ -70,8 +70,8 @@ return {
     t.eq(D.kinds(h, "switch_abandoned")[1], { at = T0 + 30, kind = "switch_abandoned", from = A, to = B })
     t.eq((c.state.profiles[B] or {}).cooldown_until, nil, "no cooldown on the target")
     t.eq(c.state.profiles[A].total, 10 * GB + 500, "the pending bytes go to the old profile")
-    t.eq(h.calls, { "log:switch_abandoned", "save:" .. D.FLASH, "save:" .. D.LIVE, "log:switch_start",
-      "enable:" .. B, "save:" .. D.LIVE },
+    t.eq(h.calls, { "log:switch_abandoned", "save:" .. D.FLASH, "save:" .. D.LIVE, "enable:" .. B,
+      "log:switch_start", "save:" .. D.LIVE },
       "saved to flash, then the enable is sent again")
     t.eq(c.state.switch_times, { T0 - 100, T0 + 30 }, "the fuse counts both")
   end,

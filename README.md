@@ -210,12 +210,15 @@ The daemon runs one tick every `tick_s` seconds.
   Seed Profile) or 2, not run out, and not in cooldown. A profile whose class
   the card does not report is never a target.
 - **Fresh settings.** The daemon reads the config again before it records a
-  switch and once more just before the enable. The target must still be an
-  eligible profile there; when it is not (removed, disabled, over its limit),
-  or the file does not read, nothing is enabled. Vetoed before the record,
-  nothing is recorded; vetoed after it, the daemon logs `switch_cancel` (or
-  `seed_cancel`) with the reason, gives back the fuse slot and saves that to
-  flash on every check until a save succeeds. The next check decides again.
+  switch and once more just before the enable. Switching must still be on, the
+  active profile must still be the kind the rule left (a Seed Profile removed
+  from the config is not left by the ordinary rules), and the target must still
+  be an eligible profile; when any of these fails (removed, disabled, over its
+  limit), or the file does not read, nothing is enabled. Vetoed before the
+  record, nothing is recorded; vetoed after it, the daemon puts back what the
+  switch changed (fuse slot, outage timer, cooldown), logs `switch_cancel` (or
+  `seed_cancel`) with the reason, and saves that to flash on every check until
+  a save succeeds. The next check decides again.
 - **Cooldown.** A profile goes into cooldown for `cooldown_minutes` after an
   outage on it or a failed switch to it. A cooldown only keeps a profile from
   being picked as a target. It ends early when the profile is active and has
@@ -248,15 +251,20 @@ The daemon runs one tick every `tick_s` seconds.
   That is under 200 bytes a tick, about 0.5 MB a day at the default `tick_s`.
   No reply from any host counts as no data. `probe 0` turns the probe off; the
   outage rule then uses registration and address alone.
-- **Switching.** The daemon saves its state to flash, then asks the eSIM
-  service to enable the target. If the target is not active within
+- **Switching.** The daemon saves the switch to flash, with what it needs to
+  undo it, then reads the settings one last time and asks the eSIM service to
+  enable the target with nothing in between. The `outage` and `switch_start`
+  events are written after that call. If the target is not active within
   `switch_timeout_s`, the switch has failed and the target goes into cooldown.
   If the state cannot be saved, the daemon does not switch.
 - **Restarts.** The first tick after a start only reads the byte counters; it
   books nothing, so the time the daemon was down is never charged to a
   profile. A switch the restart interrupted is settled on the first good eSIM
   reading: the target active completes it; any other profile drops it (logged
-  as `switch_abandoned`, no cooldown) and the daemon decides again at once.
+  as `switch_abandoned`, no cooldown) and the daemon decides again at once. A
+  switch found still prepared on flash may have been sent, so it waits for
+  that reading too: the target active completes it, the old profile still
+  active undoes it (logged as `switch_unsent`).
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
   Past that the daemon raises the `fuse` alert and stays where it is.
 - **All profiles used up.** The daemon stays on the active profile, keeps
@@ -315,10 +323,13 @@ profiles are Normal Profiles. It is not managed unless you add it to the config.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
   and its directory are both synced to flash; otherwise no enable is sent. The
-  attempt is saved as prepared and counts as used only once the enable is sent:
-  a prepared attempt found at start-up, or with no switch pending, was never
-  sent, so the daemon clears it and logs `seed_unsent`. A power cut between the
-  enable and the next flash save therefore allows one more attempt. If the card comes back to the Seed
+  attempt is saved as prepared; after a settings check a second flash save
+  marks it as being sent, the daemon reads the settings once more, and only
+  then goes the enable. A prepared attempt
+  found at start-up was never sent: the daemon undoes it and logs
+  `seed_unsent`. An interrupted recovery counts as used: an attempt saved as
+  being sent never runs again without a rearm, even if a power cut hit before
+  the enable. If the card comes back to the Seed
   Profile, the daemon raises `seed_stuck` and stays. Only you can allow another
   attempt: `esim-autoswitchd rearm` or the admin page's Rearm button. Nothing
   rearms it on its own.
@@ -421,7 +432,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - A power cut can lose up to `flush_minutes` (10 minutes) or `flush_mb` (50 MB)
   of counting, whichever comes first. A clean stop or reboot loses no saved count: on
   stop the service runs `esim-autoswitchd flush`, which copies the live state to
-  flash when it is newer. If the daemon has not exited after 30 s, the copy is
+  flash when it is newer or further along. If the daemon has not exited after 30 s, the copy is
   skipped and logged to the system log (`logread -e esim_autoswitch`). Flash
   writes are synced before they replace the old file.
 - A switch made outside the daemon can book up to one tick of traffic (30 s by
@@ -436,6 +447,11 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
 - Two admins saving the admin page at once: the last save wins.
+- An ordinary switch costs one flash save, before its enable. After a restart
+  the card decides: the target active means the switch was sent; the old
+  profile active means it was not, and the daemon undoes it.
+- A power cut between a Seed Profile recovery's second flash save and the undo
+  of a last-moment veto spends the attempt; Rearm gives it back.
 - Seed Profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
   check that the card is idle at the moment of the switch: the eSIM service's
   enable names only the target, so a profile download that starts between the
@@ -453,7 +469,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt (`get_status`'s `seed.attempt_id`); prints one JSON line, `{"ok":true}` or `{"ok":false,"errors":[...]}`. The admin page's Rearm button runs this. |
 | `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`), from `src/esim_autoswitch/version.lua`. The admin page shows the same in its footer (`get_status`'s `version`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
-| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
+| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer, or saved in the same second and further along (a switch sent where flash holds it prepared). The init script runs it on stop. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so

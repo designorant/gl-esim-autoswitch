@@ -124,4 +124,67 @@ return {
     t.eq(r, { ok = false, errors = { "at most 32 profiles" } })
     t.eq(cur.committed, nil)
   end,
+
+  ["an explicit order that omits a retained ICCID or names an unknown one is STALE, full or partial; no write"] =
+    function(t)
+      local E, X = "89000000000000000055", "89000000000000000066"
+      local secs = four()
+      secs.e = { [".type"] = "profile", [".index"] = 5, iccid = E } -- added by another client
+      local stale_list = { { iccid = F.A }, { iccid = F.B }, { iccid = F.C }, { iccid = D } }
+      for _, req in ipairs({
+        { profiles = stale_list, order = { F.A, F.B, F.C, D } },
+        { profiles = stale_list, order = { F.A, F.B, F.C, D, X } },
+        { partial = true, order = { F.A, F.B, F.C, D } },
+        { partial = true, order = { F.A, F.B, F.C, D, E, X } },
+        { partial = true, remove = { F.B }, order = { F.A, F.B, F.C, D, E } },
+      }) do
+        local p, cur = P.router({}, nil, { sections = secs })
+        t.eq(panel.set_config(p, req), { ok = false, errors = { STALE } })
+        t.eq(cur.committed, nil, "nothing written")
+      end
+    end,
+
+  ["partial without order reorders nothing, even with another section type between profile sections"] = function(t)
+    local secs = four()
+    secs.c[".index"], secs.d[".index"] = 4, 5
+    secs.extra = { [".type"] = "probe", [".index"] = 3, host = "8.8.8.8" }
+    local E = "89000000000000000055"
+    for _, req in ipairs({ { partial = true, profiles = { { iccid = F.A, name = "Alef" } } },
+      { partial = true, profiles = { { iccid = E } } }, { partial = true, remove = { F.B } },
+      { partial = true, enabled = false } }) do
+      local p, cur = P.router({}, nil, { sections = secs })
+      t.eq(panel.set_config(p, req), { ok = true })
+      for _, op in ipairs(cur.ops) do
+        t.ok(op[1] ~= "reorder", "no reorder call")
+      end
+      t.eq({ cur.committed.extra[".index"], cur.committed.c[".index"] }, { 3, 4 }, "untouched sections stay put")
+    end
+  end,
+
+  ["33 stored profiles: a global edit, a patch and a removal succeed; an add that stays above 32 is refused"] =
+    function(t)
+      local function secs33()
+        local secs = { main = { [".type"] = "main", [".index"] = 0, enabled = "1" } }
+        for i = 1, 33 do
+          secs["p" .. i] = { [".type"] = "profile", [".index"] = i, iccid = string.format("8900000000000001%04d", i) }
+        end
+        return secs
+      end
+      local first, new = string.format("8900000000000001%04d", 1), "89000000000000020001"
+      local p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, enabled = false }), { ok = true }, "switching off")
+      t.eq(cur.committed.main.enabled, "0")
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, profiles = { { iccid = first, name = "One" } } }), { ok = true })
+      t.eq(cur.committed.p1.name, "One")
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, remove = { first } }), { ok = true }, "a removal")
+      t.eq(cur.committed.p1, nil)
+      p, cur = P.router({}, nil, { sections = secs33() })
+      t.eq(panel.set_config(p, { partial = true, remove = { first }, profiles = { { iccid = new } } }),
+        { ok = false, errors = { "at most 32 profiles" } }, "one out, one in: still 33 with an add")
+      t.eq(cur.committed, nil)
+      t.eq(panel.set_config(p, { partial = true, remove = { first, string.format("8900000000000001%04d", 2) },
+        profiles = { { iccid = new } } }), { ok = true }, "two out, one in: 32")
+    end,
 }

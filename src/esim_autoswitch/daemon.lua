@@ -67,9 +67,10 @@ end
 -- A loaded state ready for a restart (a copy; the arguments are not changed). other: the other saved copy (flash or
 -- live), whose setup-profile latch wins when it is further along for the same attempt (latch.merge). The counter
 -- baseline is dropped, so the first tick only sets a new one: the time the daemon was down is not booked to anyone.
--- A prepared switch (never sent) is undone and a prepared latch cleared (dispatch.recover): the event to log once
--- is the second value. Any other pending switch is marked resumed: the engine resolves it on the first valid eSIM
--- reading; bytes pending in it are kept. The setup-profile timer starts again from zero; a dispatching or used latch
+-- A prepared recovery (never sent) is undone and a prepared latch cleared (dispatch.recover): the event to log once
+-- is the second value. Any other pending switch, a prepared ordinary one included (it may have been sent), is
+-- marked resumed: the engine resolves it on the first valid eSIM reading (a prepared one: dispatch.resolve); bytes
+-- pending in it are kept. The setup-profile timer starts again from zero; a dispatching or used latch
 -- stays.
 function M.restarted(state, other)
   local s, event = dispatch.recover(latch.merge(card.strip(state), other and card.strip(other)))

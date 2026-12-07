@@ -264,7 +264,9 @@ The daemon runs one tick every `tick_s` seconds.
   profile. A switch the restart interrupted is settled on the first good eSIM
   reading: the target active completes it; any other profile drops it (logged
   as `switch_abandoned`, no cooldown) and the daemon decides again at once. A
-  switch found still prepared on flash is undone and logged as `switch_unsent`.
+  switch found still prepared on flash may have been sent, so it waits for
+  that reading too: the target active completes it, the old profile still
+  active undoes it (logged as `switch_unsent`).
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
   Past that the daemon raises the `fuse` alert and stays where it is.
 - **All profiles used up.** The daemon stays on the active profile, keeps
@@ -440,9 +442,9 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
 - Two admins saving the admin page at once: the last save wins.
-- An ordinary switch costs one flash save, so a power cut after its enable but
-  before the next save looks like a switch never sent: the restart undoes it
-  and, if the card did move, adopts the new profile.
+- An ordinary switch costs one flash save, before its enable. After a restart
+  the card decides: the target active means the switch was sent; the old
+  profile active means it was not, and the daemon undoes it.
 - A power cut between a Seed Profile recovery's second flash save and the undo
   of a last-moment veto spends the attempt; Rearm gives it back.
 - Seed Profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
@@ -462,7 +464,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt (`get_status`'s `seed.attempt_id`); prints one JSON line, `{"ok":true}` or `{"ok":false,"errors":[...]}`. The admin page's Rearm button runs this. |
 | `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`), from `src/esim_autoswitch/version.lua`. The admin page shows the same in its footer (`get_status`'s `version`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. Runs of 12 or more digits, such as an ICCID, show as their last 4 digits, as in `status`. |
-| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
+| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer, or saved in the same second and further along (a switch sent where flash holds it prepared). The init script runs it on stop. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so

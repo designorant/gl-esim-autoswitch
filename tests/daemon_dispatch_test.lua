@@ -207,9 +207,10 @@ return {
       t.eq(h.saved[D.FLASH].switch.state, "prepared", "flash still holds the attempt")
       local h2 = D.harness({ raw = raw3(main), state = reloaded(h.saved[D.FLASH], h.clock) })
       local c = h2.d.start()
-      t.eq({ c.state.switch, c.state.switch_times }, { nil, {} }, "undone: the slot is free")
+      t.eq(c.state.switch.state, "prepared", "kept pending: the first valid card reading decides")
+      c = run(h2, 1, c)
+      t.eq(c.state.switch_times, { c.state.switch.started_at }, "undone: the old slot is free")
       t.eq(#D.kinds(h2, "switch_unsent"), 1, "logged once")
-      run(h2, 1, c)
       t.eq(count(h2, "^enable:" .. B), 1, "the one-slot fuse allows the switch")
     end,
 }

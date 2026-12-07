@@ -61,7 +61,7 @@ end
 -- enable; the enable carries the attempt.
 local function start(ctx, from, to, reason, undo, attempt)
   local s, now = ctx.s, ctx.obs.now
-  undo.attempt = attempt
+  undo.attempt, undo.slot = attempt, now
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil, state = dispatch.PREPARED, undo = undo }
   s.switch_times[#s.switch_times + 1] = now

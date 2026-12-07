@@ -11,6 +11,7 @@ local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local view = require("esim_autoswitch.view")
 local card = require("esim_autoswitch.card")
+local dispatch = require("esim_autoswitch.dispatch")
 local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
@@ -89,7 +90,8 @@ function commands.once(p, a, args)
   return 0
 end
 
--- Copies the live state to flash when its saved_at is the greater (or flash has none). Exit 1 on a write error.
+-- Copies the live state to flash when dispatch.newer says so: a greater saved_at (or no flash), or the same and
+-- further along (a sent switch over a prepared one). Exit 1 on a write error.
 function commands.flush(p, a, args)
   if args[1] ~= nil then
     return usage(p, 2)
@@ -100,7 +102,7 @@ function commands.flush(p, a, args)
   end
   local paths = daemon.paths(app.config(a))
   local live, flash = a.store.load({ paths.live }), a.store.load({ paths.flash })
-  if live == nil or (flash ~= nil and flash.saved_at >= live.saved_at) then
+  if not dispatch.newer(live, flash) then
     return 0
   end
   local ok, err = a.store.save(paths.flash, card.strip(live)) -- the card list stays in the live copy

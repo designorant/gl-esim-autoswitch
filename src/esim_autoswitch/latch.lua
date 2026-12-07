@@ -10,8 +10,10 @@
 -- mark(state, attempt_id, stage) -> state'   a copy whose latch for attempt_id is at stage (nil: used).
 -- dispatched(state, attempt_id) -> state'    mark(state, attempt_id, nil).
 -- forget(state, attempt_id) -> state'        a copy without the latch for attempt_id while it is prepared.
--- merge(state, other) -> state'      state with other's latch when both hold the same attempt and other's is
---                                    further along (prepared < dispatching < used): flash and the live copy disagree.
+-- ahead(a, b) -> bool                whether a's latch and b's are the same attempt and a's is further along
+--                                    (prepared < dispatching < used).
+-- merge(state, other) -> state'      state with other's latch when ahead(other, state): flash and the live copy
+--                                    disagree.
 -- drop(state) -> state', latch | nil        without a prepared latch (a copy), and the latch dropped; the state
 --                                    itself and nil when there is none.
 -- settle(ctx)                        the engine's clear: logs seed_unsent {iccid = its target} and saves.
@@ -83,13 +85,17 @@ function M.forget(state, attempt_id)
   return with_latch(state, nil)
 end
 
+function M.ahead(a, b)
+  local mine, theirs = latch_of(type(a) == "table" and a.seed), latch_of(type(b) == "table" and b.seed)
+  return mine ~= nil and theirs ~= nil and mine.attempt_id == theirs.attempt_id
+    and RANK[stage_of(mine)] > RANK[stage_of(theirs)]
+end
+
 function M.merge(state, other)
-  local mine, theirs = latch_of(type(state) == "table" and state.seed), latch_of(type(other) == "table" and other.seed)
-  if mine == nil or theirs == nil or mine.attempt_id ~= theirs.attempt_id
-    or RANK[stage_of(theirs)] <= RANK[stage_of(mine)] then
+  if not M.ahead(other, state) then
     return state
   end
-  return with_latch(state, shallow(theirs))
+  return with_latch(state, shallow(other.seed.recovery_used))
 end
 
 function M.drop(state)

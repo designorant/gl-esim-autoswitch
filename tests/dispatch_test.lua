@@ -64,8 +64,11 @@ return {
     t.eq(dispatch.check(raw, nil, a, st, obs), nil)
   end,
 
-  ["recover: prepared switch undone with one event; a further-along latch counts as sent"] = function(t)
+  ["recover: an ordinary prepared switch stays pending; a recovery is undone; a further latch counts as sent"] =
+    function(t)
     local out, e = dispatch.recover(attempt())
+    t.eq({ out.switch.state, out.switch_times, e }, { "prepared", { T0 - 2000, T0 }, nil }, "left to the card")
+    out, e = dispatch.resolve(attempt(), A)
     t.eq({ out.switch, out.switch_times, e }, { nil, { T0 - 2000 }, { kind = "switch_unsent", from = A, to = B } })
     out, e = dispatch.recover(seed_attempt("prepared"))
     t.eq({ out.switch, out.seed.recovery_used, e }, { nil, nil, { kind = "seed_unsent", iccid = A } })
@@ -77,6 +80,46 @@ return {
     local sent = attempt()
     sent.switch.state, sent.switch.undo = nil, nil
     t.eq({ dispatch.recover(sent).switch.to, select(2, dispatch.recover(sent)) }, { B, nil }, "a sent switch stays")
+  end,
+
+  ["resolve: the target active or no valid reading decides nothing; any other profile undoes it"] = function(t)
+    local st = attempt()
+    for _, active in ipairs({ B, false }) do
+      local out, e = dispatch.resolve(st, active or nil)
+      t.eq({ out, e }, { st, nil }, tostring(active))
+    end
+    local out, e = dispatch.resolve(st, F.C)
+    t.eq({ out.switch, out.outage_since, out.profiles[A].cooldown_until, e.kind }, { nil, T0 - 900, T0 - 5,
+      "switch_unsent" })
+    local sent = attempt()
+    sent.switch.state, sent.switch.undo = nil, nil
+    t.eq(dispatch.resolve(sent, A), sent, "a sent switch is the engine's (switch_abandoned)")
+  end,
+
+  ["restore gives back the slot the start took, even after a clock step moved started_at; books pending bytes"] =
+    function(t)
+      local st = attempt()
+      st.switch.undo.slot, st.switch.started_at, st.switch.bytes = T0, T0 + 900, 700
+      local out = dispatch.restore(st)
+      t.eq({ out.switch_times, out.profiles[A].total }, { { T0 - 2000 }, 700 }, "the bytes go to the source")
+      t.eq(state.normalize(st).switch.undo.slot, T0, "the slot survives a load")
+    end,
+
+  ["newer: live replaces flash when newer, or as new and further along; never otherwise"] = function(t)
+    local prepared, sent = attempt({ saved_at = T0 }), attempt({ saved_at = T0 })
+    sent.switch.state, sent.switch.undo = nil, nil
+    t.eq(dispatch.newer(sent, prepared), true, "a tie: the sent switch is further along")
+    t.eq(dispatch.newer(prepared, sent), false)
+    t.eq(dispatch.newer(prepared, attempt({ saved_at = T0 })), false, "a tie, the same stage")
+    t.eq(dispatch.newer(attempt({ saved_at = T0 + 1 }), sent), true, "newer")
+    t.eq(dispatch.newer(sent, attempt({ saved_at = T0 + 1 })), false, "older, even further along")
+    local other = attempt({ saved_at = T0 })
+    other.switch.state, other.switch.undo, other.switch.started_at = nil, nil, T0 - 60
+    t.eq(dispatch.newer(other, prepared), false, "another switch is not further along")
+    local ds, ps = seed_attempt("dispatching"), seed_attempt("prepared")
+    ds.saved_at, ps.saved_at = T0, T0
+    t.eq({ dispatch.newer(ds, ps), dispatch.newer(ps, ds) }, { true, false }, "the latch counts too")
+    t.eq(dispatch.newer(prepared, nil), true, "no flash copy")
   end,
 
   ["latch.merge: the further-along copy of the same attempt wins; another attempt never"] = function(t)

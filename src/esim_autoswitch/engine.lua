@@ -16,6 +16,7 @@ local adjust = require("esim_autoswitch.adjust").apply
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
+local dispatch = require("esim_autoswitch.dispatch")
 
 local M = {}
 
@@ -195,12 +196,17 @@ function M.tick(cfg, prev, obs)
   if type(obs) ~= "table" or not finite(obs.now) then
     return prev, {}
   end
-  local s = state.normalize(prev)
-  local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
+  local active = util.esim_active(obs.esim)
+  local s, unsent = dispatch.resolve(state.normalize(prev), active) -- a prepared switch: the card decides
+  local ctx = tick.new(cfg, s, obs, active)
+  if unsent then
+    tick.log(ctx, unsent.kind, unsent)
+    tick.save(ctx)
+  end
   local switching_at_start = s.switch ~= nil
   ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
-  -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
+  -- Order: resolve a prepared switch (before anything reads it), clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
   -- config), latch.settle, resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
   -- mid-switch, unless progress abandoned a resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
   -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer

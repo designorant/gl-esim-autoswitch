@@ -1,0 +1,92 @@
+-- Roaming, eligibility, target selection and outage timing (spec rules 4, 5, 8). Pure: time comes in as arguments.
+
+local util = require("esim_autoswitch.util")
+
+local M = {}
+
+-- is_roaming(cfg, profile_cfg, obs, last) -> bool|nil.
+-- location home/roaming forces the answer. auto: registered roaming -> true; serving MCC and the profile's
+-- home_mcc both known -> they differ; registered home -> false; otherwise the reading is unknown: last.
+function M.is_roaming(cfg, profile_cfg, obs, last)
+  if cfg.location == "home" then
+    return false
+  end
+  if cfg.location == "roaming" then
+    return true
+  end
+  obs = obs or {}
+  if obs.reg == "roaming" then
+    return true
+  end
+  local home_mcc = profile_cfg and profile_cfg.home_mcc
+  if type(obs.mcc) == "string" and obs.mcc ~= "" and home_mcc then
+    return obs.mcc ~= home_mcc
+  end
+  if obs.reg == "home" then
+    return false
+  end
+  return last
+end
+
+local function over(used, limit, margin_pct)
+  if type(limit) ~= "number" then
+    return false -- no limit: never ineligible by usage
+  end
+  return (used or 0) >= limit * (1 - (margin_pct or 0) / 100)
+end
+
+-- eligibility(cfg, profile_cfg, pstate, present, roaming, now) -> ok, reason.
+-- reason: disabled | absent | seed | total | roaming | cooldown, checked in that order.
+function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
+  pstate = pstate or {}
+  if not profile_cfg or not profile_cfg.enabled then
+    return false, "disabled"
+  end
+  if not present then
+    return false, "absent"
+  end
+  if tonumber(present.class) ~= 2 then
+    return false, "seed"
+  end
+  if over(pstate.total, profile_cfg.total_bytes, cfg.margin_pct) then
+    return false, "total"
+  end
+  if roaming == true and over(pstate.roaming, profile_cfg.roaming_bytes, cfg.margin_pct) then
+    return false, "roaming"
+  end
+  if type(pstate.cooldown_until) == "number" and now < pstate.cooldown_until then
+    return false, "cooldown"
+  end
+  return true, nil
+end
+
+-- pick_target(cfg, state, esim, roaming, now, exclude_iccid) -> iccid|nil: the first eligible profile in config order.
+function M.pick_target(cfg, state, esim, roaming, now, exclude_iccid)
+  local profiles = (state and state.profiles) or {}
+  for _, p in ipairs(cfg.profiles or {}) do
+    if p.iccid ~= exclude_iccid then
+      local ok = M.eligibility(cfg, p, profiles[p.iccid], util.find_row(esim, p.iccid), roaming, now)
+      if ok then
+        return p.iccid
+      end
+    end
+  end
+  return nil
+end
+
+-- outage(state, cfg, obs) -> outage_since|nil, fired.
+-- No service (reg none, or no IPv4) starts the timer; service (reg home/roaming with IPv4) clears it; any other
+-- reading leaves it. fired: the outage has lasted outage_minutes (0 disables).
+function M.outage(state, cfg, obs)
+  local since = state.outage_since
+  if obs.reg == "none" or obs.has_ip == false then
+    since = since or obs.now
+  elseif (obs.reg == "home" or obs.reg == "roaming") and obs.has_ip == true then
+    since = nil
+  end
+  local minutes = cfg.outage_minutes or 0
+  local fired = since ~= nil and minutes > 0 and obs.now - since >= minutes * 60
+  return since, fired
+end
+
+return M

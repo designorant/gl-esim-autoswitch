@@ -295,9 +295,13 @@ call it "Data used up"). It is not managed unless you add it to the config.
     alert or a blown fuse starts the timer again from zero. After
     `outage_minutes` (10 when `0`; never at once) the daemon switches to the
     first eligible profile, through the normal switch: state saved first, fuse
-    applied, no cooldown on the setup profile. Just before the enable it reads
-    the config again: if switching or `leave_seed` is now off, it does not
-    switch, logs `seed_cancel` and keeps the attempt unused. No other rule ever
+    applied, no cooldown on the setup profile. When the wait is up it reads
+    the config again before it records the attempt: if switching or
+    `leave_seed` is now off (or the file does not read), nothing is recorded.
+    Just before the enable it reads the config once more: if either is now
+    off, it does not switch, logs `seed_cancel`, keeps the attempt unused and
+    gives back its fuse slot, saving that to flash on every check until a save
+    succeeds. No other rule ever
     moves the daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
@@ -316,11 +320,12 @@ browser tab once to see the menu entry. The page shows:
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
   pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
   "Unsaved changes" note.
-- A **Leave the setup profile automatically** switch under it (`main.leave_seed`): after `outage_minutes` (10 by
-  default; the page shows the service's value) with no mobile connection on the setup profile, switch to the
-  first profile in the list, once. It is saved with **Save** like the other settings.
 - While the card is on its setup profile, the header says so ("The card is on its setup profile (…). No data
-  plan is active.") and adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
+  plan is active.") and shows a **Leave the setup profile automatically** switch (`main.leave_seed`): after
+  `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the setup
+  profile, switch to the first profile in the list, once. It is saved with **Save** like the other settings.
+  The switch appears only while the card is on its setup profile; otherwise set `leave_seed` in the config
+  file. The header also adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
   switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
   the countdown starts; or, after the one attempt, a warning that recovery is stopped with a **Rearm** button.
   Rearm asks the service for one more attempt (`rearm_seed`, with the attempt id from the status) and shows its
@@ -333,7 +338,8 @@ browser tab once to see the menu entry. The page shows:
 - A table of the profiles in switching order, under the name the card has now (rename it in the stock eSIM
   Management page; the page has no name field and never sends a name): its state, usage bars for the total
   and for roaming, the next reset, the last signal as bars and a word (the dBm figure in a tooltip), a **Use**
-  switch, and a "⋯" menu with **Edit** (limits, reset date, repeat) and **Set usage**. Edit shows the
+  switch, and a "⋯" menu with **Edit** (limits, reset date, repeat), **Set usage** and **Remove from list**. Use
+  off means the profile stays in the list and keeps counting, but the daemon never switches to it. Edit shows the
   profile's home network read-only: the country the daemon learned from the card, or the config's `home_mcc`
   override ("Set in the config file"), or "not known yet" before the profile was first active. The page never
   sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
@@ -341,6 +347,11 @@ browser tab once to see the menu entry. The page shows:
   and the new order is an unsaved change like any other.
 - The profiles on the card that the config does not list yet, each with **Add**. The card's setup profile
   carries a "Setup profile" tag here and in the table once added.
+- **Remove from list** asks first, then takes the profile off the list as an unsaved change: the row moves to
+  the not-managed list with "Will be removed on Save" and an **Undo** button. Save sends it as `remove`; the
+  daemon stops managing the profile and deletes its limits and reset date. Its usage count is kept and comes
+  back if you add the profile again. Removing the profile in use is allowed: the daemon then never switches
+  away from it. The page never deletes the profile from the card.
 - Column headers in the stock table style, with an (i) button beside State, Usage, Resets, Last signal and Use.
   Its explanation shows on hover and on keyboard focus, Escape hides it, and screen readers get it as the
   button's description. Usage explains that "Of which Roaming" is the part used outside the home network's
@@ -352,13 +363,15 @@ browser tab once to see the menu entry. The page shows:
   ("gl-esim-autoswitch 0.1.0", when `get_status` gives one), its licence (MIT), and links to report a problem,
   the source code and sponsoring. They open in a new tab and carry no router data.
 
-Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled` and `main.leave_seed`
+Edits, moves, adds and removals change nothing until **Save**. Save sends the order, `main.enabled` and `main.leave_seed`
 only when you changed that switch (an omitted one keeps its stored value), and for each profile its ICCID plus
 only the options changed in this session; every other option keeps its stored text exactly. A setting you did
 not touch follows the router while the page is open. If a value you changed was also changed elsewhere since
 you saw it, Save (or Apply in Edit) sends nothing and says so: "Changed elsewhere since you opened this. Reload
-to see the current values." The page never removes a profile: a save that leaves out a configured profile is refused (edit the
-file to remove one). It saves nothing if the result would have any config error, including an error already
+to see the current values." An order you did not change follows the router's latest order, and an added
+profile goes at its end. The page compares with the router's values at its last refresh, so the last save wins
+if two people save between refreshes. A save that leaves out a configured profile without naming it in
+`remove` is refused. It saves nothing if the result would have any config error, including an error already
 in a `main` option. A reset date of today or earlier asks first, because the daemon then resets that counter at
 once. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes
 `adjust.json`, which the daemon applies on its next tick (one correction waits at a time) and does not wait for

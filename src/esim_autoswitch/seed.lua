@@ -19,7 +19,8 @@
 --   is 0: never at once). Logs seed_active once per episode, whatever the settings. Raises seed_stuck while the card
 --   is on a setup profile, no switch is pending and the latch is set.
 -- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
---   timer is due, the latch is clear). latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before
+--   timer is due, the latch is clear, and obs.seed_veto is not set: the daemon sets it when the settings it read
+--   again after the tick say the rule is off, and runs the tick again, so no attempt is recorded). latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before
 --   the switch starts, so it goes to flash in the switch's own save, before the enable. attempt_id names this latch
 --   alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
 --   Only the owner clears the latch (rearm).
@@ -33,7 +34,10 @@
 --   either way (still being written); otherwise, or with no mtime, it is refused as "invalid" and deleted.
 -- unsent(state, attempt_id) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no
 --   pending switch, and the latch cleared only when this enable created it (its seed_attempt equals the latch's
---   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets.
+--   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets. The
+--   switch time the engine recorded stays, so the hourly fuse bounds these retries.
+-- cancel(state, attempt_id) -> state': unsent, and the switch's fuse slot (its entry in switch_times) is given
+--   back: for an enable the owner's settings vetoed at the last moment.
 
 local policy = require("esim_autoswitch.policy")
 local tick = require("esim_autoswitch.tick")
@@ -134,7 +138,8 @@ function M.on(cfg)
 end
 
 function M.wants(ctx)
-  if M.on(ctx.cfg) and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil and ctx.seed_due then
+  if M.on(ctx.cfg) and not ctx.obs.seed_veto and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil
+    and ctx.seed_due then
     return "seed"
   end
   return nil
@@ -200,6 +205,19 @@ function M.unsent(state, attempt_id)
   s.switch = nil
   if attempt_id ~= nil and type(used) == "table" and used.attempt_id == attempt_id then
     s.seed.recovery_used = nil
+  end
+  return s
+end
+
+function M.cancel(state, attempt_id)
+  local started = type(state.switch) == "table" and state.switch.started_at or nil
+  local s = M.unsent(state, attempt_id)
+  local times = type(s.switch_times) == "table" and s.switch_times or {}
+  for i = #times, 1, -1 do
+    if times[i] == started then
+      table.remove(times, i)
+      break
+    end
   end
   return s
 end

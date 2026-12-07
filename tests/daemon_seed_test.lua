@@ -9,8 +9,8 @@ local RAW = D.raw({ enabled = "1", leave_seed = "1", outage_minutes = "1" })
 -- Every tick 30 s later, on the seed with no bearer; o.over adds to the reading.
 local function seed_harness(o)
   o = o or {}
-  return D.harness({ raw = RAW, state = o.state or EF.state({ active_iccid = S }), fail = o.fail,
-    dry_run = o.dry_run, build = function(h)
+  return D.harness({ raw = o.raw or RAW, state = o.state or EF.state({ active_iccid = S }), fail = o.fail,
+    dry_run = o.dry_run, on_save = o.on_save, build = function(h)
       h.clock = h.clock + 30
       return EF.obs(EF.merge({ now = h.clock, mono = h.clock - EF.T0, tick_no = #h.builds, esim = EF.esim(S),
         reg = "none", has_ip = false, has_ip4 = false,
@@ -107,8 +107,13 @@ return {
     function(t)
       for _, main in ipairs({ { enabled = "1", leave_seed = "0", outage_minutes = "1" },
         { enabled = "0", leave_seed = "1", outage_minutes = "1" } }) do
-        -- The owner saves during the tick's readings: the daemon's copy (loaded before them) still says on.
-        local h = seed_harness({ over = function(hh) hh.raw = D.raw(main) end })
+        -- Ruling H4 moves the owner's save from the tick's readings (now vetoed before the attempt is recorded:
+        -- see the test below) to the attempt's own flash save, just before the final check.
+        local h = seed_harness({ on_save = function(hh, path, st)
+          if path == D.FLASH and st.switch ~= nil then
+            hh.raw = D.raw(main)
+          end
+        end })
         local c = run(h, 4)
         for _, call in ipairs(h.calls) do
           t.ok(not call:find("^enable"), call)
@@ -125,6 +130,86 @@ return {
     run(h, 4)
     for _, call in ipairs(h.calls) do
       t.ok(not call:find("^enable"), call)
+    end
+  end,
+
+  ["turned off during the readings: no attempt is recorded, no fuse slot, no switch_start, no cancel"] = function(t)
+    for _, main in ipairs({ { enabled = "1", leave_seed = "0", outage_minutes = "1" },
+      { enabled = "0", leave_seed = "1", outage_minutes = "1" } }) do
+      -- The owner saves during the due tick's readings: the daemon's copy (loaded before them) still says on.
+      local h = seed_harness({ over = function(hh)
+        if #hh.builds == 4 then -- the due tick
+          hh.raw = D.raw(main)
+        end
+      end })
+      local c = run(h, 4)
+      for _, call in ipairs(h.calls) do
+        t.ok(not call:find("^enable"), call)
+      end
+      t.eq({ c.state.switch, c.state.seed.recovery_used, c.state.seed.attempts }, {}, "no attempt recorded")
+      t.eq(c.state.switch_times, {}, "no fuse slot")
+      t.eq({ #D.kinds(h, "switch_start"), #D.kinds(h, "seed_cancel") }, { 0, 0 })
+    end
+  end,
+
+  ["a cancelled attempt gives its fuse slot back: with a one-slot fuse, recovery works once it is on again"] =
+    function(t)
+      local raw = D.raw({ enabled = "1", leave_seed = "1", outage_minutes = "1", max_switches_per_hour = "1" })
+      local flipped = false
+      local h = seed_harness({ raw = raw, on_save = function(hh, path, st)
+        if path == D.FLASH and st.switch ~= nil and not flipped then
+          flipped = true
+          hh.raw = D.raw({ enabled = "1", leave_seed = "0", outage_minutes = "1", max_switches_per_hour = "1" })
+        end
+      end })
+      local c = run(h, 4)
+      t.eq(#D.kinds(h, "seed_cancel"), 1)
+      t.eq(c.state.switch_times, {}, "the slot is given back")
+      h.raw, h.mtime = raw, 2
+      c = run(h, 4)
+      local enables = 0
+      for _, call in ipairs(h.calls) do
+        enables = enables + (call == "enable:" .. A and 1 or 0)
+      end
+      t.eq(enables, 1, "the next due tick switches: the fuse is not blown")
+    end,
+
+  ["a cancel whose save fails is retried on every tick until it is on flash; no enable meanwhile"] = function(t)
+    local off = D.raw({ enabled = "1", leave_seed = "0", outage_minutes = "1" })
+    local fail = {}
+    local h = seed_harness({ fail = fail, on_save = function(hh, path, st)
+      if path == D.FLASH and st.switch ~= nil and st.seed.recovery_used ~= nil then
+        hh.raw = off
+        fail[D.FLASH] = true -- the attempt reached flash; the cancel's save fails
+      end
+    end })
+    local c = h.d.start()
+    for _ = 1, 4 do
+      c = h.d.step(c)
+    end
+    t.eq(#D.kinds(h, "seed_cancel"), 1)
+    t.eq(h.saved[D.FLASH].seed.recovery_used ~= nil, true, "flash still holds the attempt")
+    t.ok(c.seed_undo ~= nil, "the undo is pending")
+    h.raw, h.mtime = RAW, 2 -- on again: the engine may want a new attempt, but flash still fails
+    for _ = 1, 3 do
+      local before = #h.calls
+      c = h.d.step(c)
+      local flash = 0
+      for i = before + 1, #h.calls do
+        flash = flash + (h.calls[i] == "save:" .. D.FLASH and 1 or 0)
+        t.ok(not h.calls[i]:find("^enable"), h.calls[i])
+      end
+      t.ok(flash >= 1, "a flash save is tried on every tick")
+    end
+    fail[D.FLASH] = nil
+    h.raw, h.mtime = off, 3
+    c = h.d.step(c)
+    t.eq(c.seed_undo, nil, "the undo is on flash")
+    t.eq({ h.saved[D.FLASH].switch, h.saved[D.FLASH].seed.recovery_used }, {}, "flash holds the undone state")
+    local before = #h.calls
+    c = h.d.step(c)
+    for i = before + 1, #h.calls do
+      t.ok(h.calls[i] ~= "save:" .. D.FLASH, "no extra save once it is on flash")
     end
   end,
 }

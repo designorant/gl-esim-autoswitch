@@ -20,7 +20,7 @@ end
 
 -- Fake adapters around the real engine. h.calls lists every effect in order as "kind:detail".
 -- o: {state, raw, mtime, fail (path -> true; may change between steps), enable_result, dry_run, build (fn),
---     stop_after, tick_cost}. h.raw and h.load_err are what uciconf.load returns; h.mtime what mtime returns.
+--     stop_after, tick_cost, on_save (fn(h, path, state), after each save attempt)}. h.raw and h.load_err are what uciconf.load returns; h.mtime what mtime returns.
 function D.harness(o)
   o = o or {}
   local h = { calls = {}, events = {}, saved = {}, builds = {}, sleeps = {}, clock = T0, loads = 0,
@@ -47,10 +47,16 @@ function D.harness(o)
       load = function(paths) h.load_paths = paths; return o.state end,
       save = function(path, state)
         note("save:" .. path)
-        if o.fail[path] then
+        local failed = o.fail[path]
+        if not failed then
+          h.saved[path] = state
+        end
+        if o.on_save then
+          o.on_save(h, path, state)
+        end
+        if failed then
           return false, "disk full"
         end
-        h.saved[path] = state
         return true
       end,
     },

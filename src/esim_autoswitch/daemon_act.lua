@@ -1,15 +1,20 @@
 -- The daemon's side effects (daemon.lua): the event log, error reports, state saves and the actions the engine emits.
--- M.new(deps, paths) -> {now, emit, report, save, persist, act}
+-- M.new(deps, paths) -> {now, emit, report, save, persist, act, seed_on}
 --   deps: as daemon.new's. paths(cfg) -> daemon.paths(cfg).
 --   now() -> epoch | nil (nil when deps.now raises).
 --   emit(c, event)          appends to the event log; in a dry run collects it in c.dry_events instead.
 --   report(c, what, msg)    logs an error event, at most once per ERROR_EVERY seconds for each `what`, and warns.
---   save(c, where) -> ok    saves c.state to "flash" or "live" (the live copy carries the card list).
+--   save(c, where) -> ok    saves c.state to "flash" or "live" (the live copy carries the card list). A flash save
+--                           that succeeds clears c.seed_undo: the undone attempt is on flash.
 --   persist(c) -> ok        flash, then the live copy (kept at least as new as flash while a long enable blocks).
+--   seed_on() -> bool       whether the setup-profile rule is on in the settings as they are now (uciconf.load,
+--                           not the tick's copy); unreadable settings count as off.
 --   act(c, a, persisted) -> persisted'   runs one action; persisted: a flash save succeeded earlier in this tick.
---     A setup-profile enable (a.seed_attempt) first reads the settings again (uciconf.load, not the tick's copy):
---     when switching or leave_seed is now off, or the settings do not read, the enable is not sent, the attempt
---     is undone (seed.unsent: the latch is not used up), a seed_cancel event is logged and the state is saved.
+--     A setup-profile enable (a.seed_attempt) first reads the settings again (seed_on): when switching or
+--     leave_seed is now off, or the settings do not read, the enable is not sent, the attempt is cancelled
+--     (seed.cancel: the latch is not used up and the fuse slot is given back), a seed_cancel event is logged and
+--     c.seed_undo holds the attempt id until a flash save succeeds (daemon.step retries it every tick). No
+--     enable is sent while c.seed_undo is set.
 
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
@@ -74,6 +79,8 @@ function M.new(deps, paths)
     local ok, err = deps.store.save(paths(c.cfg)[where], state)
     if not ok then
       obj.report(c, where == "flash" and "save" or "live", err)
+    elseif where == "flash" then
+      c.seed_undo = nil
     end
     return ok
   end
@@ -86,6 +93,10 @@ function M.new(deps, paths)
     return ok
   end
 
+  function obj.seed_on()
+    return seed_still_on(deps.uciconf)
+  end
+
   function obj.act(c, a, persisted)
     if a.type == "save" then
       return not dry and obj.persist(c)
@@ -95,10 +106,11 @@ function M.new(deps, paths)
       end
     elseif a.type == "enable" then
       if persisted and not dry and a.seed_attempt ~= nil and not seed_still_on(deps.uciconf) then
-        c.state = seed.unsent(c.state, a.seed_attempt)
+        c.state = seed.cancel(c.state, a.seed_attempt)
         obj.emit(c, { at = obj.now(), kind = "seed_cancel", iccid = a.iccid })
+        c.seed_undo = a.seed_attempt
         obj.persist(c)
-      elseif persisted and not dry then
+      elseif persisted and not dry and c.seed_undo == nil then
         c.enable_result = deps.esim.enable(a.iccid)
       else
         if dry then

@@ -1,13 +1,16 @@
 -- File primitives on nixio for the launcher: the single-instance lock and a synced write.
--- M.new({nixio}) -> {lock, write_file}
+-- M.new({nixio}) -> {lock, write_file, sync_dir}
 --   lock(path) -> true | false[, err]   an exclusive non-blocking lock (nixio file:lock("tlock"), which is lockf)
 --                                        on path. true: this process holds it until it exits; the object keeps the
 --                                        open file, because closing or collecting it drops the lock. false alone:
 --                                        another process holds it. false, err: the file would not open or lock.
 --   write_file(path, data) -> true | false, err   open (create, truncate), write every byte (nixio may write
---                                        fewer than asked), sync (fsync; skipped when the file object has no sync)
+--                                        fewer than asked), sync (fsync; a file object without sync is an error)
 --                                        and close. The store renames only after this returns true, so a power cut
 --                                        cannot leave a renamed file whose data never reached flash.
+--   sync_dir(path) -> true | false, err   opens the directory read-only (nixio.open(path, "r") is O_RDONLY) and
+--                                        fsyncs it (file:sync()), so a rename in it reaches flash. nixio's sync
+--                                        returns true, or nil, errno, message (luci-lib-nixio src/file.c).
 -- lockf locks are POSIX record locks. They do not see BusyBox flock(1) locks, so probe this lock with another
 -- `esim-autoswitchd` command (flush exits 3 while it is held), never with flock.
 
@@ -51,8 +54,11 @@ function M.new(deps)
       end
       rest = rest:sub(n + 1)
     end
-    if err == nil and type(f.sync) == "function" then
-      local synced, _, smsg = f:sync()
+    if err == nil then
+      local synced, _, smsg = nil, nil, "this nixio has no file sync"
+      if type(f.sync) == "function" then
+        synced, _, smsg = f:sync()
+      end
       if not synced then
         err = "sync failed: " .. tostring(smsg)
       end
@@ -63,6 +69,22 @@ function M.new(deps)
     end
     if err then
       return false, err
+    end
+    return true
+  end
+
+  function obj.sync_dir(path)
+    local d, _, msg = nixio.open(path, "r")
+    if not d then
+      return false, "cannot open " .. path .. ": " .. tostring(msg)
+    end
+    local synced, _, smsg = nil, nil, "this nixio has no file sync"
+    if type(d.sync) == "function" then
+      synced, _, smsg = d:sync()
+    end
+    d:close()
+    if not synced then
+      return false, "sync failed: " .. tostring(smsg)
     end
     return true
   end

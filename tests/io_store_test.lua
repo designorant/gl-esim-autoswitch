@@ -7,7 +7,7 @@ local FLASH, RAM = "/etc/esim_autoswitch/state.json", "/tmp/esim_autoswitch/stat
 local function with(files, fail, now)
   local fs = F.fs(files, fail)
   local s = store.new({ read_file = fs.read_file, write_file = fs.write_file, rename = fs.rename,
-    remove = fs.remove, json = F.json, now = function() return now or 1000 end })
+    remove = fs.remove, sync_dir = fs.sync_dir, json = F.json, now = function() return now or 1000 end })
   return s, fs
 end
 
@@ -89,5 +89,33 @@ return {
     local throwing = store.new({ json = { encode = function() error("cjson: NaN") end }, now = os.time })
     t.eq((throwing.save(FLASH, {})), false, "an encoder that throws")
     t.eq((s.save(FLASH, "x")), false, "not a table")
+  end,
+
+  ["save syncs the parent directory after the rename"] = function(t)
+    local s, fs = with({})
+    t.eq(s.save(FLASH, { version = 1 }), true)
+    t.eq(fs.log, { "write:" .. FLASH .. ".tmp", "rename:" .. FLASH, "sync_dir:/etc/esim_autoswitch" })
+  end,
+
+  ["a failed directory sync fails the save"] = function(t)
+    local s = with({ [FLASH] = "old" }, { sync_dir = true })
+    local ok, err = s.save(FLASH, { version = 1 })
+    t.eq(ok, false)
+    t.ok(err:find("directory sync failed"), err)
+  end,
+
+  ["a store without a directory sync never reports a save"] = function(t)
+    local fs = F.fs({})
+    local s = store.new({ read_file = fs.read_file, write_file = fs.write_file, rename = fs.rename,
+      remove = fs.remove, json = F.json, now = function() return 1 end })
+    local ok, err = s.save(FLASH, { version = 1 })
+    t.eq(ok, false)
+    t.ok(err:find("not be durable"), err)
+    t.eq(fs.files[FLASH], nil, "nothing written")
+  end,
+
+  ["dir_of: the parent directory of a path"] = function(t)
+    t.eq(store.dir_of("/etc/esim_autoswitch/state.json"), "/etc/esim_autoswitch")
+    t.eq(store.dir_of("state.json"), ".")
   end,
 }

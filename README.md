@@ -292,7 +292,8 @@ call it "Data used up"). It is not managed unless you add it to the config.
     applied, no cooldown on the setup profile. No other rule ever moves the
     daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
-  switch, before it asks for the enable. If the card comes back to the setup
+  switch, before it asks for the enable. That save counts only when the file
+  and its directory are both synced to flash; otherwise no enable is sent. If the card comes back to the setup
   profile, the daemon raises `seed_stuck` and stays. Only you can allow another
   attempt: `esim-autoswitchd rearm` or the admin page's Rearm button. Nothing
   rearms it on its own.

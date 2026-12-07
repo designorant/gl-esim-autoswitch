@@ -1,5 +1,6 @@
 -- Builds the adapters and the daemon from primitive dependencies. No logic beyond wiring.
--- p: {run (exec.run), read_file, write_file, rename, remove, json (cjson.safe-like), now, date (os.date),
+-- p: {run (exec.run), read_file, write_file, rename, remove, sync_dir (io/nixfile.lua; the store's durable save
+--     needs it), json (cjson.safe-like), now, date (os.date),
 --     new_cursor (uci.cursor), sleep(seconds), warn(line), print(line), create_file (io/plainfile.lua; rearm.lua)}
 
 local config = require("esim_autoswitch.config")
@@ -28,7 +29,7 @@ function M.adapters(p)
   a.observe = observe.new({ netdev = a.netdev, modem = a.modem, esim = a.esim, uciconf = a.uciconf,
     probe = a.probe, read_file = p.read_file, json = p.json, now = p.now, date = p.date })
   a.store = store.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename,
-    remove = p.remove, json = p.json, now = p.now })
+    remove = p.remove, sync_dir = p.sync_dir, json = p.json, now = p.now })
   function a.new_eventlog(path)
     local d = { path = path }
     for k, v in pairs(files) do

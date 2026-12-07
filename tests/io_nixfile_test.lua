@@ -103,9 +103,26 @@ return {
     t.eq({ ok, err }, { false, "No such file or directory" })
   end,
 
-  ["write_file: a nixio file without sync still writes"] = function(t)
+  -- Ruling F2 flips the earlier "a nixio file without sync still writes": an unsynced write is not durable.
+  ["write_file: a nixio file without sync is an error"] = function(t)
     local n = fake({ no_sync = true })
-    t.eq(nixfile.new({ nixio = n }).write_file("/etc/x.tmp", "abc"), true)
+    local ok, err = nixfile.new({ nixio = n }).write_file("/etc/x.tmp", "abc")
+    t.eq(ok, false)
+    t.ok(err:find("sync failed"), err)
     t.eq(n.log, { "open:/etc/x.tmp:w", "write:3", "close" })
+  end,
+
+  ["sync_dir: opens the directory read-only, syncs it and closes it"] = function(t)
+    local n = fake()
+    t.eq(nixfile.new({ nixio = n }).sync_dir("/etc/esim_autoswitch"), true)
+    t.eq(n.log, { "open:/etc/esim_autoswitch:r", "sync", "close" })
+  end,
+
+  ["sync_dir: a failed open or sync, or no sync, is an error"] = function(t)
+    for _, o in ipairs({ { open_fail = true }, { sync_fail = true }, { no_sync = true } }) do
+      local ok, err = nixfile.new({ nixio = fake(o) }).sync_dir("/etc/esim_autoswitch")
+      t.eq(ok, false)
+      t.ok(type(err) == "string" and err ~= "", tostring(err))
+    end
   end,
 }

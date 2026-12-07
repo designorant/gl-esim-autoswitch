@@ -45,7 +45,7 @@ function C.router(files, replies, o)
   local uci = o.uci == nil and C.UCI or o.uci
   local p = {
     run = run, read_file = fs.read_file, write_file = fs.write_file, rename = fs.rename, remove = fs.remove,
-    create_file = fs.create_file, json = F.json, now = function() return C.T0 end,
+    sync_dir = fs.sync_dir, create_file = fs.create_file, json = F.json, now = function() return C.T0 end,
     date = function(fmt, t) return os.date("!" .. fmt, t) end,
     new_cursor = function()
       return { get_all = function() return uci or nil end, get = function() return nil end }

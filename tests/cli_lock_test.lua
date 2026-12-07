@@ -111,4 +111,11 @@ return {
     t.eq(fs.files[FLASH], flash)
     t.ok(err[1] and err[1]:find("^esim%-autoswitchd: flush: write failed"), tostring(err[1]))
   end,
+
+  ["flush exits 1 when the state directory sync fails: the save is not durable"] = function(t)
+    local p, _, _, _, err = C.router({ [FLASH] = C.state({ saved_at = C.T0 - 100 }),
+      [LIVE] = C.state({ saved_at = C.T0 }) }, nil, { fail = { sync_dir = true } })
+    t.eq(cli.main({ "flush" }, p), 1)
+    t.ok(err[1] and err[1]:find("directory sync failed"), tostring(err[1]))
+  end,
 }

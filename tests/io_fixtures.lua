@@ -204,11 +204,12 @@ function F.runner(replies)
   return run, calls
 end
 
--- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, create_file and the
--- table. fail maps an operation name ("write", "rename", "create") to true to make it fail.
+-- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, create_file,
+-- sync_dir and the table. fail maps an operation name ("write", "rename", "create", "sync_dir") to true to make it
+-- fail. fs.log lists the writes, renames and directory syncs in order.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
-  local fs = { files = files }
+  local fs = { files = files, log = {} }
   function fs.read_file(path)
     return files[path]
   end
@@ -216,6 +217,7 @@ function F.fs(files, fail)
     if fail.write then
       return false, "write failed"
     end
+    fs.log[#fs.log + 1] = "write:" .. path
     files[path] = data
     return true
   end
@@ -224,6 +226,14 @@ function F.fs(files, fail)
       return false, "rename failed"
     end
     files[b], files[a] = files[a], nil
+    fs.log[#fs.log + 1] = "rename:" .. b
+    return true
+  end
+  function fs.sync_dir(dir)
+    fs.log[#fs.log + 1] = "sync_dir:" .. dir
+    if fail.sync_dir then
+      return false, "I/O error"
+    end
     return true
   end
   function fs.remove(path)

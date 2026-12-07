@@ -333,12 +333,11 @@ browser tab once to see the menu entry. The page shows:
 - An **Automatic switching** switch (`main.enabled`), what the router uses now ("Using EE · roaming in Spain",
   naming the serving network's country when the status has it, or "· at home"), how fresh the router's state is
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
-  pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
-  "Unsaved changes" note.
+  pending; a warning once the state is older than three ticks).
 - While the card is on its Seed Profile, the header says so ("The card is on its Seed Profile (…). No data
   plan is active.") and shows a **Leave the Seed Profile automatically** switch (`main.leave_seed`): after
   `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the Seed
-  Profile, switch to the first profile in the list, once. It is saved with **Save** like the other settings.
+  Profile, switch to the first profile in the list, once. It applies at once, like every control on the page.
   The switch appears only while the card is on its Seed Profile; otherwise set `leave_seed` in the config
   file. The header also adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
   switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
@@ -351,20 +350,25 @@ browser tab once to see the menu entry. The page shows:
 - Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
   found) and any config error.
 - A table of the profiles in switching order, under the name the card has now (rename it in the stock eSIM
-  Management page; the page has no name field and never sends a name): its state, usage bars for the total
-  and for roaming, the next reset, the last signal as bars and a word (the dBm figure in a tooltip), a **Use**
+  Management page; the page has no name field and never sends a name): its state ("Skipped until 07:58" when the
+  profile lost service or a switch to it failed: the daemon will not try it again until then), usage bars for the
+  total and for roaming, the next reset, the last signal as bars, a word and the network type (the dBm figure in
+  a tooltip), a **Use**
   switch, and a "⋯" menu with **Edit** (limits, reset date, repeat), **Set usage** and **Remove from list**. Use
   off means the profile stays in the list and keeps counting, but the daemon never switches to it. Edit shows the
   profile's home network read-only: the country the daemon learned from the card, or the config's `home_mcc`
   override ("Set in the config file"), or "not known yet" before the profile was first active. The page never
   sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
-  **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
-  and the new order is an unsaved change like any other.
-- The profiles on the card that the config does not list yet, each with **Add**. The card's Seed Profile
-  carries a "Seed Profile" tag here and in the table once added.
-- **Remove from list** asks first, then takes the profile off the list as an unsaved change: the row moves to
-  the not-managed list with "Will be removed on Save" and an **Undo** button. Save sends it as `remove`; the
-  daemon stops managing the profile and deletes its limits and reset date. Its usage count is kept and comes
+  **Change order** puts "Move up" and "Move down" buttons at the front of each row; they move rows on the page
+  only. **Done** sends the new order once and leaves the mode; if the router refuses it, the mode stays with the
+  order you made. **Cancel** (or Escape) leaves the mode and sends nothing. If a profile is added or removed on
+  the router meanwhile, the mode ends with the router's words: "The list changed on the router. Reload and try
+  again."
+- The profiles on the card that the config does not list yet, each with **Add**: the profile joins the end of
+  the list at once, on for switching, and focus moves to its row. The card's Seed Profile carries a "Seed
+  Profile" tag here and in the table once added.
+- **Remove from list** asks first; the dialog's **Remove** applies at once (`remove`) and the dialog closes
+  when the router took it. The daemon stops managing the profile and deletes its limits and reset date. Its usage count is kept and comes
   back if you add the profile again. Removing the profile in use is allowed: the daemon then never switches
   away from it, unless it is the card's Seed Profile. As an unmanaged Seed Profile, the daemon leaves it only if
   Seed Profile recovery is on and it has had no mobile connection for `outage_minutes`; the dialog says so. The
@@ -380,21 +384,21 @@ browser tab once to see the menu entry. The page shows:
   ("gl-esim-autoswitch 0.1.0", when `get_status` gives one), its licence (MIT), and links to report a problem,
   the source code and sponsoring. They open in a new tab and carry no router data.
 
-Edits, moves, adds and removals change nothing until **Save**. Save sends the order, `main.enabled` and `main.leave_seed`
-only when you changed that switch (an omitted one keeps its stored value), and for each profile its ICCID plus
-only the options changed in this session; every other option keeps its stored text exactly. A setting you did
-not touch follows the router while the page is open. If a value you changed was also changed elsewhere since
-you saw it, Save (or Apply in Edit) sends nothing and says so: "Changed elsewhere since you opened this. Reload
-to see the current values." An order you did not change follows the router's latest order, and an added
-profile goes at its end. The page compares with the router's values at its last refresh, so the last save wins
-if two people save between refreshes. A save that leaves out a configured profile without naming it in
-`remove` is refused. It saves nothing if the result would have any config error, including an error already
-in a `main` option. A reset date of today or earlier asks first, because the daemon then resets that counter at
-once. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes
-`adjust.json`, which the daemon applies on its next tick (one correction waits at a time) and does not wait for
-Save. When the status cannot be read, the page shows the error and no controls.
+There is no Save button for the page: each control applies as soon as you use it. A switch shows its new
+position at once; Add, the Remove dialog's **Remove**, the Edit dialog's **Save** and Change order's **Done** show a loading
+state until the router answers. Each action sends one small `set_config` request (`partial`) with only what it
+changes: a switch sends its one setting, Edit sends only the fields you changed in the dialog, and every other
+option keeps its stored text exactly. While a request is on its way the other controls wait; when the router
+accepts it, the page reads the status again at once and shows the router's values. If the router refuses a
+change, the control goes back to the router's value and the router's reason shows once. A dialog stays open
+with the reason inside it, an error about a field under that field. The router saves nothing if the result
+would have any config error, including an error already in a `main` option. A reset date of today or earlier
+asks first ("Reset usage now?"), because the daemon then resets that counter at once; **Cancel** returns to the
+Edit dialog. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes
+`adjust.json`, which the daemon applies on its next tick (one correction waits at a time). When the status
+cannot be read, the page shows the error and no controls.
 
-The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Any name that holds
+The page refreshes every 10 seconds while it is visible. Any name that holds
 a run of 12 or more digits shows only "…" and the last four. Every page action
 reads files or leaves a request file for the daemon, except Rearm, which runs the daemon's own `rearm` command.
 The page never calls the eSIM service, so a slow eSIM service never holds up the admin panel: each tick the

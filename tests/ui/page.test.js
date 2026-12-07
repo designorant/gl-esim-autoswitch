@@ -1480,14 +1480,16 @@ test("M7: keyboard order on the setup profile is master switch, recovery switch,
   assert.deepStrictEqual(controls(head(render(plain))).map((n) => nameOf(n, render(plain))), ["Automatic switching", LEAVE]);
 });
 
-test("M6: README's Admin page covers Remove from list, what Use off means, the last save wins, and where the recovery switch shows", () => {
+test("M6/B3: README's Admin page covers auto-save, Remove from list, Change order's Done and Cancel, what Use off means, and where the recovery switch shows", () => {
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   const admin = readme.slice(readme.indexOf("## Admin page"), readme.indexOf("\n## ", readme.indexOf("## Admin page") + 1));
   assert.match(admin, /\*\*Remove from list\*\*/);
-  assert.match(admin, /Will be removed on Save/);
-  assert.match(admin, /\*\*Undo\*\*/);
   assert.match(admin, /stays in the list and keeps counting, but the daemon never switches to it/);
-  assert.match(admin, /the last save wins\s+if two people save between refreshes/);
+  assert.match(admin, /There is no Save button for the page: each control applies as soon as you use it/);
+  assert.match(admin, /the control goes back to the router's value and the router's reason shows once/);
+  assert.match(admin, /\*\*Done\*\* sends the new order once/);
+  assert.match(admin, /\*\*Cancel\*\* \(or Escape\) leaves the mode and sends nothing/);
+  assert.doesNotMatch(admin, /Will be removed on Save|\*\*Undo\*\*|last save wins|[Uu]nsaved|Changed elsewhere|\*\*Discard\*\*|until \*\*Save\*\*/);
   assert.match(admin, /The switch appears only while the card is on its Seed Profile/);
   assert.doesNotMatch(admin, /The page never removes a profile/);
 });

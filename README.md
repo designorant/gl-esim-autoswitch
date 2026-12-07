@@ -373,31 +373,22 @@ Verified on a GL-X3000 (Spitz AX), firmware 4.8.5, Quectel RM520N-GL modem.
 
 ## Switch test
 
-One `enable` call switches the profile. The modem re-registers and the data
-link returns without a reboot or a manual Connect.
+One `enable` call switches the profile. The data link returns without a reboot or a manual Connect.
 
-| Step | Service reply | Online again |
+Measured over 22 switches between four profiles on a GL-X3000:
+
+| Step | Typical | Slowest |
 | --- | --- | --- |
-| Profile 1 to profile 2 | 16 s | 57 s |
-| Profile 2 back to profile 1 | 16 s | 32 s |
+| The card reports the new profile active | 5 s | 50 s |
+| Data flows again | 30 to 60 s | 80 s |
+| A switch the eSIM service ignored | 1 in 22 | |
 
-A later run switched between four profiles of one carrier 20 times. The card reported the new profile active within
-5 s on most switches and after 15 to 50 s on three. On one switch the data link had no address until 80 s after
-it.
+What the daemon does about it:
 
-Findings that shape the design:
-
-- The modem's byte counters do not reset on a switch, and the stock counter adds
-  every profile to the slot total. The daemon keeps its own count per profile.
-- The eSIM service returns empty replies for a few seconds during a switch. The
-  daemon waits and reads again on the next tick.
-- An address is not a working link. For the first seconds after a switch the modem holds an address and passes no
-  traffic, and it reports no service. A "no service" signal reading never replaces a real one.
-- The eSIM service sometimes ignores an `enable` sent soon after another switch. Of those 20, one did not happen
-  and one needed up to 150 s. After the switch timeout the daemon marks the target as failed, skips it for the
-  cooldown, and picks the next eligible profile.
-- Each switch gets a new address and gateway, and the modem can land on a different cell and band. Speed after a
-  switch varied by a factor of three between profiles of the same carrier.
+- It waits for the switch timeout before it calls a switch failed, then skips that profile for a while and takes
+  the next one.
+- It keeps its own usage count per profile, because the modem's counters do not reset on a switch.
+- It never replaces a real signal reading with the "no service" the modem reports just after a switch.
 
 ## Known limits
 

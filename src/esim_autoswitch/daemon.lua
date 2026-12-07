@@ -17,10 +17,10 @@
 -- to flash on every tick until one succeeds.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
--- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
--- not sent (failed save, dry run) state.switch is cleared (with a setup-profile latch it set: seed.unsent), so the
--- engine decides again on the next tick; the switch time the engine recorded stays, so the hourly fuse also bounds
--- these retries.
+-- An enable is sent only when the state that records the switch was saved to flash in the same tick. When that
+-- save fails the switch is undone (daemon_act: fuse slot, outage timer and cooldown as before, a cancel with reason
+-- "save"), so the engine decides again on the next tick. A dry run clears state.switch (with a setup-profile latch
+-- it set: seed.unsent); the switch time the engine recorded stays, so the hourly fuse bounds its retries.
 -- adjust_done (rearm_done) removes adjust.json (rearm.json) only after a flash save of this tick's state succeeded; with no save earlier in
 -- the tick the daemon saves first. The engine records the correction's id, so a file left by a failed save is not
 -- applied twice.

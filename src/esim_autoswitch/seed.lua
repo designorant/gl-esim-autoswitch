@@ -33,11 +33,11 @@
 --   attempt). Either way its id becomes rearm_id, in the save before the delete, and rearm_done is emitted. A file
 --   that did not decode (obs.rearm = {partial = true, mtime}) is left alone while its mtime is under 2 s from now
 --   either way (still being written); otherwise, or with no mtime, it is refused as "invalid" and deleted.
--- unsent(state, attempt_id) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no
+-- unsent(state, attempt_id) -> state': the daemon's copy for an enable a dry run did not send: no
 --   pending switch, and the latch cleared only when this enable created it (its seed_attempt equals the latch's
 --   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets. The
 --   switch time the engine recorded stays, so the hourly fuse bounds these retries. An enable the final check
---   vetoes is undone by dispatch.restore instead.
+--   vetoes, or whose prepared save failed, is undone by dispatch.restore instead.
 
 local policy = require("esim_autoswitch.policy")
 local latch_mod = require("esim_autoswitch.latch")

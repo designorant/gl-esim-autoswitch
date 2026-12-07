@@ -19,8 +19,9 @@
 --     switch is undone (dispatch.restore: no pending switch, fuse slot, outage timer and cooldown as before, the
 --     latch it set cleared), seed_cancel (a recovery) or switch_cancel is logged with the reason after the undo, and
 --     c.undo is set until a flash save succeeds (daemon.step retries it every tick). No enable is sent while c.undo
---     is set. An enable not sent for a failed save or a dry run keeps today's path: seed.unsent, its held logs
---     written (a dry run writes dry_run instead).
+--     is set. An enable whose prepared save failed is undone the same way (dispatch.restore, its held logs
+--     dropped) and logged as a cancel with reason "save"; flash never held it, so no undo save is owed. A dry run
+--     writes dry_run instead of the held logs and clears the switch (seed.unsent).
 
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
@@ -108,11 +109,16 @@ function M.new(deps, paths)
     end
   end
 
-  -- The final veto: undo first, then log, then try to put the undo on flash.
-  local function cancel(c, a, why)
+  -- An enable not sent: undo first, then log.
+  local function undo(c, a, why)
     c.state = dispatch.restore(c.state)
     obj.emit(c, { at = obj.now(), kind = a.seed_attempt ~= nil and "seed_cancel" or "switch_cancel",
       iccid = a.iccid, reason = why })
+  end
+
+  -- The final veto: undo, log, then try to put the undo on flash (the prepared switch is there).
+  local function cancel(c, a, why)
+    undo(c, a, why)
     c.undo = true
     obj.persist(c)
   end
@@ -146,11 +152,13 @@ function M.new(deps, paths)
         obj.emit(c, a.event)
       end
     elseif a.type == "enable" then
-      if persisted and not dry and c.undo == nil then
+      if dry then
+        obj.emit(c, { at = obj.now(), kind = "dry_run", iccid = a.iccid })
+        c.state = seed.unsent(c.state, a.seed_attempt)
+      elseif persisted and c.undo == nil then
         send(c, a, obs)
       else
-        emit_all(c, dry and { { at = obj.now(), kind = "dry_run", iccid = a.iccid } } or c.held)
-        c.state = seed.unsent(c.state, a.seed_attempt)
+        undo(c, a, "save") -- the prepared save failed: nothing was sent
       end
       c.held = nil
     elseif DONE[a.type] and not dry then

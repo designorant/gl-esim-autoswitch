@@ -27,8 +27,8 @@ local is_bytes = M.is_bytes
 -- and the target goes with it. rearm_id: the last rearm request the daemon handled (util.valid_token), so a request
 -- file left by a failed unlink is never applied twice. A recovery_used that is anything but nil or false stays set
 -- (fails closed: no second automatic attempt); its odd fields are dropped, and a latch without a valid attempt_id
--- (one saved before ids existed) gets "legacy". Its state is "prepared" (latch.lua) or absent (used): any other
--- value is dropped, so the latch counts as used.
+-- (one saved before ids existed) gets "legacy". Its state is "prepared", "dispatching" (latch.lua) or absent
+-- (used): any other value is dropped, so the latch counts as used.
 local function seed_state(v)
   v = type(v) == "table" and v or {}
   local out = {}
@@ -48,9 +48,19 @@ local function seed_state(v)
     out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
       target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil,
       attempt_id = util.valid_token(used.attempt_id) and used.attempt_id or "legacy",
-      state = used.state == "prepared" and "prepared" or nil }
+      state = (used.state == "prepared" or used.state == "dispatching") and used.state or nil }
   end
   return out
+end
+
+-- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
+-- cooldown_until, attempt} with odd fields dropped. A prepared record keeps an undo table, even an empty one.
+local function undo_state(sw)
+  local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
+  sw.state = u and "prepared" or nil
+  sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
+    cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
+    attempt = util.valid_token(u.attempt) and u.attempt or nil } or nil
 end
 
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
@@ -93,6 +103,7 @@ function M.normalize(state)
     sw.roaming_bytes = is_bytes(sw.roaming_bytes) and sw.roaming_bytes or 0
     sw.unsampled = sw.unsampled == true or nil
     sw.resumed = sw.resumed == true or nil
+    undo_state(sw)
   end
   s.seed = seed_state(s.seed)
   return s

@@ -37,8 +37,8 @@ return {
       end
     end
     t.ok(i ~= nil, "enabled A")
-    t.eq({ h.calls[i - 3], h.calls[i - 1] }, { "save:" .. D.FLASH, "log:switch_start" },
-      "flash save, live copy, then switch_start with the enable")
+    t.eq({ h.calls[i - 3], h.calls[i - 1], h.calls[i + 1] }, { "save:" .. D.FLASH, "save:" .. D.FLASH,
+      "log:switch_start" }, "prepared flash save, live copy, dispatching flash save, the enable, then switch_start")
     t.eq(h.saved[D.FLASH].seed.recovery_used.target, A)
     t.eq(h.saved[D.FLASH].switch.to, A)
     t.eq(c.state.seed.recovery_used.seed, S)

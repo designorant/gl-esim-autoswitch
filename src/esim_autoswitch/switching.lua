@@ -6,6 +6,7 @@ local usage = require("esim_autoswitch.usage")
 local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 local seed = require("esim_autoswitch.seed")
+local dispatch = require("esim_autoswitch.dispatch")
 
 local M = {}
 
@@ -55,11 +56,14 @@ end
 
 -- reason "outage" also logs the outage's cause (policy.service): no_registration | no_address | no_data; reason
 -- "seed" the minutes the setup profile had no connection (seed.minutes).
--- attempt: the setup-profile latch's attempt_id when this switch set it (seed.latch); the enable carries it.
-local function start(ctx, from, to, reason, attempt)
+-- undo: dispatch.undo_of, taken before anything of the switch was recorded; attempt: the setup-profile latch's
+-- attempt_id when this switch set it (seed.latch). The record is prepared (dispatch.lua) until the daemon sends the
+-- enable; the enable carries the attempt.
+local function start(ctx, from, to, reason, undo, attempt)
   local s, now = ctx.s, ctx.obs.now
+  undo.attempt = attempt
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
-    unsampled = ctx.obs.bytes == nil or nil }
+    unsampled = ctx.obs.bytes == nil or nil, state = dispatch.PREPARED, undo = undo }
   s.switch_times[#s.switch_times + 1] = now
   s.outage_since = nil
   tick.log(ctx, "switch_start", { from = from, to = to, reason = reason,
@@ -76,7 +80,8 @@ end
 -- setup-profile rule (seed.wants: reason "seed", latched before the switch starts, no cooldown); no other rule
 -- applies to it. With switching disabled, an unmanaged active profile or no reason to leave, no selection decision
 -- applies, so exhausted and fuse clear. obs.switch_veto (set by the daemon) stops a switch before anything of it is
--- recorded: no outage cooldown or log, no latch, no switch.
+-- recorded: no outage cooldown or log, no latch, no switch. The outage and switch_start logs belong to the enable
+-- (with_enable): the daemon logs them after the modem call, never for an enable it did not send.
 function M.decide(ctx)
   local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
   local active = ctx.card
@@ -117,15 +122,16 @@ function M.decide(ctx)
   if obs.switch_veto then
     return -- the daemon's fresh settings veto this switch (daemon_act veto): nothing is recorded
   end
+  local undo = dispatch.undo_of(s, active)
   if outage then
     tick.cooldown(ctx, active)
-    tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
+    tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause }).with_enable = true
   end
   local attempt = nil
   if reason == "seed" then
     attempt = seed.latch(ctx, active, target)
   end
-  start(ctx, active, target, reason, attempt)
+  start(ctx, active, target, reason, undo, attempt)
 end
 
 return M

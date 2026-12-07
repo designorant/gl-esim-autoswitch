@@ -43,7 +43,7 @@ local function reloaded(h)
 end
 
 return {
-  ["normal path: one flash save before the enable, holding the latch prepared; used once the enable is sent"] =
+  ["normal path: the prepared flash save, then the dispatching one, before the enable; used once it is sent"] =
     function(t)
       local h = seed_harness()
       local c = run(h, 3)
@@ -53,8 +53,9 @@ return {
       for i = before + 1, #h.calls do
         due[#due + 1] = h.calls[i]
       end
-      t.eq(due, { "save:" .. D.FLASH, "save:" .. D.LIVE, "log:switch_start", "enable:" .. A, "save:" .. D.LIVE })
-      t.eq(h.saved[D.FLASH].seed.recovery_used.state, "prepared", "flash: prepared")
+      t.eq(due, { "save:" .. D.FLASH, "save:" .. D.LIVE, "save:" .. D.FLASH, "enable:" .. A, "log:switch_start",
+        "save:" .. D.LIVE })
+      t.eq(h.saved[D.FLASH].seed.recovery_used.state, "dispatching", "flash: the intent to send")
       t.eq(c.state.seed.recovery_used.state, nil, "used once dispatched")
       t.eq(h.saved[D.LIVE].seed.recovery_used.state, nil, "the live copy holds it used")
       t.ok(latch.used(c.state.seed), "it counts as used")
@@ -62,9 +63,14 @@ return {
 
   ["crash after the attempt's save, before the enable: the restart clears the latch; recovery still works"] =
     function(t)
-      local h = seed_harness()
+      local first
+      local h = seed_harness({ on_save = function(hh, path, st)
+        if path == D.FLASH and st.switch ~= nil and first == nil then
+          first = EF.merge(st, { saved_at = hh.clock }) -- the attempt's save; the dispatching save never ran
+        end
+      end })
       run(h, 4)
-      local flash = reloaded(h) -- the attempt's save; the enable never ran
+      local flash = first
       t.eq(flash.seed.recovery_used.state, "prepared")
       local h2 = seed_harness({ state = flash })
       local c = h2.d.start()

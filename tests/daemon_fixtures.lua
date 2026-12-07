@@ -21,8 +21,9 @@ end
 -- Fake adapters around the real engine. h.calls lists every effect in order as "kind:detail".
 -- o: {state, raw, mtime, fail (path -> true; may change between steps), enable_result, dry_run, build (fn),
 --     stop_after, tick_cost, on_save (fn(h, path, state), after each save attempt), list_dir, file_mtime, remove
---     (fn(path), called after the harness notes it)}. h.raw and h.load_err are what uciconf.load returns; h.mtime
---     what mtime returns.
+--     (fn(path), called after the harness notes it), states (path -> the state that path loads; default: state for
+--     every path), trace_loads (note each uciconf.load as "load" in h.calls)}. h.raw and h.load_err are what
+--     uciconf.load returns; h.mtime what mtime returns. h.load_paths lists every state path loaded, in order.
 function D.harness(o)
   o = o or {}
   local h = { calls = {}, events = {}, saved = {}, builds = {}, sleeps = {}, clock = T0, loads = 0,
@@ -35,7 +36,13 @@ function D.harness(o)
   local deps = {
     uciconf = {
       mtime = function() return h.mtime end,
-      load = function() h.loads = h.loads + 1; return h.raw, h.load_err end,
+      load = function()
+        h.loads = h.loads + 1
+        if o.trace_loads then
+          note("load")
+        end
+        return h.raw, h.load_err
+      end,
     },
     observe = { build = function(cfg, tick_no, er)
       h.builds[#h.builds + 1] = { tick_no = tick_no, enable_result = er, tick_s = cfg.tick_s, cfg = cfg }
@@ -46,7 +53,16 @@ function D.harness(o)
       return EF.obs({ now = h.clock, enable_result = er })
     end },
     store = {
-      load = function(paths) h.load_paths = paths; return o.state end,
+      load = function(paths)
+        h.load_paths = h.load_paths or {}
+        for _, p in ipairs(paths) do
+          h.load_paths[#h.load_paths + 1] = p
+        end
+        if o.states then
+          return o.states[paths[1]]
+        end
+        return o.state
+      end,
       save = function(path, state)
         note("save:" .. path)
         local failed = o.fail[path]

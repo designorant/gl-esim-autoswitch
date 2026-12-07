@@ -3,7 +3,7 @@
 -- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
 -- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable. A log action with
--- with_enable (switch_start) belongs to the enable: the daemon logs it only when it sends that enable.
+-- with_enable (outage, switch_start) belongs to the enable: the daemon logs it after it sends that enable.
 
 local dates = require("esim_autoswitch.dates")
 local usage = require("esim_autoswitch.usage")

@@ -3,6 +3,8 @@
 -- normalized state; list: the card list (card.lua) or nil when unknown.
 -- home_mcc is the effective home MCC (policy.home): the config's, else the learned one; home_source says which
 -- ("config" | "learned" | "unknown"); home_country is its {iso, name} (countries.lua) or nil.
+-- signal = {rat, rat_label, rsrp, at}: rat is the modem's word as stored; rat_label its display form (rat_label).
+-- rat_label(rat) -> string | nil: RAT_LABELS' word for the modem's AT+QCSQ system mode; any other string unchanged.
 
 local card = require("esim_autoswitch.card")
 local countries = require("esim_autoswitch.countries")
@@ -15,6 +17,16 @@ local M = {}
 -- RSRP (dBm) to 0-4 bars: 4 at >= -90, 3 at >= -100, 2 at >= -110, 1 at >= -120, else 0. These bands are this
 -- project's own choice (round 10 dB steps over the usual LTE RSRP range), not taken from the firmware.
 M.RSRP_BARS = { -90, -100, -110, -120 }
+
+-- The AT+QCSQ system modes this code has seen or maps (io/modem.lua keeps the word as the modem sends it).
+M.RAT_LABELS = { NOSERVICE = "No service", LTE = "LTE", ["NR5G-SA"] = "5G", ["NR5G-NSA"] = "5G NSA", WCDMA = "3G" }
+
+function M.rat_label(rat)
+  if type(rat) ~= "string" then
+    return nil
+  end
+  return M.RAT_LABELS[rat] or rat
+end
 
 function M.signal_level(rsrp)
   if type(rsrp) ~= "number" or rsrp ~= rsrp then
@@ -45,7 +57,7 @@ local function signal(e)
   if type(s) ~= "table" or type(s.at) ~= "number" then
     return nil
   end
-  return { rat = type(s.rat) == "string" and s.rat or nil, rsrp = type(s.rsrp) == "number" and s.rsrp or nil,
+  return { rat = type(s.rat) == "string" and s.rat or nil, rat_label = M.rat_label(s.rat), rsrp = type(s.rsrp) == "number" and s.rsrp or nil,
     at = s.at }
 end
 

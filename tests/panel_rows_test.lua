@@ -59,4 +59,20 @@ return {
     t.eq({ st.now, st.tick_s, st.roaming, st.active_name }, { C.T0, 30, true, "Alpha" })
     t.ok(P.F.json.encode(st), "the reply encodes as JSON")
   end,
+
+  ["rat_label: the modem's system mode in plain words; unknown words pass through"] = function(t)
+    local got = {}
+    for _, w in ipairs({ "NOSERVICE", "LTE", "NR5G-SA", "NR5G-NSA", "WCDMA", "CDMA" }) do
+      got[#got + 1] = rows.rat_label(w)
+    end
+    t.eq(got, { "No service", "LTE", "5G", "5G NSA", "3G", "CDMA" })
+    t.eq(rows.rat_label(nil), nil)
+  end,
+
+  ["get_status: signal keeps the raw rat and adds rat_label"] = function(t)
+    local s = C.state({ card = P.CARD, card_at = C.T0,
+      profiles = { [F.A] = { total = 1, roaming = 0, signal = { rat = "NOSERVICE", at = C.T0 } } } })
+    local st = panel.get_status(P.router({ [C.LIVE] = s }))
+    t.eq(st.profiles[1].signal, { rat = "NOSERVICE", rat_label = "No service", at = C.T0 })
+  end,
 }

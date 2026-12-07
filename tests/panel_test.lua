@@ -53,7 +53,7 @@ return {
     t.eq({ a.total_bytes, a.total_limit_bytes, a.roaming_bytes, a.roaming_limit_bytes },
       { 1234567890, 10e9, 500000000, 4e9 })
     t.eq({ a.next_reset, a.config_next_reset, a["repeat"] }, { "2027-02-01", "2027-02-01", "monthly" })
-    t.eq(a.signal, { rat = "LTE", rsrp = -100, at = C.T0 - 5 })
+    t.eq(a.signal, { rat = "LTE", rat_label = "LTE", rsrp = -100, at = C.T0 - 5 })
     t.eq(b.cooldown_until, C.T0 + 600)
     t.eq(b.total_limit_bytes, nil)
     t.eq({ b.name, b.config_name }, { "Beta's; x", nil }, "the card's name; the config has none")

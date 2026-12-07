@@ -1236,7 +1236,8 @@ module.exports = (function () {
 
   render.input = function (h, vm, id, key, extra, hints) {
     var f = vm.form;
-    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving || !!vm.sendingUsage }, extra || {},
+    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving || vm.inFlight(vm.dialog) },
+      extra || {},
       H.fieldAria(id, vm.fieldErr(key), hints)),
       on: { input: function (v) { vm.$set(f, key, v); } } });
   };
@@ -1335,7 +1336,7 @@ module.exports = (function () {
       render.formErrors(h, vm), render.refused(h, vm, "usage")
     ];
     return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
-      render.button(h, t("cancel"), vm.closeDialog, { disabled: !!vm.sendingUsage }),
+      render.button(h, t("cancel"), vm.closeDialog, { disabled: vm.inFlight(vm.dialog) }),
       render.button(h, t("set_usage"), vm.applyUsage,
         { type: "primary", loading: !!vm.sendingUsage && vm.sendingUsage === vm.dialog }, { ref: "esa-usage-ok" })
     ]);
@@ -1891,7 +1892,8 @@ module.exports = (function () {
       rearm: function (attemptId) {
         var vm = this;
         if (vm.rearming || H.attemptId(attemptId) === null) return;
-        var a = typeof document !== "undefined" ? document.activeElement : null, had = !!a && a === vm.refEl("esa-rearm");
+        var a = typeof document !== "undefined" ? document.activeElement : null, btn = vm.refEl("esa-rearm");
+        var had = !!a && !!btn && (a === btn || (!!btn.contains && btn.contains(a)));
         vm.rearming = true;
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("rearm_seed", { attempt_id: attemptId }); })
@@ -1908,9 +1910,12 @@ module.exports = (function () {
       // A refusal: the stock message (role=alert) says it once; in a dialog and by Rearm it also stays on screen as a
       // block without a live role (render.refused), an Edit error under its field.
       // dialog: the dialog that sent the request; its block shows only in that same dialog. scope: H.refusal's.
+      // A late refusal for a dialog that closed is only said; it never replaces what the open dialog shows.
       report: function (r, where, dialog, scope) {
-        this.refused = H.refusal(r, where, scope);
-        if (this.refused) this.refused.dialog = dialog || null;
+        if (!dialog || this.dialog === dialog) {
+          this.refused = H.refusal(r, where, scope);
+          if (this.refused) this.refused.dialog = dialog || null;
+        }
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr(where === "rearm" ? "not_rearmed" : "not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       },

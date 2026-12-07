@@ -2371,3 +2371,34 @@ test("V7: the Remove dialog's in-use sentence follows the latest status while it
   v.accept(status());
   assert.ok(!removeBody(v).includes(inUse), "and goes when it switched away");
 });
+
+test("V3/V4: Set usage's in-flight lock stays on its own dialog; a late refusal never wipes another dialog's refusal", async () => {
+  const g = deferred();
+  const v = ready({ replies: okReplies({ set_usage: () => Promise.resolve({ ok: true }), get_status: () => g.p }) });
+  v.openUsage(A);
+  v.form.total_gb = "1";
+  const pending = v.applyUsage();
+  await settle();
+  assert.strictEqual(v.dialog, null, "closed on success; its refresh is still pending");
+  v.openEdit(B);
+  assert.ok(find(visibleDialog(v), (n) => n.tag === "el-input").every((n) => n.data.attrs.disabled === false), "Edit B's fields are free");
+  v.closeDialog();
+  v.openUsage(B);
+  const dlg = visibleDialog(v);
+  assert.ok(find(dlg, (n) => n.tag === "el-input").every((n) => n.data.attrs.disabled === false), "usage B's fields are free");
+  assert.strictEqual(find(dlg, (n) => n.tag === "gl-button" && text(n) === "Cancel")[0].data.attrs.disabled, false);
+  g.resolve(status());
+  await pending;
+  const w = deferred();
+  const x = ready({ replies: okReplies({ set_usage: () => w.p }) });
+  x.openUsage(A);
+  x.form.total_gb = "1";
+  const p2 = x.applyUsage();
+  x.closeDialog();
+  x.openEdit(B);
+  x.report({ ok: false, errors: ["B's own"] }, "edit", x.dialog);
+  w.resolve({ ok: false, errors: ["late"] });
+  await p2;
+  assert.deepStrictEqual(find(visibleDialog(x), (n) => n.tag === "gl-tips").map(text), ["Not saved. B's own"]);
+  assert.deepStrictEqual(x.messages.map((m) => m[1]), ["Not saved. B's own", "Not saved. late"], "the late one is still said once");
+});

@@ -687,7 +687,7 @@ module.exports = (function () {
   // guide) and by the panel's 768 px breakpoint for browsers without container queries.
   var STACK = [
     ".esa-table,.esa-table tbody{display:block}",
-    ".esa-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
+    ".esa-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}",
     ".esa-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:'ord name on' 'ord state state' " +
       "'ord use use' 'ord reset act' 'ord sig act';gap:10px 12px;padding:16px 0}",
     ".esa-table td{display:block;padding:0;width:auto;min-width:0}",
@@ -703,7 +703,7 @@ module.exports = (function () {
     ".esa-table thead .esa-tip{display:none}", ".esa-cols-help{display:block}"
   ].map(function (r) { return W + r; }).join("");
   var CSS = [
-    W + "{padding-bottom:20px}",
+    W + "{position:relative;padding-top:20px;padding-bottom:20px}",
     W + ".esa-block{margin-bottom:20px}",
     W + ".esa-tips>*{margin-bottom:10px}",
     W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
@@ -785,7 +785,7 @@ module.exports = (function () {
     W + ".esa-move-btn.is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
     W + ".esa-h{font:inherit;color:inherit;margin:0;padding:0;letter-spacing:inherit;text-transform:inherit}",
     W + ".esa-list,.esa-plain-list,.esa-log{margin:0;padding:0;list-style:none}",
-    W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
+    W + ".esa-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}",
     W + ".esa-more{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;cursor:pointer;" +
       "color:var(--icon)}",
     W + ".esa-more-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +

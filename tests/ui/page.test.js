@@ -792,7 +792,7 @@ test("L4: narrow widths stack each row from a container query and the panel's 76
   assert.ok(/"@container esa-profiles \(max-width:760px\)\{" \+ STACK/.test(css));
   assert.ok(/"@media screen and \(max-width:768px\)\{" \+ STACK/.test(css));
   const stack = (SOURCE.match(/var STACK = \[([\s\S]*?)\]\.map/) || [])[1];
-  assert.match(stack, /\.esa-table thead\{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect/);
+  assert.match(stack, /\.esa-table thead\{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect/);
   assert.doesNotMatch(stack, /thead\{display:none/);
   assert.match(stack.replace(/" \+\s+"/g, ""), /grid-template-areas:'ord name on' 'ord state state' 'ord use use' 'ord reset act' 'ord sig act'/);
   assert.match(css, /\.esa-more-btn\{[^}]*width:40px;height:40px/);
@@ -2410,4 +2410,19 @@ test("page root: vertical padding matches a stock page (padding 20px 0 puts the 
   assert.match(root[1], /(^|;)padding-top:20px(;|$)/);
   assert.match(root[1], /(^|;)padding-bottom:20px(;|$)/);
   assert.doesNotMatch(root[1], /(^|;)padding:/, "horizontal padding stays untouched");
+});
+
+test("P2 double scroll: the root is a positioned ancestor and every visually hidden rule uses the full clip pattern", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  assert.match(css, /W \+ "\{[^}]*position:relative[;}]/, "root is position:relative so absolute .esa-sr stays inside the scroll container");
+  const clipped = SOURCE.match(/[^"{};]*\{[^}]*clip:rect[^}]*\}/g) || [];
+  assert.ok(clipped.length >= 2, "found .esa-sr and the clipped table header");
+  const full = ["position:absolute", "width:1px", "height:1px", "margin:-1px", "padding:0", "overflow:hidden",
+    "clip:rect(0 0 0 0)", "clip-path:inset(50%)", "white-space:nowrap", "border:0"];
+  for (const rule of clipped) {
+    for (const decl of full) assert.ok(rule.split(/[{;}]/).includes(decl), rule + " lacks " + decl);
+    assert.doesNotMatch(rule, /display:none|visibility:hidden/);
+  }
+  assert.ok(clipped.some((r) => /\.esa-sr\b/.test(r)));
+  assert.ok(clipped.some((r) => /thead/.test(r)));
 });

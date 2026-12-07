@@ -913,3 +913,16 @@ test("reorder mode: Change order shows move buttons first in each row, hides the
   assert.strictEqual(v.ordering, false);
   assert.deepStrictEqual(v.draft.order, [A, B, C]);
 });
+
+test("L4: narrow widths stack each row from a container query and the panel's 768 px breakpoint; header kept for readers", () => {
+  const css = (SOURCE.match(/var CSS = \[([\s\S]*?)\]\.join\(""\);/) || [])[1];
+  assert.ok(/"@container esa-profiles \(max-width:760px\)\{" \+ STACK/.test(css));
+  assert.ok(/"@media screen and \(max-width:768px\)\{" \+ STACK/.test(css));
+  const stack = (SOURCE.match(/var STACK = \[([\s\S]*?)\]\.map/) || [])[1];
+  assert.match(stack, /\.esa-table thead\{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect/);
+  assert.doesNotMatch(stack, /thead\{display:none/);
+  assert.match(stack, /grid-template-areas:'ord name on' 'ord state state' 'ord use use' 'ord reset act' 'ord sig act'/);
+  for (const sel of ["esa-move-btn", "esa-more-btn"]) assert.match(css, new RegExp("\\." + sel + "\\{[^}]*width:40px;height:40px"));
+  assert.match(css, /\.esa-order-btn\{[^}]*height:40px/);
+  assert.match(css, /\.esa-table-wrap\{container-type:inline-size;container-name:esa-profiles\}/);
+});

@@ -1,5 +1,6 @@
-// The admin page bundle: loaded the way the panel loads it (eval, completion value), its pure helpers, a render
-// of every state with a stub createElement, and its translation keys. Run by scripts/test-ui.sh (node --test).
+// The admin page bundle: loaded the way the panel loads it (eval, completion value), its pure helpers, its
+// methods on a stub instance, a render of every state with a stub createElement, and its translation keys.
+// Run by scripts/test-ui.sh (node --test). Fake ICCIDs only.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
@@ -17,39 +18,50 @@ function load() {
 }
 const component = load();
 const H = component.helpers;
-const A = "89000000000000000011", B = "89000000000000000022", C = "89000000000000000033";
+const A = "89000000000000000011", B = "89000000000000000022", C = "89000000000000000033", D = "89000000000000000044";
 
+// The contract's example get_status reply (ui-contract.md), fake ICCIDs.
 function status(over) {
   return Object.assign({
-    enabled: true, service_running: true, card_read: true, roaming: false, active_iccid: A, margin_pct: 5,
-    today: "2027-01-15", now: 1800000000, alerts: { stock_cap: false, exhausted: false }, config_errors: [],
-    profiles: [
-      { iccid: A, name: "EE", enabled: true, active: true, on_card: true, total_bytes: 9.6e9, total_limit_bytes: 10e9,
-        roaming_bytes: 1e9, roaming_limit_bytes: 4e9, next_reset: "2027-02-01", config_next_reset: "2027-02-01",
-        repeat: "monthly", home_mcc: "234", signal: { rat: "LTE", rsrp: -100, at: 1799999990 } },
-      { iccid: B, name: B, enabled: false, active: false, on_card: false, total_bytes: 0, roaming_bytes: 0,
-        repeat: "none", cooldown_until: 1800000600 }
+    active_iccid: A, active_name: "Travel EU", adjust_pending: false,
+    alerts: { exhausted: false, fuse: true, no_interface: false, stock_cap: true, unmanaged: false },
+    card_known: true, config_errors: [], config_unreadable: false, enabled: true,
+    events: [
+      { at: 1799996441, from: B, kind: "switch_done", seconds: 41, text: "Switched from Backup to Travel EU in 41 s.", to: A },
+      { at: 1799996400, from: B, kind: "switch_start", reason: "total", text: "Switching from Backup to Travel EU: its data limit is reached.", to: A }
     ],
-    unconfigured: [{ iccid: C, name: "Gamma's" }],
-    events: [{ at: 1799990000, kind: "switch_done", from: A, to: B, seconds: 41 },
-      { at: 1799990100, kind: "alert", alert: "fuse" }]
+    has_state: true, margin_pct: 5, now: 1800000000,
+    profiles: [
+      { active: true, config_name: "Travel 50", config_next_reset: "2027-02-06", enabled: true, home_mcc: "234", iccid: A,
+        name: "Travel EU", next_reset: "2027-02-06", on_card: true, repeat: "monthly", roaming_bytes: 2500000000,
+        roaming_limit_bytes: 30000000000, roaming_percent: 8.3, signal: { at: 1799999960, rat: "LTE", rsrp: -97 },
+        signal_level: 3, state: "active", total_bytes: 12345678901, total_limit_bytes: 50000000000, used_percent: 24.7 },
+      { active: false, config_name: "Backup", cooldown_until: 1800001800, enabled: true, iccid: B, name: "Backup", on_card: true,
+        repeat: "none", roaming_bytes: 0, signal_level: 0, state: "cooldown", total_bytes: 20000000000,
+        total_limit_bytes: 20000000000, used_percent: 100 },
+      { active: false, enabled: false, iccid: C, name: "Spare", on_card: true, repeat: "none", roaming_bytes: 0,
+        signal_level: 0, state: "disabled", total_bytes: 0, total_limit_bytes: 10000000000, used_percent: 0 }
+    ],
+    roaming: true, service_running: true, tick_s: 30, today: "2027-01-15",
+    unconfigured: [{ iccid: D, name: "New plan" }]
   }, over || {});
 }
 
-// The text of a vnode tree from the stub h.
+// Local clock text, as the page shows it in the browser's time zone.
+function hm(epoch) { const d = new Date(epoch * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+
 function text(n) {
   if (n == null) return "";
   if (typeof n === "string") return n;
   if (Array.isArray(n)) return n.map(text).join(" ");
   const a = (n.data && n.data.attrs) || {};
-  return [a.title, a.tips, text(n.children)].filter(Boolean).join(" ");
+  return [a.title, a.tips, a.content, text(n.children)].filter(Boolean).join(" ");
 }
-function tags(n, out) {
-  out = out || [];
-  if (n && typeof n === "object" && !Array.isArray(n)) { out.push(n.tag); tags(n.children, out); }
-  if (Array.isArray(n)) n.forEach((c) => tags(c, out));
-  return out;
+function walk(n, fn) {
+  if (Array.isArray(n)) return n.forEach((c) => walk(c, fn));
+  if (n && typeof n === "object") { fn(n); walk(n.children, fn); }
 }
+function find(n, pred) { const out = []; walk(n, (x) => { if (pred(x)) out.push(x); }); return out; }
 function h(tag, data, children) {
   if (children === undefined && (Array.isArray(data) || typeof data === "string")) { children = data; data = {}; }
   return { tag, data: data || {}, children };
@@ -59,18 +71,35 @@ function lookup(key, values) {
   if (typeof v !== "string") throw new Error("missing translation " + key);
   return v.replace(/\{(\w+)\}/g, (_, k) => String(values && values[k] !== undefined ? values[k] : "{" + k + "}"));
 }
+// A stub instance: data, bound methods, computed getters, $set, $message, a recording $rpcRequest.
 function vm(over) {
-  // Vue binds every method to the instance; so does this stub.
-  const v = Object.assign({}, component.data(), { $t: lookup }, over || {});
+  const v = Object.assign({}, component.data(), over || {});
+  v.$t = lookup;
+  v.$set = (o, k, val) => { o[k] = val; };
+  v.messages = [];
+  v.$message = { success: (m) => v.messages.push(["success", m]), error: (m) => v.messages.push(["error", m]),
+    warning: (m) => v.messages.push(["warning", m]) };
+  v.calls = [];
+  v.replies = v.replies || {};
+  v.$rpcRequest = (_, args) => {
+    v.calls.push([args[2], JSON.parse(JSON.stringify(args[3]))]);
+    const r = v.replies[args[2]];
+    return typeof r === "function" ? r(args[3]) : Promise.resolve(r);
+  };
   for (const [k, fn] of Object.entries(component.methods)) v[k] = fn.bind(v);
-  if (v.status && !v.draft) { v.draft = H.draftFrom(v.status); v.base = H.draftFrom(v.status); }
-  v.dirty = v.draft ? !H.same(v.draft, v.base) : false;
+  for (const [k, fn] of Object.entries(component.computed)) Object.defineProperty(v, k, { get: fn.bind(v) });
+  return v;
+}
+function ready(over) {
+  const v = vm(Object.assign({ loading: false }, over));
+  v.accept(status());
   return v;
 }
 function render(v) { return component.render.call(v, h); }
 
-const REGISTERED = new Set(["div", "span", "ul", "li", "p", "label", "gl-title", "gl-card", "gl-button", "gl-switch",
-  "gl-tips", "el-dialog", "el-input", "el-select", "el-option"]);
+const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "gl-title", "gl-card", "gl-button",
+  "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip", "GlDraggableSort",
+  "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip"]);
 
 test("the file evaluates to a component with a render function, like the stock bundles", () => {
   assert.strictEqual(typeof component.render, "function");
@@ -78,109 +107,329 @@ test("the file evaluates to a component with a render function, like the stock b
   assert.ok(SOURCE.trimStart().startsWith("//") && /\nmodule\.exports = \(function/.test(SOURCE));
 });
 
-test("loading, failed and full states render with registered tags only", () => {
-  const loading = render(vm({ loading: true }));
-  assert.match(text(loading), /Loading/);
-  const failed = render(vm({ loading: false }));
-  assert.match(text(failed), /Could not read/);
-  const full = render(vm({ loading: false, status: status() }));
-  const all = tags(full);
-  for (const t of all) assert.ok(REGISTERED.has(t), "unregistered tag " + t);
-  const s = text(full);
-  assert.match(s, /Using EE · at home/);
-  assert.match(s, /…0011/);
-  assert.match(s, /Cooling down until/);
-  assert.match(s, /Not on card/);
-  assert.match(s, /Disabled/);
-  assert.match(s, /Used up/);
-  assert.match(s, /Switched from EE to Profile 0022 in 41 s/);
-  assert.match(s, /Too many switches/);
-  assert.match(s, /Gamma's · ICCID …0033/);
-  assert.doesNotMatch(s, /8900000000000000/);
+test("heading: 'eSIM' as written, gl-title told not to capitalize (its default upper-cases the first letter)", () => {
+  const title = find(render(ready()), (n) => n.tag === "gl-title")[0];
+  assert.strictEqual(title.data.attrs.title, "eSIM Auto Switch");
+  assert.strictEqual(title.data.attrs.capitalize, false);
+  assert.strictEqual(EN.menu_esim_autoswitch, "eSIM Auto Switch");
+  const all = JSON.stringify(EN);
+  assert.doesNotMatch(all, /ESIM|Esim|esim [A-Z]/);
 });
 
-test("empty lists and alerts render their empty and warning states", () => {
-  const s = text(render(vm({ loading: false, status: status({ profiles: [], unconfigured: [], events: [],
-    card_read: false, alerts: { stock_cap: true }, config_errors: ["main.tick_s: 'x' is not a number"],
-    service_running: false }) })));
+test("full page renders with registered tags only, plain words, last 4 digits only", () => {
+  const tree = render(ready());
+  walk(tree, (n) => assert.ok(REGISTERED.has(n.tag), "unregistered tag " + n.tag));
+  const s = text(tree);
+  assert.match(s, /Using Travel EU, roaming/);
+  assert.match(s, /ICCID …0011/);
+  assert.match(s, /In use/);
+  assert.ok(s.includes("Resting until " + hm(1800001800)));
+  assert.match(s, /Off/);
+  assert.match(s, /Resets on 6 Feb, monthly/);
+  assert.ok(s.includes("Last signal: good (LTE), " + hm(1799999960)));
+  assert.match(s, /Signal strength \(RSRP\): -97 dBm/);
+  assert.match(s, /12\.3 of 50\.0 GB/);
+  assert.match(s, /Switched from Backup to Travel EU in 41 s\./);
+  assert.match(s, /New plan · ICCID …0044/);
+  assert.match(s, /Too many switches/);
+  assert.doesNotMatch(s, /\d{12,}/);
+  assert.doesNotMatch(s, /rsrp|signal_level|total_gb|undefined|null|\{\w+\}/);
+});
+
+test("event log keeps the backend's newest-first order and shows its text", () => {
+  const s = text(find(render(ready()), (n) => n.data.staticClass === "esa-log"));
+  assert.ok(s.indexOf("Switched from") < s.indexOf("Switching from"));
+});
+
+test("P1: a failed get_status shows the error state with no editable control and no Save", async () => {
+  for (const reply of [Promise.reject(new Error("net")), Promise.resolve({ ok: false, errors: ["internal error; see logread"] }),
+    Promise.resolve(status({ config_unreadable: true, enabled: undefined }))]) {
+    const v = vm({ replies: { get_status: () => reply } });
+    await v.fetch();
+    assert.strictEqual(v.draft, null);
+    const tree = render(v);
+    const tags = find(tree, () => true).map((n) => n.tag);
+    for (const t of ["gl-switch", "el-input", "el-select", "el-dialog", "GlDraggableSort"]) assert.ok(!tags.includes(t), t);
+    const buttons = find(tree, (n) => n.tag === "gl-button").map(text);
+    assert.deepStrictEqual(buttons, ["Try again"]);
+    assert.ok(find(tree, (n) => n.tag === "gl-tips" && n.data.attrs.state === "error").length === 1);
+  }
+});
+
+test("P1: a draft exists only from a good status; a bad reply later keeps the edits but locks Save", () => {
+  assert.strictEqual(H.makeDraft({ ok: false }), null);
+  assert.strictEqual(H.makeDraft(status({ config_unreadable: true })), null);
+  const v = ready();
+  v.move(B, -1);
+  v.accept({ ok: false, errors: ["x"] });
+  assert.strictEqual(v.canEdit, false);
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  v.accept(status());
+  assert.strictEqual(v.canSave, true);
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+});
+
+test("P2: Save with no field edits sends only order, enabled and ICCIDs", () => {
+  const v = ready();
+  v.move(C, -1);
+  assert.deepStrictEqual(H.toParams(v.draft), { enabled: true, profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] });
+});
+
+test("P2: an edit sends only the fields changed; rounded display values are never re-sent", () => {
+  const v = ready({ status: null });
+  v.accept(status({ profiles: status().profiles.map((p) => p.iccid === A ? Object.assign({}, p, { total_limit_bytes: 50000400000 }) : p) }));
+  v.openEdit(A);
+  assert.strictEqual(v.form.total_gb, "50");
+  v.form.roaming_gb = "25";
+  v.applyEdit();
+  assert.deepStrictEqual(H.toParams(v.draft).profiles[0], { iccid: A, roaming_gb: 25 });
+  v.openEdit(A);
+  v.form.roaming_gb = "30";
+  v.applyEdit();
+  assert.deepStrictEqual(H.toParams(v.draft).profiles[0], { iccid: A });
+  v.openEdit(C);
+  v.form.total_gb = "";
+  v.form.repeat = "monthly";
+  v.applyEdit();
+  assert.deepStrictEqual(H.toParams(v.draft).profiles[2], { iccid: C, total_gb: "", repeat: "monthly" });
+  v.setEnabled(C, true);
+  assert.strictEqual(H.toParams(v.draft).profiles[2].enabled, true);
+  assert.ok(!JSON.stringify(H.toParams(v.draft)).includes("null"));
+});
+
+test("P2: Add sends the new ICCID with enabled and a name the RPC layer accepts", () => {
+  const v = ready({ status: null });
+  v.accept(status({ unconfigured: [{ iccid: D, name: "Gamma's (x)" }] }));
+  v.add({ iccid: D, name: "Gamma's (x)" });
+  assert.deepStrictEqual(H.toParams(v.draft).profiles[3], { iccid: D, enabled: true, name: "Gammas x" });
+  assert.match(text(render(v)), /New, not saved/);
+  assert.strictEqual(H.unmanaged(v.status, v.draft).length, 0);
+});
+
+test("P3: dialogs address rows by ICCID; a row that disappears closes its dialog with a message", () => {
+  const v = ready();
+  v.openEdit(C);
+  v.move(C, -1);
+  v.move(C, -1);
+  v.form.total_gb = "12";
+  v.applyEdit();
+  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "12" });
+  assert.deepStrictEqual(v.draft.edits[A], undefined);
+  v.openUsage(B);
+  v.accept(status({ profiles: status().profiles.filter((p) => p.iccid !== B) }));
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(v.messages.map((m) => m[0]), ["warning"]);
+});
+
+test("P4: while saving, inputs, reorder and Save are locked; success saves exactly the payload sent", async () => {
+  let resolve;
+  const saved = status();
+  saved.profiles = [saved.profiles[0], saved.profiles[2], saved.profiles[1]];
+  const v = ready({ replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(saved) } });
+  v.openEdit(A);
+  v.form.total_gb = "60";
+  v.applyEdit();
+  v.move(C, -1);
+  const pending = v.save();
+  assert.strictEqual(v.saving, true);
+  const tree = render(v);
+  const save = find(tree, (n) => n.tag === "gl-button" && text(n) === "Save")[0];
+  assert.strictEqual(save.data.attrs.disabled, true);
+  assert.strictEqual(find(tree, (n) => n.data.staticClass && /esa-handle/.test(n.data.staticClass)).length, 0);
+  for (const sw of find(tree, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
+  v.move(A, 1);
+  v.openEdit(B);
+  v.reorder([C, B, A]);
+  assert.deepStrictEqual(v.draft.order, [A, C, B]);
+  assert.strictEqual(v.dialog, null);
+  v.poll();
+  assert.strictEqual(v.calls.filter((c) => c[0] === "get_status").length, 0);
+  await new Promise((r) => setImmediate(r));
+  resolve({ ok: true });
+  await pending;
+  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: true, profiles: [{ iccid: A, total_gb: 60 }, { iccid: C }, { iccid: B }] }]);
+  assert.strictEqual(v.saving, false);
+  assert.deepStrictEqual(v.draft.edits, {});
+  assert.deepStrictEqual(v.draft.baseOrder, [A, C, B]);
+  assert.strictEqual(H.isDirty(v.draft), false);
+});
+
+test("P4: afterSave keeps an edit made after the payload was built; a refusal keeps every edit", async () => {
+  const s = status();
+  const d = H.makeDraft(s);
+  d.edits[A] = { total_gb: "60" };
+  const sent = H.toParams(d);
+  d.edits[A] = { total_gb: "70" };
+  assert.deepStrictEqual(H.afterSave(d, sent).edits, { [A]: { total_gb: "70" } });
+  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: false, errors: ["profile 1: x"] }),
+    get_status: () => Promise.resolve(status()) } });
+  v.setEnabled(C, true);
+  await v.save();
+  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
+  assert.deepStrictEqual(v.messages[0], ["error", "Not saved. profile 1: x"]);
+});
+
+test("P4: polling never overwrites unsaved edits; it follows the router when clean", () => {
+  const v = ready();
+  v.setEnabled(C, true);
+  v.accept(status({ enabled: false }));
+  assert.strictEqual(v.draft.enabled, true);
+  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
+  assert.strictEqual(H.isDirty(v.draft), true);
+  const w = ready();
+  w.accept(status({ enabled: false, profiles: status().profiles.slice().reverse() }));
+  assert.strictEqual(w.draft.enabled, false);
+  assert.deepStrictEqual(w.draft.order, [C, B, A]);
+  const d = H.rebase(Object.assign(H.makeDraft(status()), { enabled: false }),
+    status({ profiles: status().profiles.concat([{ iccid: D, name: "x", enabled: true, state: "ready", total_bytes: 0, roaming_bytes: 0 }]) }));
+  assert.deepStrictEqual(d.order, [A, B, C, D]);
+});
+
+test("P5: Set usage starts empty, shows exact counts and sends only what was typed", async () => {
+  const v = ready({ replies: { set_usage: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) } });
+  v.openUsage(A);
+  assert.deepStrictEqual(v.form, { total_gb: "", roaming_gb: "" });
+  assert.match(text(render(v)), /Counted now: 12\.346 GB in total, 2\.500 GB of it roaming\./);
+  v.applyUsage();
+  assert.deepStrictEqual(v.formErrors, { total_gb: "err_usage_empty" });
+  v.form.roaming_gb = "13";
+  v.applyUsage();
+  assert.deepStrictEqual(v.formErrors, { roaming_gb: "err_roaming_used" });
+  v.form.roaming_gb = "2.5";
+  await v.applyUsage();
+  assert.deepStrictEqual(v.calls[0], ["set_usage", { iccid: A, roaming_gb: 2.5 }]);
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(H.usageParams({ total_gb: " 3 ", roaming_gb: "" }, B), { iccid: B, total_gb: 3 });
+  assert.deepStrictEqual(H.checkUsage({ total_gb: "1", roaming_gb: "2" }, {}), { roaming_gb: "err_roaming_used" });
+});
+
+test("P6: a reset date of today or earlier asks first, in a stock el-dialog; Cancel sends nothing", async () => {
+  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) } });
+  v.openEdit(B);
+  v.form.next_reset = "2027-01-15";
+  v.applyEdit();
+  v.save();
+  assert.deepStrictEqual(v.dialog, { kind: "confirm", names: ["Backup"] });
+  assert.strictEqual(v.calls.length, 0);
+  const dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+  assert.match(text(dlg), /The reset date of Backup is today or earlier/);
+  assert.ok(!/confirm\(/.test(SOURCE));
+  v.closeDialog();
+  assert.strictEqual(v.calls.length, 0);
+  v.openEdit(B);
+  v.form.next_reset = "2027-01-16";
+  v.applyEdit();
+  assert.deepStrictEqual(H.resetsNow(v.draft, v.status), []);
+});
+
+test("P7: unsaved changes show beside Save, with Discard; Discard returns to the router's values", () => {
+  const v = ready();
+  assert.doesNotMatch(text(render(v)), /Unsaved changes/);
+  v.draft.enabled = false;
+  const s = text(find(render(v), (n) => n.data.staticClass === "esa-save"));
+  assert.match(s, /Unsaved changes/);
+  assert.match(s, /Discard/);
+  v.discard();
+  assert.strictEqual(v.draft.enabled, true);
+  assert.strictEqual(H.isDirty(v.draft), false);
+});
+
+test("P8: loading and empty blocks have their own states", () => {
+  assert.match(text(render(vm({ loading: true }))), /Loading…/);
+  const v = vm({ loading: false });
+  v.accept(status({ profiles: [], unconfigured: [], events: [], card_known: false, service_running: false,
+    alerts: {}, config_errors: ["main.tick_s: 'x' is not a number"] }));
+  const s = text(render(v));
   assert.match(s, /No profiles are set up yet/);
   assert.match(s, /Nothing has happened yet/);
-  assert.match(s, /could not be read/);
-  assert.match(s, /data cap is on/);
-  assert.match(s, /Settings problem: main.tick_s/);
-  assert.match(s, /not running/);
+  assert.match(s, /eSIM card could not be read/);
+  assert.match(s, /service is not running/);
+  assert.match(s, /Settings problem: main\.tick_s/);
 });
 
-test("open dialogs render with labelled inputs", () => {
-  const v = vm({ loading: false, status: status() });
-  v.openEdit(0);
-  const edit = render(v);
-  assert.match(text(edit), /Total data \(GB\)/);
-  v.openUsage(v.draft.profiles[0]);
-  assert.match(text(render(v)), /match what your carrier reports/);
-});
-
-test("draftFrom and toParams: empty fields are left out, never null", () => {
-  const d = H.draftFrom(status());
-  assert.deepStrictEqual(d.profiles[0], { iccid: A, name: "EE", enabled: true, total_gb: "10", roaming_gb: "4",
-    next_reset: "2027-02-01", repeat: "monthly", home_mcc: "234" });
-  const p = H.toParams(d);
-  assert.deepStrictEqual(p.profiles[1], { iccid: B, name: "Profile 0022", enabled: false, repeat: "none" });
-  assert.strictEqual(p.profiles[0].total_gb, 10);
-  assert.ok(!JSON.stringify(p).includes("null"));
-});
-
-test("resetsNow: only a changed date on or before the router's today asks for confirmation", () => {
-  const s = status();
-  const d = H.draftFrom(s);
-  assert.deepStrictEqual(H.resetsNow(d, s), []);
-  d.profiles[0].next_reset = "2027-01-15";
-  d.profiles[1].next_reset = "2027-01-16";
-  assert.deepStrictEqual(H.resetsNow(d, s).map((x) => x.iccid), [A]);
-});
-
-test("level: full at the switch point (limit less margin), near within 10 points, ok without a limit", () => {
-  assert.strictEqual(H.level(9.5e9, 10e9, 5), "full");
-  assert.strictEqual(H.level(8.6e9, 10e9, 5), "near");
-  assert.strictEqual(H.level(1e9, 10e9, 5), "ok");
-  assert.strictEqual(H.level(5e12, null, 5), "ok");
-  assert.strictEqual(H.percent(20, 10), 100);
-  assert.strictEqual(H.percent(1, 0), 100);
-});
-
-test("checkEdit and checkUsage refuse what the backend would refuse", () => {
-  const ok = { name: "EE 100GB", total_gb: "50", roaming_gb: "12.5", next_reset: "2027-01-06", home_mcc: "234" };
-  assert.deepStrictEqual(H.checkEdit(ok), []);
-  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { name: "a'b" })), ["err_name"]);
-  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { roaming_gb: "60" })), ["err_roaming"]);
-  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { total_gb: "1e3" })), ["err_gb"]);
-  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { home_mcc: "23" })), ["err_mcc"]);
-  assert.deepStrictEqual(H.checkUsage({ total_gb: "", roaming_gb: "" }), ["err_gb"]);
-  assert.strictEqual(H.safeName("Gamma's (x)"), "Gammas x");
-});
-
-test("move and add change only the draft", () => {
-  const v = vm({ loading: false, status: status() });
-  v.move(0, 1);
-  assert.deepStrictEqual(v.draft.profiles.map((p) => p.iccid), [B, A]);
-  v.move(0, -1);
-  assert.deepStrictEqual(v.draft.profiles.map((p) => p.iccid), [B, A]);
-  v.add({ iccid: C, name: "Gamma's" });
-  assert.strictEqual(v.draft.profiles[2].name, "Gammas");
-  assert.strictEqual(v.status.profiles.length, 2);
-});
-
-test("every event kind and alert has English text", () => {
-  for (const kind of ["switch_start", "switch_done", "switch_failed", "switch_abandoned", "adopted", "reset",
-    "adjust", "alert", "outage", "error", "config", "mystery"]) {
-    lookup("esim_autoswitch." + H.eventText({ kind, from: A, to: B, iccid: A }, {})[0], {});
+test("P8: inputs carry ids that their labels point at; switches and buttons have names", () => {
+  const v = ready();
+  v.openEdit(A);
+  const tree = render(v);
+  const ids = new Set(find(tree, (n) => ["el-input", "el-select", "gl-number-input"].includes(n.tag)).map((n) => n.data.attrs.id));
+  const fors = find(tree, (n) => n.tag === "label").map((n) => n.data.attrs.for);
+  assert.deepStrictEqual([...ids].sort(), ["esa-mcc", "esa-repeat", "esa-reset", "esa-roaming", "esa-total"]);
+  for (const id of ids) assert.ok(fors.includes(id), id);
+  for (const sw of find(tree, (n) => n.tag === "gl-switch")) {
+    assert.ok(sw.data.attrs["aria-label"]);
+    assert.strictEqual(sw.data.attrs.tabindex, 0);
   }
-  lookup("esim_autoswitch." + H.eventText({ kind: "adjust", error: "invalid" }, {})[0], {});
-  assert.deepStrictEqual(H.eventText({ kind: "state", what: "fresh" }, {}), ["ev_fresh", {}]);
-  for (const a of ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"]) lookup("esim_autoswitch.alert_" + a);
-  for (const r of ["monthly", "30d", "none"]) lookup("esim_autoswitch.repeat_" + r);
-  for (const m of SOURCE.matchAll(/\bt\("([a-z_0-9]*[a-z0-9])"/g)) lookup("esim_autoswitch." + m[1], {});
-  for (const m of SOURCE.matchAll(/tr\("([a-z_0-9]*[a-z0-9])"/g)) lookup("esim_autoswitch." + m[1], {});
-  for (const m of SOURCE.matchAll(/"(err_[a-z]+)"/g)) lookup("esim_autoswitch." + m[1], {});
-  assert.strictEqual(EN.menu_esim_autoswitch, "eSIM Auto Switch");
+  for (const b of find(tree, (n) => n.tag === "gl-button")) assert.ok(text(b).trim() || b.data.attrs["aria-label"]);
+});
+
+test("Repeats select gets its value and an English placeholder through attrs (the panel's wrapper has no value prop)", () => {
+  const v = ready();
+  v.openEdit(A);
+  const sel = find(render(v), (n) => n.tag === "el-select")[0];
+  assert.strictEqual(sel.data.attrs.value, "monthly");
+  assert.strictEqual(sel.data.attrs.placeholder, "Choose");
+  assert.strictEqual(sel.data.props, undefined);
+  const opts = find(sel, (n) => n.tag === "el-option").map((n) => n.data.attrs.label);
+  assert.deepStrictEqual(opts, ["Every month", "Every 30 days", "Never"]);
+});
+
+test("Edit has no name field; the dialog says where names change; a closing dialog lets clicks through", () => {
+  const v = ready();
+  v.openEdit(A);
+  const dlg = find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)[0];
+  assert.strictEqual(dlg.data.attrs.title, "Edit Travel EU");
+  assert.match(text(dlg), /Change it in eSIM Management/);
+  assert.ok(!find(dlg, (n) => n.data.attrs && n.data.attrs.id === "esa-name").length);
+  assert.ok(/esa-dialog-wrap\.dialog-fade-leave-active\{pointer-events:none\}/.test(SOURCE));
+  v.closeDialog();
+  v.openUsage(B);
+  assert.strictEqual(v.dialog.kind, "usage");
+});
+
+test("checkEdit refuses what the backend would refuse", () => {
+  const ok = { total_gb: "50", roaming_gb: "12.5", next_reset: "2027-01-06", repeat: "monthly", home_mcc: "234" };
+  assert.deepStrictEqual(H.checkEdit(ok), {});
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { roaming_gb: "60" })), { roaming_gb: "err_roaming" });
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { total_gb: "1e3" })), { total_gb: "err_gb" });
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { total_gb: "1.2345" })), { total_gb: "err_gb" });
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { next_reset: "2027-02-30" })), { next_reset: "err_date" });
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { home_mcc: "23" })), { home_mcc: "err_mcc" });
+  assert.deepStrictEqual(H.checkEdit(Object.assign({}, ok, { repeat: "" })), { repeat: "err_repeat" });
+});
+
+test("rowView and headerView: words and numbers for any layout", () => {
+  const s = status(), d = H.makeDraft(s);
+  const r = H.rowView(B, 1, d, s);
+  assert.deepStrictEqual([r.position, r.count, r.last4, r.name], [2, 3, "…0022", "Backup"]);
+  assert.deepStrictEqual(r.badge, { key: "state_cooldown", values: { time: hm(1800001800) }, tone: "warning" });
+  assert.strictEqual(r.total.tone, "full");
+  assert.strictEqual(r.total.percent, 100);
+  assert.strictEqual(r.roaming.limit, null);
+  assert.strictEqual(r.signal, null);
+  const a = H.rowView(A, 0, d, s);
+  assert.deepStrictEqual(a.signal, { key: "signal", word: "good", rat: "LTE", time: hm(1799999960), rsrp: -97, icon: -60 });
+  assert.deepStrictEqual(a.reset, { key: "resets_on", values: { date: "6 Feb" }, repeat: "monthly" });
+  d.edits[A] = { total_gb: "100" };
+  assert.strictEqual(H.rowView(A, 0, d, s).total.limit, 100e9);
+  assert.strictEqual(H.rowView(A, 0, d, s).changed, true);
+  assert.deepStrictEqual(H.headerView(s, d).now, { key: "now_using_roaming", values: { name: "Travel EU" } });
+  assert.deepStrictEqual(H.headerView(status({ switch: { from: A, to: B, started_at: 1 } }), d).now,
+    { key: "now_switching", values: { to: "Backup" } });
+  assert.strictEqual(H.dateText("2028-03-01", "2027-01-15"), "1 Mar 2028");
+});
+
+test("every translation key the page uses exists, and every key in the file is used", () => {
+  const used = new Set();
+  for (const m of SOURCE.matchAll(/\bt\("([a-z_0-9]+)"[,)]/g)) used.add(m[1]);
+  for (const m of SOURCE.matchAll(/\btr\("([a-z_0-9]+)"[,)]/g)) used.add(m[1]);
+  for (const m of SOURCE.matchAll(/key: "([a-z_0-9]+)"(?=\s*[,}])/g)) used.add(m[1]);
+  for (const m of SOURCE.matchAll(/"(err_[a-z_]+)"/g)) used.add(m[1]);
+  for (const k of ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"]) used.add("alert_" + k);
+  for (const r of ["monthly", "30d", "none"]) { used.add("repeat_" + r); used.add("repeat_" + r + "_short"); }
+  for (const w of ["very_weak", "weak", "fair", "good", "excellent"]) used.add("signal_" + w);
+  for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "alert_stopped", "alert_busy",
+    "now_using_home", "now_using_roaming", "saved", "usage_saved"]) used.add(k);
+  for (const k of used) lookup("esim_autoswitch." + k, {});
+  const unused = Object.keys(EN.esim_autoswitch).filter((k) => !used.has(k));
+  assert.deepStrictEqual(unused, []);
 });

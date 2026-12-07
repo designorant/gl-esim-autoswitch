@@ -2,177 +2,407 @@
 // Contract (the panel's loader, app.js loadViewBeforeEnter): it fetches /views/gl-sdk4-ui-<view>.common.js and
 // eval()s it; the completion value of the file is the Vue 2 component. Stock bundles end the same way, with
 // `module.exports=<component>`. The runtime has no template compiler, so the page uses render functions.
-// Globals it relies on, all registered by app.js: $rpcRequest, $message, $t, gl-title, gl-card, gl-button,
-// gl-switch, gl-tips, el-dialog, el-input, el-select, el-option.
-// Pure helpers live in H and are exported as component.helpers for tests/ui (node --test).
+// Stock components used (registered by app.js): gl-title, gl-card, gl-button, gl-switch, gl-tips,
+// gl-wireless-signal, gl-number-input, gl-ellipsis-tooltip, GlDraggableSort, el-dialog, el-form, el-form-item,
+// el-input, el-select, el-option, el-tooltip. Values reach the panel's el-select wrapper only through attrs.
+// Layout: logic lives in the pure helpers H (exported as component.helpers for tests/ui, node --test). H.rowView
+// and H.headerView build view models; render.profileRow and render.header draw them. Swap those two to change
+// the arrangement without touching logic.
 module.exports = (function () {
   "use strict";
 
   var NS = "esim_autoswitch.";
-  var NAME_RE = /^[A-Za-z0-9 ._-]+$/;
   var POLL_MS = 10000;
-  var COLORS = { total: "#5272f7", roaming: "#00c8b5", near: "#f5a623", full: "#e04c7e" };
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat", "home_mcc", "enabled"];
+  var GB_FIELDS = { total_gb: true, roaming_gb: true };
+  var REPEATS = ["monthly", "30d", "none"];
 
   var H = {};
 
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function copy(o) { return JSON.parse(JSON.stringify(o)); }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function trim(s) { return String(s == null ? "" : s).trim(); }
+
   H.last4 = function (iccid) { return "…" + String(iccid || "").slice(-4); };
 
-  H.gb = function (bytes) {
+  // Exact GB with 3 decimals (the contract's display rule for byte counts).
+  H.gb3 = function (bytes) {
+    var n = Number(bytes) / 1e9;
+    return (isFinite(n) && n > 0 ? n : 0).toFixed(3);
+  };
+
+  // A short GB figure for bars: one decimal, none from 100 GB.
+  H.gbShort = function (bytes) {
     var n = Number(bytes) / 1e9;
     if (!isFinite(n) || n < 0) n = 0;
     return n >= 100 ? n.toFixed(0) : n.toFixed(1);
   };
 
-  // ok, near (within 10 points of the switch point) or full (at the switch point: limit less the margin).
-  H.level = function (used, limit, marginPct) {
-    if (limit == null) return "ok";
-    var point = limit * (1 - (Number(marginPct) || 0) / 100);
-    if (used >= point) return "full";
-    if (used >= point - limit * 0.1) return "near";
-    return "ok";
+  // A limit as an input shows it: GB, at most 3 decimals, "" for no limit.
+  H.limitInput = function (bytes) {
+    return bytes == null ? "" : String(Math.round(Number(bytes) / 1e6) / 1000);
   };
 
-  H.percent = function (used, limit) {
-    if (limit == null) return 0;
-    if (!(limit > 0)) return used > 0 ? 100 : 0;
-    return Math.max(0, Math.min(100, (used / limit) * 100));
+  // A status the page may edit from: a real reply whose config was read.
+  H.usable = function (s) {
+    return !!s && s.ok !== false && Array.isArray(s.profiles) && s.config_unreadable !== true &&
+      typeof s.enabled === "boolean";
   };
 
-  // A name the backend accepts: the characters it allows, at most 32.
-  H.safeName = function (s) {
-    var out = String(s || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim().slice(0, 32);
-    return out || "Profile";
+  H.order = function (s) { return s.profiles.map(function (p) { return p.iccid; }); };
+
+  // The draft: what the owner changed this session, never a copy of stored values.
+  // edits[iccid] holds only the fields changed; added[iccid] marks a card profile added to the list.
+  H.makeDraft = function (s) {
+    if (!H.usable(s)) return null;
+    return { baseEnabled: s.enabled, enabled: s.enabled, baseOrder: H.order(s), order: H.order(s), edits: {},
+      added: {} };
   };
 
-  function gbField(bytes) { return bytes == null ? "" : String(Math.round(bytes / 1e6) / 1000); }
+  function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
 
-  // The editable copy of the settings, from a get_status reply. Empty fields are "".
-  H.draftFrom = function (status) {
+  H.isDirty = function (d) {
+    if (!d) return false;
+    if (d.enabled !== d.baseEnabled || !sameList(d.order, d.baseOrder)) return true;
+    if (Object.keys(d.edits).some(function (k) { return Object.keys(d.edits[k]).length > 0; })) return true;
+    return Object.keys(d.added).some(function (k) { return !d.added[k].saved; });
+  };
+
+  // A new status under an existing draft. A clean draft follows the router; a dirty one keeps its edits, drops
+  // rows the router no longer has and appends rows it gained (set_config needs every configured ICCID).
+  H.rebase = function (d, s) {
+    if (!H.usable(s)) return d;
+    if (!d || !H.isDirty(d)) return H.makeDraft(s);
+    var out = copy(d), configured = {};
+    s.profiles.forEach(function (p) { configured[p.iccid] = true; });
+    Object.keys(out.added).forEach(function (k) { if (configured[k] || out.added[k].saved) delete out.added[k]; });
+    out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
+    H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0) out.order.push(k); });
+    Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) delete out.edits[k]; });
+    out.baseEnabled = s.enabled;
+    out.baseOrder = H.order(s);
+    return out;
+  };
+
+  // What the Edit form shows for a row before any edit: the stored values, rounded for display.
+  H.baseForm = function (p) {
+    p = p || {};
+    return { total_gb: H.limitInput(p.total_limit_bytes), roaming_gb: H.limitInput(p.roaming_limit_bytes),
+      next_reset: p.config_next_reset || "", repeat: p.repeat || "none", home_mcc: p.home_mcc || "",
+      enabled: p.enabled !== false };
+  };
+
+  H.formFor = function (p, edits) { return Object.assign(H.baseForm(p), edits || {}); };
+
+  function norm(k, v) { return k === "enabled" ? v === true : trim(v); }
+  function same(k, a, b) {
+    if (GB_FIELDS[k] && a !== "" && b !== "" && isFinite(Number(a)) && isFinite(Number(b))) return Number(a) === Number(b);
+    return a === b;
+  }
+
+  // The edits of one row after a form is applied: a field counts as changed only if it differs from the
+  // stored value; a field put back to the stored value is no longer an edit.
+  H.applyForm = function (base, edits, form) {
+    var out = Object.assign({}, edits || {});
+    FIELDS.forEach(function (k) {
+      if (!own(form, k)) return;
+      var v = norm(k, form[k]);
+      if (same(k, v, norm(k, base[k]))) delete out[k]; else out[k] = v;
+    });
+    return out;
+  };
+
+  function isGb(s) { return /^\d{1,7}(\.\d{1,3})?$/.test(trim(s)) && Number(s) <= 1e6; }
+  function realDate(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return false;
+    var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+
+  // Errors of the Edit form, as { field: translation key }.
+  H.checkEdit = function (f) {
+    var e = {};
+    if (trim(f.total_gb) !== "" && !isGb(f.total_gb)) e.total_gb = "err_gb";
+    if (trim(f.roaming_gb) !== "" && !isGb(f.roaming_gb)) e.roaming_gb = "err_gb";
+    else if (isGb(f.total_gb) && isGb(f.roaming_gb) && Number(f.roaming_gb) > Number(f.total_gb)) e.roaming_gb = "err_roaming";
+    if (trim(f.next_reset) !== "" && !realDate(trim(f.next_reset))) e.next_reset = "err_date";
+    if (REPEATS.indexOf(f.repeat) < 0) e.repeat = "err_repeat";
+    if (trim(f.home_mcc) !== "" && !/^\d{3}$/.test(trim(f.home_mcc))) e.home_mcc = "err_mcc";
+    return e;
+  };
+
+  function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
+
+  // set_config's params: the order, `enabled`, and per row its ICCID plus only the fields changed here.
+  H.toParams = function (d) {
     return {
-      enabled: status.enabled === true,
-      profiles: (status.profiles || []).map(function (p) {
-        return {
-          iccid: p.iccid, name: p.name === p.iccid ? "Profile " + p.iccid.slice(-4) : H.safeName(p.name),
-          enabled: p.enabled !== false, total_gb: gbField(p.total_limit_bytes),
-          roaming_gb: gbField(p.roaming_limit_bytes), next_reset: p.config_next_reset || "",
-          repeat: p.repeat || "none", home_mcc: p.home_mcc || ""
-        };
+      enabled: d.enabled === true,
+      profiles: d.order.map(function (iccid) {
+        var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
+        if (a && !a.saved) {
+          row.enabled = true;
+          if (a.name) row.name = a.name;
+        }
+        Object.keys(e).forEach(function (k) { row[k] = param(k, e[k]); });
+        return row;
       })
     };
   };
 
-  // set_config's params: empty fields left out (the router's RPC layer refuses null), numbers as numbers.
-  H.toParams = function (draft) {
-    return {
-      enabled: draft.enabled === true,
-      profiles: draft.profiles.map(function (d) {
-        var p = { iccid: d.iccid, name: d.name, enabled: d.enabled === true, repeat: d.repeat || "none" };
-        if (String(d.total_gb).trim() !== "") p.total_gb = Number(d.total_gb);
-        if (String(d.roaming_gb).trim() !== "") p.roaming_gb = Number(d.roaming_gb);
-        if (d.next_reset) p.next_reset = d.next_reset;
-        if (d.home_mcc) p.home_mcc = d.home_mcc;
-        return p;
-      })
-    };
+  // After a successful save: exactly the payload sent becomes the saved base; later edits stay.
+  H.afterSave = function (d, params) {
+    var out = copy(d);
+    out.baseEnabled = params.enabled;
+    out.baseOrder = params.profiles.map(function (r) { return r.iccid; });
+    params.profiles.forEach(function (r) {
+      var e = out.edits[r.iccid];
+      if (e) {
+        Object.keys(e).forEach(function (k) { if (own(r, k) && param(k, e[k]) === r[k]) delete e[k]; });
+        if (!Object.keys(e).length) delete out.edits[r.iccid];
+      }
+      if (out.added[r.iccid]) out.added[r.iccid].saved = true;
+    });
+    return out;
   };
 
-  H.same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
-
-  // Profiles whose reset date changed to today or earlier: saving resets their counter at once.
-  H.resetsNow = function (draft, status) {
-    var old = {};
-    (status.profiles || []).forEach(function (p) { old[p.iccid] = p.config_next_reset || ""; });
-    return draft.profiles.filter(function (d) {
-      return d.next_reset && d.next_reset !== old[d.iccid] && d.next_reset <= status.today;
+  // Rows whose edited reset date is today or earlier: saving resets their counter at once.
+  H.resetsNow = function (d, s) {
+    return d.order.filter(function (k) {
+      var e = d.edits[k];
+      return e && e.next_reset && e.next_reset <= s.today;
     });
   };
 
-  function isGb(s) { return /^\d+(\.\d{1,3})?$/.test(String(s).trim()) && Number(s) <= 1e6; }
+  // A name set_config accepts, from the card's name; "" when nothing usable is left.
+  H.safeName = function (s) { return String(s || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim().slice(0, 32); };
 
-  // Errors (translation keys) for the edit form.
-  H.checkEdit = function (f) {
-    var e = [];
-    if (!NAME_RE.test(f.name) || !f.name.trim() || f.name.length > 32) e.push("err_name");
-    if (String(f.total_gb).trim() !== "" && !isGb(f.total_gb)) e.push("err_gb");
-    if (String(f.roaming_gb).trim() !== "" && !isGb(f.roaming_gb)) e.push("err_gb");
-    if (isGb(f.total_gb) && isGb(f.roaming_gb) && Number(f.roaming_gb) > Number(f.total_gb)) e.push("err_roaming");
-    if (f.next_reset && !/^\d{4}-\d{2}-\d{2}$/.test(f.next_reset)) e.push("err_date");
-    if (f.home_mcc && !/^\d{3}$/.test(f.home_mcc)) e.push("err_mcc");
+  // Usage correction: only the fields typed; errors as { field: key }.
+  H.checkUsage = function (f, p) {
+    var e = {}, t = trim(f.total_gb), r = trim(f.roaming_gb);
+    if (t === "" && r === "") e.total_gb = "err_usage_empty";
+    if (t !== "" && !isGb(t)) e.total_gb = "err_gb";
+    if (r !== "" && !isGb(r)) e.roaming_gb = "err_gb";
+    if (!e.total_gb && !e.roaming_gb && r !== "") {
+      var cap = t !== "" ? Number(t) * 1e9 : Number((p || {}).total_bytes) || 0;
+      if (Number(r) * 1e9 > cap) e.roaming_gb = "err_roaming_used";
+    }
     return e;
   };
 
-  H.checkUsage = function (f) {
-    var e = [];
-    if (!isGb(f.total_gb)) e.push("err_gb");
-    if (String(f.roaming_gb).trim() !== "" && !isGb(f.roaming_gb)) e.push("err_gb");
-    if (isGb(f.total_gb) && isGb(f.roaming_gb) && Number(f.roaming_gb) > Number(f.total_gb)) e.push("err_roaming");
-    return e;
+  H.usageParams = function (f, iccid) {
+    var out = { iccid: iccid };
+    if (trim(f.total_gb) !== "") out.total_gb = Number(f.total_gb);
+    if (trim(f.roaming_gb) !== "") out.roaming_gb = Number(f.roaming_gb);
+    return out;
   };
 
+  // "6 Jan", or "6 Jan 2028" outside the router's current year.
+  H.dateText = function (ymd, today) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
+    if (!m) return "";
+    var out = Number(m[3]) + " " + MONTHS[Number(m[2]) - 1];
+    return String(today || "").slice(0, 4) === m[1] ? out : out + " " + m[1];
+  };
+
+  H.clock = function (epoch) {
+    var d = new Date(epoch * 1000);
+    return isNaN(d.getTime()) ? "" : pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  };
+
+  // "7 Dec, 04:08" in the browser's time zone.
   H.time = function (epoch) {
     var d = new Date(epoch * 1000);
     if (isNaN(d.getTime())) return "";
-    return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return d.getDate() + " " + MONTHS[d.getMonth()] + ", " + H.clock(epoch);
   };
 
-  // One event in plain words: [translation key, values]. names: iccid -> name.
-  H.eventText = function (e, names) {
-    function n(iccid) { return names[iccid] || H.last4(iccid); }
-    var k = e.kind;
-    var why = e.reason === "outage" ? (e.cause || "outage") : e.reason;
-    if (k === "switch_start") return ["ev_switch_start", { from: n(e.from), to: n(e.to), why: why }];
-    if (k === "switch_done") return ["ev_switch_done", { from: n(e.from), to: n(e.to), s: e.seconds }];
-    if (k === "switch_failed") return ["ev_switch_failed", { from: n(e.from), to: n(e.to), why: e.reason }];
-    if (k === "switch_abandoned") return ["ev_switch_abandoned", { from: n(e.from), to: n(e.to) }];
-    if (k === "adopted") return ["ev_adopted", { from: n(e.from), to: n(e.to) }];
-    if (k === "reset") return ["ev_reset", { name: n(e.iccid), date: e.next_reset || "-" }];
-    if (k === "adjust" && e.error) return ["ev_adjust_bad", {}];
-    if (k === "adjust") return ["ev_adjust", { name: n(e.iccid), total: H.gb(e.total), roaming: H.gb(e.roaming) }];
-    if (k === "alert") return ["ev_alert", { alert: e.alert }];
-    if (k === "outage") return ["ev_outage", { name: n(e.iccid), why: e.cause || "-" }];
-    if (k === "error") return ["ev_error", { what: e.what || "-", message: e.message || "" }];
-    if (k === "config") return ["ev_config", { error: e.error || "" }];
-    if (k === "state" && e.what === "fresh") return ["ev_fresh", {}];
-    return ["ev_other", { kind: String(k) }];
+  // A recent moment as "04:18", an older one as "6 Dec".
+  H.when = function (epoch, now) {
+    var d = new Date(epoch * 1000);
+    if (isNaN(d.getTime())) return "";
+    if (now != null && now - epoch < 86400 && now >= epoch) return H.clock(epoch);
+    return d.getDate() + " " + MONTHS[d.getMonth()];
   };
 
-  H.alertKeys = function (status) {
-    var a = status.alerts || {};
-    return ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].filter(function (k) { return a[k] === true; });
+  var SIGNAL_WORDS = ["very_weak", "weak", "fair", "good", "excellent"];
+  // gl-wireless-signal bands (app.js): > -50 full, > -75 strong, > -99 medium, else weak. One value per level.
+  var SIGNAL_ICON = [null, -110, -80, -60, -40];
+
+  // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin).
+  H.bar = function (used, limit, marginPct) {
+    used = Number(used) || 0;
+    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal" };
+    if (b.limit == null) return b;
+    b.percent = b.limit > 0 ? Math.max(0, Math.min(100, used / b.limit * 100)) : 100;
+    if (used >= b.limit * (1 - (Number(marginPct) || 0) / 100)) b.tone = "full";
+    return b;
   };
 
+  // A state badge: translation key, values, tone (success, warning, error, plain).
+  H.badge = function (p, isNew) {
+    if (isNew) return { key: "state_new", tone: "info" };
+    var st = p.state;
+    if (st === "active") return { key: "state_active", tone: "success" };
+    if (st === "cooldown") return { key: p.cooldown_until ? "state_cooldown" : "state_cooldown_plain",
+      values: { time: H.clock(p.cooldown_until) }, tone: "warning" };
+    if (st === "exhausted") return { key: "state_exhausted", tone: "error" };
+    if (st === "roaming_capped") return { key: "state_roaming_capped", tone: "warning" };
+    if (st === "disabled") return { key: "state_disabled", tone: "plain" };
+    if (st === "not_on_card") return { key: "state_not_on_card", tone: "error" };
+    return { key: "state_ready", tone: "plain" };
+  };
+
+  // The view model of one profile row: everything a row layout draws, already in words and numbers.
+  H.rowView = function (iccid, i, d, s) {
+    var p = s.profiles.filter(function (x) { return x.iccid === iccid; })[0];
+    var a = d.added[iccid], e = d.edits[iccid] || {};
+    var isNew = !p;
+    if (!p) {
+      var u = (s.unconfigured || []).filter(function (x) { return x.iccid === iccid; })[0] || {};
+      p = { iccid: iccid, name: (a && a.cardName) || u.name || "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
+    }
+    var f = H.formFor(isNew ? null : p, e);
+    var limit = function (v) { return v === "" ? null : Number(v) * 1e9; };
+    var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
+    var sig = p.signal || null;
+    return {
+      iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
+      name: p.name || H.last4(iccid), isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
+      enabled: f.enabled, badge: H.badge(p, isNew),
+      total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
+      roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
+      reset: resetDate ? { key: "resets_on", values: { date: H.dateText(resetDate, s.today) }, repeat: f.repeat }
+        : { key: "no_reset" },
+      signal: sig ? { key: "signal", word: SIGNAL_WORDS[p.signal_level || 0], rat: sig.rat || "",
+        time: H.when(sig.at, s.now), rsrp: sig.rsrp, icon: SIGNAL_ICON[p.signal_level || 0] } : null,
+      canSetUsage: !isNew && s.adjust_pending !== true
+    };
+  };
+
+  // The header's view model: what runs now, in one line.
+  H.headerView = function (s, d) {
+    var names = {};
+    s.profiles.forEach(function (p) { names[p.iccid] = p.name; });
+    (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = u.name; });
+    var nameOf = function (k) { return names[k] || H.last4(k); };
+    var now;
+    if (s.switch && s.switch.to) now = { key: "now_switching", values: { to: nameOf(s.switch.to) } };
+    else if (s.active_iccid && names[s.active_iccid] && s.profiles.some(function (p) { return p.iccid === s.active_iccid; }))
+      now = { key: s.roaming ? "now_using_roaming" : "now_using_home", values: { name: nameOf(s.active_iccid) } };
+    else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
+    else now = { key: "now_none" };
+    return { enabled: d.enabled, now: now, running: s.service_running !== false, dirty: H.isDirty(d) };
+  };
+
+  // Warnings above the profiles, in the order they matter.
+  H.alertList = function (s) {
+    var out = [], a = s.alerts || {};
+    if (s.service_running === false) out.push({ state: "warning", key: s.switch ? "alert_busy" : "alert_stopped" });
+    ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
+      if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
+    });
+    (s.config_errors || []).forEach(function (e) { out.push({ state: "error", key: "config_error", values: { error: e } }); });
+    if (s.card_known === false) out.push({ state: "info", key: "card_unknown" });
+    if (s.adjust_pending) out.push({ state: "info", key: "adjust_pending" });
+    return out;
+  };
+
+  // Card profiles not in the list yet (and not added in this draft).
+  H.unmanaged = function (s, d) {
+    return (s.unconfigured || []).filter(function (u) { return d.order.indexOf(u.iccid) < 0; });
+  };
+
+  // ---- styles: theme variables only, so the panel's light and dark themes both apply ----
+  var W = "#esim-autoswitch-wrapper ";
   var CSS = [
-    "#esim-autoswitch-wrapper{padding:20px 0}",
-    "#esim-autoswitch-wrapper .esa-card{margin-bottom:20px}",
-    "#esim-autoswitch-wrapper .esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:20px;justify-content:space-between}",
-    "#esim-autoswitch-wrapper .esa-head-main{display:flex;align-items:center;gap:12px}",
-    "#esim-autoswitch-wrapper .esa-sub{color:var(--text-weak);font-size:13px}",
-    "#esim-autoswitch-wrapper .esa-strong{color:var(--text-regular);font-size:15px;font-weight:700}",
-    "#esim-autoswitch-wrapper .esa-tips>*{margin-bottom:10px}",
-    "#esim-autoswitch-wrapper .esa-row{display:grid;grid-template-columns:36px minmax(150px,1.2fr) minmax(220px,2fr) minmax(130px,1fr) auto;gap:16px;align-items:center;padding:16px 4px;border-bottom:1px solid var(--divider)}",
-    "#esim-autoswitch-wrapper .esa-row:last-child{border-bottom:0}",
-    "#esim-autoswitch-wrapper .esa-pos{width:30px;height:30px;border-radius:50%;background:var(--divider);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-regular)}",
-    "#esim-autoswitch-wrapper .esa-name{font-weight:700;color:var(--text-regular);font-size:15px;word-break:break-word}",
-    "#esim-autoswitch-wrapper .esa-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}",
-    "#esim-autoswitch-wrapper .esa-badge{font-size:12px;padding:1px 8px;border-radius:10px;background:var(--divider);color:var(--text-regular)}",
-    "#esim-autoswitch-wrapper .esa-badge.is-active{background:rgba(0,200,181,.15);color:#00a896}",
-    "#esim-autoswitch-wrapper .esa-badge.is-warn{background:rgba(245,166,35,.15);color:#b7770f}",
-    "#esim-autoswitch-wrapper .esa-badge.is-bad{background:rgba(224,76,126,.12);color:#e04c7e}",
-    "#esim-autoswitch-wrapper .esa-bar-label{display:flex;justify-content:space-between;font-size:13px;color:var(--text-weak);margin-top:6px}",
-    "#esim-autoswitch-wrapper .esa-bar{height:8px;border-radius:4px;background:var(--divider);overflow:hidden;margin-top:4px}",
-    "#esim-autoswitch-wrapper .esa-bar>span{display:block;height:100%;border-radius:4px}",
-    "#esim-autoswitch-wrapper .esa-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}",
-    "#esim-autoswitch-wrapper .esa-actions .gl-btn{min-width:64px;height:32px}",
-    "#esim-autoswitch-wrapper .esa-log li{display:flex;gap:16px;padding:10px 4px;border-bottom:1px solid var(--divider);font-size:14px;color:var(--text-regular)}",
-    "#esim-autoswitch-wrapper .esa-log li>span:first-child{flex:0 0 120px;color:var(--text-weak)}",
-    "#esim-autoswitch-wrapper .esa-empty{padding:16px 4px;color:var(--text-weak);font-size:14px}",
-    "#esim-autoswitch-wrapper .esa-unmanaged li{display:flex;justify-content:space-between;align-items:center;padding:10px 4px;border-bottom:1px solid var(--divider)}",
-    ".esa-dialog .esa-field{display:block;margin-bottom:14px}",
-    ".esa-dialog .esa-field>span{display:block;font-size:13px;margin-bottom:6px}",
-    ".esa-dialog .esa-errors{color:#e04c7e;font-size:13px;margin-top:6px}",
-    ".esa-dialog .esa-note{font-size:13px;margin-bottom:14px}",
-    ".esa-dialog .esa-footer{display:flex;gap:10px;justify-content:flex-end}",
-    "@media (max-width:900px){#esim-autoswitch-wrapper .esa-row{grid-template-columns:36px 1fr}}"
+    W + "{padding-bottom:20px}",
+    W + ".esa-block{margin-bottom:20px}",
+    W + ".esa-tips>*{margin-bottom:10px}",
+    W + ".esa-muted{color:var(--text-weak);font-size:14px;line-height:1.5}",
+    W + ".esa-empty{padding:24px;color:var(--text-weak);font-size:14px;text-align:center}",
+    W + ".esa-head{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:24px 30px}",
+    W + ".esa-head-switch{display:flex;align-items:center;gap:16px;flex:1 1 260px}",
+    W + ".esa-head-now{flex:1 1 220px}",
+    W + ".esa-label{color:var(--text-weak);font-size:14px;margin-bottom:4px}",
+    W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
+    W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
+    W + ".esa-save .gl-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-unsaved{color:var(--warning);font-size:14px;font-weight:700}",
+    W + ".esa-list>.esa-row{border-bottom:1px solid var(--divider)}",
+    W + ".esa-list>.esa-row:last-child{border-bottom:0}",
+    W + ".esa-row{display:grid;grid-template-columns:88px minmax(160px,1.1fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
+      "gap:12px 24px;align-items:center;padding:18px 24px;background:var(--background-card)}",
+    W + ".esa-row.is-changed{box-shadow:inset 3px 0 0 var(--warning)}",
+    W + ".esa-order{display:flex;align-items:center;gap:4px}",
+    W + ".esa-order .gl-btn{margin:0;padding:0;width:40px;height:40px;border-radius:50%}",
+    W + ".esa-order .iconfont{font-size:14px}",
+    W + ".esa-order .is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
+    W + ".esa-handle{cursor:move;color:var(--icon);padding:10px 4px;font-size:16px}",
+    W + ".esa-handle:hover{color:var(--icon-hover)}",
+    W + ".esa-id{min-width:0;display:flex;gap:12px;align-items:flex-start}",
+    W + ".esa-pos{flex:0 0 28px;height:28px;border-radius:50%;background:var(--background-badge);color:var(--text-badge);" +
+      "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}",
+    W + ".esa-id-text{min-width:0;flex:1}",
+    W + ".esa-name{display:block;font-weight:700;color:var(--text-regular);font-size:16px;overflow:hidden;" +
+      "text-overflow:ellipsis;white-space:nowrap}",
+    W + ".esa-sub{color:var(--text-weak);font-size:13px;margin-top:2px}",
+    W + ".esa-badge{display:inline-block;margin-top:6px;font-size:12px;padding:3px 8px;border-radius:5px;" +
+      "background:var(--background-badge);color:var(--text-badge);font-weight:700}",
+    W + ".esa-badge.is-success{background:var(--success-background);color:var(--success)}",
+    W + ".esa-badge.is-warning{background:var(--warning-background);color:var(--warning)}",
+    W + ".esa-badge.is-error{background:var(--error-background);color:var(--error)}",
+    W + ".esa-badge.is-info{background:var(--primary-background);color:var(--primary)}",
+    W + ".esa-bar+.esa-bar{margin-top:12px}",
+    W + ".esa-bar-label{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--text-weak)}",
+    W + ".esa-bar-label b{color:var(--text-regular);font-weight:400;white-space:nowrap}",
+    W + ".esa-track{height:10px;border-radius:5px;background:var(--background-badge);overflow:hidden;margin-top:6px}",
+    W + ".esa-track>span{display:block;height:100%;border-radius:5px;background:var(--primary)}",
+    W + ".esa-bar.is-roaming .esa-track>span{background:var(--warning)}",
+    W + ".esa-bar.is-full .esa-track>span{background:var(--error)}",
+    W + ".esa-when{font-size:14px;color:var(--text-regular);line-height:1.5}",
+    W + ".esa-signal{display:flex;align-items:center;gap:8px;color:var(--text-weak);font-size:13px;margin-top:6px}",
+    W + ".esa-signal .wireless-signal-wrapper{flex:0 0 auto}",
+    W + ".esa-actions{display:flex;align-items:center;gap:10px;justify-content:flex-end;flex-wrap:wrap}",
+    W + ".esa-actions .gl-btn{margin:0;min-width:96px;height:40px}",
+    W + ".esa-actions .gl-switch{margin-right:6px}",
+    W + ".esa-plain-list>li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 24px;" +
+      "border-bottom:1px solid var(--divider);color:var(--text-regular);font-size:14px}",
+    W + ".esa-plain-list>li:last-child{border-bottom:0}",
+    W + ".esa-plain-list .gl-btn{margin:0;min-width:96px;height:40px}",
+    W + ".esa-log>li{display:grid;grid-template-columns:120px 1fr;gap:16px;padding:12px 24px;border-bottom:1px solid var(--divider);" +
+      "font-size:14px;line-height:1.5;color:var(--text-regular)}",
+    W + ".esa-log>li:last-child{border-bottom:0}",
+    W + ".esa-log time{color:var(--text-weak)}",
+    W + ".esa-error-card{padding:24px}",
+    W + ".esa-error-card .gl-btn{margin:16px 0 0}",
+    W + ".esa-dialog-wrap.dialog-fade-leave-active{pointer-events:none}",
+    W + ".esa-form>li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 10px}",
+    W + ".esa-form>li>label{color:var(--text-weak);flex:1;font-size:14px}",
+    W + ".esa-form>li>div{width:55%;max-width:240px;min-width:150px}",
+    W + ".esa-form .el-form-item{margin-bottom:0}",
+    W + ".esa-form .el-input__inner{height:40px;line-height:40px}",
+    W + ".esa-note{color:var(--text-weak);font-size:13px;line-height:1.5;padding:6px 10px}",
+    W + ".esa-note+.gl-tips,.esa-dialog-tips{margin:10px}",
+    W + ".esa-btns{display:flex;justify-content:center;gap:12px;width:100%}",
+    W + ".esa-btns .gl-btn{margin:0;min-width:124px;height:40px}",
+    "@media screen and (max-width:768px){" +
+      W + ".esa-head{padding:20px}" +
+      W + ".esa-save{width:100%;justify-content:flex-start}" +
+      W + ".esa-row{grid-template-columns:1fr auto;padding:16px}" +
+      W + ".esa-row .esa-id{grid-column:1/2;grid-row:1}" +
+      W + ".esa-row .esa-order{grid-column:2/3;grid-row:1}" +
+      W + ".esa-row .esa-bars,.esa-row .esa-when-box,.esa-row .esa-actions{grid-column:1/3}" +
+      W + ".esa-row .esa-actions{justify-content:flex-start}" +
+      W + ".esa-log>li{grid-template-columns:1fr;gap:2px;padding:12px 16px}" +
+      W + ".esa-plain-list>li{padding:12px 16px}" + "}",
+    "@media screen and (max-width:480px){" +
+      W + ".esa-form>li{flex-direction:column;align-items:stretch;gap:6px}" +
+      W + ".esa-form>li>div{width:100%;max-width:none}" +
+      W + ".esa-actions .gl-btn{flex:1 1 40%}" +
+      W + ".esa-btns .gl-btn{min-width:0;flex:1}" + "}"
   ].join("");
 
   function injectStyle() {
@@ -183,210 +413,290 @@ module.exports = (function () {
     document.head.appendChild(el);
   }
 
+  // ---- render: stock components first; hand-made parts are named ----
   var render = {};
 
-  // A keyboard-reachable gl-switch (the stock one is a clickable div).
-  render.toggle = function (h, vm, value, label, onChange) {
-    function flip() { onChange(!value); }
+  // gl-switch is a div with role=switch; it gets a tab stop and Enter/Space here.
+  render.toggle = function (h, value, label, onChange, opts) {
+    opts = opts || {};
     return h("gl-switch", {
-      attrs: { value: value, tabindex: 0, "aria-label": label },
+      attrs: { value: value, disabled: !!opts.disabled, size: opts.size || "medium", tabindex: opts.disabled ? -1 : 0,
+        "aria-label": label },
       on: { change: function (v) { onChange(v); } },
       nativeOn: { keydown: function (ev) {
-        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); flip(); }
+        if (opts.disabled || (ev.key !== "Enter" && ev.key !== " ")) return;
+        ev.preventDefault();
+        onChange(!value);
       } }
     });
   };
 
-  render.header = function (h, vm) {
-    var s = vm.status, d = vm.draft, t = vm.tr;
-    var active = (s.profiles || []).filter(function (p) { return p.active; })[0];
-    var line = active ? t("using", { name: active.name }) + " · " + (s.roaming ? t("roaming") : t("home"))
-      : (s.active_iccid ? t("using_unmanaged", { id: H.last4(s.active_iccid) }) : t("no_active"));
-    if (s.switch) line = t("switching", { to: vm.nameOf(s.switch.to) });
-    if (s.service_running === false) line = t("service_stopped");
-    return h("gl-card", { staticClass: "esa-card" }, [h("div", { staticClass: "esa-head" }, [
-      h("div", { staticClass: "esa-head-main" }, [
-        render.toggle(h, vm, d.enabled, t("auto_switching"), function (v) { d.enabled = v; }),
+  render.button = function (h, text, onClick, attrs, extra) {
+    return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
+  };
+
+  render.header = function (h, vm, hv) {
+    var t = vm.tr, locked = vm.saving;
+    return h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-head" }, [
+      h("div", { staticClass: "esa-head-switch" }, [
+        render.toggle(h, hv.enabled, t("auto_switching"), function (v) { vm.draft.enabled = v; }, { disabled: locked }),
         h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
-          h("div", { staticClass: "esa-sub" }, d.enabled ? t("auto_on") : t("auto_off"))])
+          h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
       ]),
-      h("div", [h("div", { staticClass: "esa-sub" }, t("now")), h("div", { staticClass: "esa-strong" }, line)]),
-      h("div", { staticClass: "esa-actions" }, [
-        vm.dirty ? h("span", { staticClass: "esa-sub", attrs: { role: "status" } }, t("unsaved")) : null,
-        vm.dirty ? h("gl-button", { on: { click: vm.discard } }, t("discard")) : null,
-        h("gl-button", { attrs: { type: "primary", disabled: !vm.dirty || vm.saving, loading: vm.saving },
-          on: { click: vm.save } }, t("save"))
-      ])
+      h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
+        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))]),
+      render.saveBar(h, vm, hv)
     ])]);
   };
 
-  render.alerts = function (h, vm) {
-    var s = vm.status, t = vm.tr;
-    var items = H.alertKeys(s).map(function (k) {
-      return h("gl-tips", { attrs: { state: "warning", tips: t("alert_" + k) } });
-    });
-    (s.config_errors || []).forEach(function (e) {
-      items.push(h("gl-tips", { attrs: { state: "error", tips: t("config_error", { error: e }) } }));
-    });
-    if (s.card_read === false) items.push(h("gl-tips", { attrs: { state: "info", tips: t("card_unknown") } }));
-    return items.length ? h("div", { staticClass: "esa-tips", attrs: { role: "alert" } }, items) : null;
-  };
-
-  render.bar = function (h, vm, label, used, limit, kind) {
-    var lvl = H.level(used, limit, vm.status.margin_pct);
-    var color = lvl === "full" ? COLORS.full : lvl === "near" ? COLORS.near : COLORS[kind];
-    var text = H.gb(used) + " / " + (limit == null ? vm.tr("no_limit") : H.gb(limit) + " GB");
-    return h("div", [
-      h("div", { staticClass: "esa-bar-label" }, [h("span", label), h("span", text)]),
-      h("div", { staticClass: "esa-bar", attrs: { role: "img", "aria-label": label + ": " + text } },
-        [h("span", { style: { width: H.percent(used, limit) + "%", background: color } })])
+  render.saveBar = function (h, vm, hv) {
+    var t = vm.tr;
+    return h("div", { staticClass: "esa-save" }, [
+      hv.dirty ? h("span", { staticClass: "esa-unsaved", attrs: { role: "status" } }, t("unsaved")) : null,
+      hv.dirty ? render.button(h, t("discard"), vm.discard, { disabled: vm.saving }) : null,
+      render.button(h, t("save"), vm.save, { type: "primary", disabled: !hv.dirty || vm.saving || !vm.canSave,
+        loading: vm.saving })
     ]);
   };
 
-  render.badges = function (h, vm, p, row) {
-    var t = vm.tr, out = [];
-    function b(cls, text) { out.push(h("span", { staticClass: "esa-badge", class: cls }, text)); }
-    if (p.active) b("is-active", t("badge_active"));
-    if (p.cooldown_until) b("is-warn", t("badge_cooldown", { time: H.time(p.cooldown_until) }));
-    if (!row.enabled) b("", t("badge_disabled"));
-    if (p.on_card === false) b("is-bad", t("badge_not_on_card"));
-    if (H.level(p.total_bytes, p.total_limit_bytes, vm.status.margin_pct) === "full") b("is-bad", t("badge_used_up"));
-    return h("div", { staticClass: "esa-badges" }, out);
+  render.alerts = function (h, vm) {
+    var items = H.alertList(vm.status).map(function (a, i) {
+      return h("gl-tips", { key: "a" + i, attrs: { state: a.state, tips: vm.tr(a.key, a.values) } });
+    });
+    if (vm.loadError) items.unshift(h("gl-tips", { key: "stale", attrs: { state: "warning", tips: vm.tr("stale") } }));
+    return items.length ? h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } }, items) : null;
   };
 
-  render.profile = function (h, vm, row, i) {
-    var t = vm.tr, p = vm.liveOf(row.iccid) || { total_bytes: 0, roaming_bytes: 0 };
-    var n = vm.draft.profiles.length;
-    var reset = p.next_reset ? t("resets_on", { date: p.next_reset }) + (row.repeat !== "none" ? " · " +
-      t("repeat_" + row.repeat) : "") : t("no_reset");
-    var sig = p.signal ? t("signal", { rat: p.signal.rat || "-", rsrp: p.signal.rsrp, time: H.time(p.signal.at) })
-      : t("no_signal");
-    return h("div", { staticClass: "esa-row", key: row.iccid }, [
-      h("div", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: i + 1 }) } }, String(i + 1)),
-      h("div", [h("div", { staticClass: "esa-name" }, row.name),
-        h("div", { staticClass: "esa-sub" }, "ICCID " + H.last4(row.iccid)), render.badges(h, vm, p, row)]),
-      h("div", [render.bar(h, vm, t("total"), p.total_bytes, row.total_gb === "" ? null : row.total_gb * 1e9, "total"),
-        render.bar(h, vm, t("roaming_used"), p.roaming_bytes, row.roaming_gb === "" ? null : row.roaming_gb * 1e9, "roaming")]),
-      h("div", [h("div", { staticClass: "esa-sub" }, reset), h("div", { staticClass: "esa-sub" }, sig)]),
+  // Hand-made: the panel has no progress bar (el-progress is not registered; gl-percent-circle is a ring).
+  render.bar = function (h, vm, label, b, kind) {
+    var t = vm.tr;
+    var text = b.limit == null ? t("bar_no_limit", { used: H.gbShort(b.used) })
+      : t("bar_of", { used: H.gbShort(b.used), limit: H.gbShort(b.limit) });
+    return h("div", { staticClass: "esa-bar", class: ["is-" + kind, b.tone === "full" ? "is-full" : ""] }, [
+      h("div", { staticClass: "esa-bar-label" }, [h("span", label), h("b", text)]),
+      h("div", { staticClass: "esa-track", attrs: { role: "progressbar", "aria-label": label + ": " + text,
+        "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(b.percent) } },
+        [h("span", { style: { width: b.percent + "%" } })])
+    ]);
+  };
+
+  render.signal = function (h, vm, s) {
+    var t = vm.tr;
+    if (!s) return h("div", { staticClass: "esa-signal" }, t("no_signal"));
+    var words = t("signal", { word: t("signal_" + s.word), rat: s.rat ? " (" + s.rat + ")" : "", time: s.time });
+    return h("el-tooltip", { attrs: { content: s.rsrp != null ? t("signal_tip", { rsrp: s.rsrp }) : t("signal_tip_none"),
+      placement: "top" } }, [h("div", { staticClass: "esa-signal", attrs: { tabindex: 0 } }, [
+      h("gl-wireless-signal", { attrs: { signal: s.icon == null ? -120 : s.icon, disabled: s.icon == null, size: 18 } }),
+      h("span", words)])]);
+  };
+
+  render.order = function (h, vm, rv) {
+    var t = vm.tr, locked = vm.saving;
+    return h("div", { staticClass: "esa-order" }, [
+      locked ? null : h("span", { staticClass: "iconfont icon-collapse esa-handle", attrs: { title: t("drag"),
+        "aria-hidden": "true" } }),
+      render.button(h, [h("span", { staticClass: "iconfont icon-arrow-up" })], function () { vm.move(rv.iccid, -1); },
+        { disabled: locked || rv.position === 1, "aria-label": t("move_up", { name: rv.name }), title: t("move_up", { name: rv.name }) }),
+      render.button(h, [h("span", { staticClass: "iconfont icon-arrow-up" })], function () { vm.move(rv.iccid, 1); },
+        { disabled: locked || rv.position === rv.count, "aria-label": t("move_down", { name: rv.name }),
+          title: t("move_down", { name: rv.name }), cssClass: "is-down" })
+    ]);
+  };
+
+  // One profile row. Layout only: every value comes from H.rowView.
+  render.profileRow = function (h, vm, rv) {
+    var t = vm.tr, locked = vm.saving;
+    var when = rv.reset.key === "resets_on" ? t("resets_on", rv.reset.values) + ", " + t("repeat_" + rv.reset.repeat + "_short")
+      : t("no_reset");
+    return h("div", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
+      render.order(h, vm, rv),
+      h("div", { staticClass: "esa-id" }, [
+        h("span", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: rv.position }) } }, String(rv.position)),
+        h("div", { staticClass: "esa-id-text" }, [
+          h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
+          h("div", { staticClass: "esa-sub" }, t("iccid_end", { last4: rv.last4 })),
+          h("span", { staticClass: "esa-badge", class: "is-" + rv.badge.tone }, t(rv.badge.key, rv.badge.values))
+        ])
+      ]),
+      h("div", { staticClass: "esa-bars" }, [render.bar(h, vm, t("total"), rv.total, "total"),
+        render.bar(h, vm, t("roaming_used"), rv.roaming, "roaming")]),
+      h("div", { staticClass: "esa-when-box" }, [h("div", { staticClass: "esa-when" }, when), render.signal(h, vm, rv.signal)]),
       h("div", { staticClass: "esa-actions" }, [
-        h("gl-button", { attrs: { disabled: i === 0, "aria-label": t("move_up_label", { name: row.name }) },
-          on: { click: function () { vm.move(i, -1); } } }, "↑"),
-        h("gl-button", { attrs: { disabled: i === n - 1, "aria-label": t("move_down_label", { name: row.name }) },
-          on: { click: function () { vm.move(i, 1); } } }, "↓"),
-        h("gl-button", { on: { click: function () { vm.openEdit(i); } } }, t("edit")),
-        h("gl-button", { attrs: { disabled: vm.status.adjust_pending === true || !vm.liveOf(row.iccid) },
-          on: { click: function () { vm.openUsage(row); } } }, t("set_usage"))
+        render.toggle(h, rv.enabled, t("use_profile", { name: rv.name }), function (v) { vm.setEnabled(rv.iccid, v); },
+          { disabled: locked, size: "small" }),
+        render.button(h, t("edit"), function () { vm.openEdit(rv.iccid); }, { disabled: locked,
+          "aria-label": t("edit_label", { name: rv.name }) }),
+        render.button(h, t("set_usage"), function () { vm.openUsage(rv.iccid); }, { disabled: !rv.canSetUsage,
+          "aria-label": t("set_usage_label", { name: rv.name }) })
       ])
     ]);
   };
 
   render.profiles = function (h, vm) {
-    var rows = vm.draft.profiles.map(function (row, i) { return render.profile(h, vm, row, i); });
-    var body = rows.length ? rows : [h("div", { staticClass: "esa-empty" }, vm.tr("no_profiles"))];
-    if (vm.status.adjust_pending) body.unshift(h("gl-tips", { attrs: { state: "info", tips: vm.tr("adjust_pending") } }));
-    return h("gl-card", { staticClass: "esa-card", attrs: { title: vm.tr("profiles_title") } }, body);
+    var d = vm.draft, s = vm.status, t = vm.tr;
+    var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
+    var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "div",
+      handle: ".esa-handle" }, on: { change: vm.reorder } }, rows) : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body]);
   };
 
   render.unmanaged = function (h, vm) {
-    var t = vm.tr, taken = {};
-    vm.draft.profiles.forEach(function (d) { taken[d.iccid] = true; });
-    var list = (vm.status.unconfigured || []).filter(function (u) { return !taken[u.iccid]; });
-    var body = list.length ? h("ul", { staticClass: "esa-unmanaged" }, list.map(function (u) {
-      return h("li", { key: u.iccid }, [h("span", (u.name || t("unnamed")) + " · ICCID " + H.last4(u.iccid)),
-        h("gl-button", { on: { click: function () { vm.add(u); } } }, t("add"))]);
-    })) : h("div", { staticClass: "esa-empty" }, vm.status.card_read === false ? t("card_unknown") : t("none_unmanaged"));
-    return h("gl-card", { staticClass: "esa-card", attrs: { title: t("unmanaged_title") } }, [body]);
+    var t = vm.tr, s = vm.status, list = H.unmanaged(s, vm.draft);
+    var body;
+    if (s.card_known === false) body = h("div", { staticClass: "esa-empty" }, t("card_unknown"));
+    else if (!list.length) body = h("div", { staticClass: "esa-empty" }, t("none_unmanaged"));
+    else body = h("ul", { staticClass: "esa-plain-list" }, list.map(function (u) {
+      var name = u.name || t("unnamed");
+      return h("li", { key: u.iccid }, [h("span", name + " · " + t("iccid_end", { last4: H.last4(u.iccid) })),
+        render.button(h, t("add"), function () { vm.add(u); }, { type: "primary", disabled: vm.saving,
+          "aria-label": t("add_label", { name: name }) })]);
+    }));
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("unmanaged_title") } }, [body]);
   };
 
   render.log = function (h, vm) {
-    var t = vm.tr, names = vm.names();
-    var events = (vm.status.events || []).slice().reverse();
+    var t = vm.tr, events = vm.status.events || [];
     var body = events.length ? h("ul", { staticClass: "esa-log" }, events.map(function (e, i) {
-      var x = H.eventText(e, names);
-      if (x[0] === "ev_alert") x[1].alert = t("alert_" + x[1].alert);
-      return h("li", { key: i }, [h("span", H.time(e.at)), h("span", t(x[0], x[1]))]);
+      return h("li", { key: i }, [h("time", H.time(e.at)), h("span", e.text || t("event_unknown"))]);
     })) : h("div", { staticClass: "esa-empty" }, t("no_events"));
-    return h("gl-card", { staticClass: "esa-card", attrs: { title: t("log_title") } }, [body]);
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("log_title") } }, [body]);
   };
 
-  render.field = function (h, vm, id, label, model, key, extra) {
-    return h("label", { staticClass: "esa-field", attrs: { for: id } }, [h("span", label),
-      h("el-input", { attrs: Object.assign({ id: id }, extra || {}), props: { value: model[key] },
-        on: { input: function (v) { model[key] = v; } } })]);
-  };
-
-  render.dialog = function (h, vm, name, title, body, onOk, okText) {
+  // A stock dialog: el-dialog with .dialog-main (the panel's padding and scrolling) and a .btns footer.
+  render.dialog = function (h, vm, kind, title, body, buttons) {
+    var open = !!vm.dialog && vm.dialog.kind === kind;
     return h("el-dialog", {
-      attrs: { title: title, visible: vm.dialog === name, "close-on-click-modal": false, "append-to-body": true,
-        "custom-class": "esa-dialog" },
-      on: { "update:visible": function (v) { if (!v) vm.dialog = null; } }
-    }, body.concat([h("div", { slot: "footer", staticClass: "esa-footer" }, [
-      h("gl-button", { on: { click: function () { vm.dialog = null; } } }, vm.tr("cancel")),
-      h("gl-button", { attrs: { type: "primary" }, on: { click: onOk } }, okText || vm.tr("ok"))])]));
+      staticClass: "esa-dialog-wrap",
+      attrs: { title: title, visible: open, "close-on-click-modal": false, "show-close": false },
+      on: { "update:visible": function (v) { if (!v) vm.closeDialog(); } }
+    }, [h("div", { staticClass: "dialog-main" }, body), h("div", { slot: "footer", staticClass: "esa-btns" }, buttons)]);
   };
 
-  render.errors = function (h, vm) {
-    return vm.formErrors.length ? h("div", { staticClass: "esa-errors", attrs: { role: "alert" } },
-      vm.formErrors.map(function (k) { return h("div", vm.tr(k)); })) : null;
+  render.formRow = function (h, vm, id, label, prop, control) {
+    return h("li", [h("label", { attrs: { for: id } }, label),
+      h("div", [h("el-form-item", { attrs: { prop: prop } }, [control])])]);
+  };
+
+  render.input = function (h, vm, id, key, extra) {
+    var f = vm.form;
+    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving }, extra || {}),
+      on: { input: function (v) { vm.$set(f, key, v); } } });
+  };
+
+  // Element rules from the pure checks, so the stock form item shows its own error tooltip and red border.
+  function rulesFor(check) {
+    var rule = function (field) {
+      return [{ trigger: ["blur", "change"], validator: function (r, v, cb) {
+        var e = check()[field];
+        cb(e ? new Error(NS + e) : undefined);
+      } }];
+    };
+    return { total_gb: rule("total_gb"), roaming_gb: rule("roaming_gb"), next_reset: rule("next_reset"),
+      repeat: rule("repeat"), home_mcc: rule("home_mcc") };
+  }
+
+  render.formErrors = function (h, vm) {
+    var keys = Object.keys(vm.formErrors || {});
+    if (!keys.length) return null;
+    var seen = {};
+    return h("div", { staticClass: "esa-dialog-tips", attrs: { role: "alert" } }, keys.map(function (k) {
+      var key = vm.formErrors[k];
+      if (seen[key]) return null;
+      seen[key] = true;
+      return h("gl-tips", { attrs: { state: "error", tips: vm.tr(key) } });
+    }));
   };
 
   render.editDialog = function (h, vm) {
-    var f = vm.form, t = vm.tr;
-    if (vm.dialog !== "edit") return render.dialog(h, vm, "edit", t("edit_title"), [], function () {});
-    return render.dialog(h, vm, "edit", t("edit_title"), [
-      render.field(h, vm, "esa-name", t("f_name"), f, "name", { maxlength: 32 }),
-      render.field(h, vm, "esa-total", t("f_total"), f, "total_gb", { inputmode: "decimal", placeholder: t("no_limit") }),
-      render.field(h, vm, "esa-roaming", t("f_roaming"), f, "roaming_gb", { inputmode: "decimal", placeholder: t("no_limit") }),
-      render.field(h, vm, "esa-reset", t("f_reset"), f, "next_reset", { type: "date" }),
-      h("label", { staticClass: "esa-field", attrs: { for: "esa-repeat" } }, [h("span", t("f_repeat")),
-        h("el-select", { attrs: { id: "esa-repeat" }, props: { value: f.repeat }, on: { input: function (v) { f.repeat = v; } } },
-          ["monthly", "30d", "none"].map(function (r) {
-            return h("el-option", { key: r, props: { value: r, label: t("repeat_" + r) } });
-          }))]),
-      render.field(h, vm, "esa-mcc", t("f_mcc"), f, "home_mcc", { maxlength: 3, inputmode: "numeric", placeholder: "234" }),
-      h("div", { staticClass: "esa-field" }, [h("span", t("f_enabled")),
-        render.toggle(h, vm, f.enabled, t("f_enabled"), function (v) { f.enabled = v; })]),
-      render.errors(h, vm)
-    ], vm.applyEdit, t("apply"));
+    var t = vm.tr, f = vm.form, open = vm.dialog && vm.dialog.kind === "edit";
+    var name = open ? vm.dialog.name : "";
+    var body = !open ? [] : [
+      h("el-form", { ref: "editForm", attrs: { model: f, rules: rulesFor(function () { return H.checkEdit(vm.form); }) },
+        nativeOn: { submit: function (ev) { ev.preventDefault(); } } }, [h("ul", { staticClass: "esa-form" }, [
+        render.formRow(h, vm, "esa-total", t("f_total"), "total_gb",
+          render.input(h, vm, "esa-total", "total_gb", { inputmode: "decimal", placeholder: t("no_limit") })),
+        render.formRow(h, vm, "esa-roaming", t("f_roaming"), "roaming_gb",
+          render.input(h, vm, "esa-roaming", "roaming_gb", { inputmode: "decimal", placeholder: t("no_limit") })),
+        render.formRow(h, vm, "esa-reset", t("f_reset"), "next_reset",
+          render.input(h, vm, "esa-reset", "next_reset", { type: "date" })),
+        render.formRow(h, vm, "esa-repeat", t("f_repeat"), "repeat",
+          h("el-select", { attrs: { id: "esa-repeat", value: f.repeat, placeholder: t("choose"), disabled: vm.saving },
+            on: { input: function (v) { vm.$set(f, "repeat", v); }, change: function (v) { vm.$set(f, "repeat", v); } } },
+            REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); }))),
+        render.formRow(h, vm, "esa-mcc", t("f_mcc"), "home_mcc",
+          h("gl-number-input", { attrs: { id: "esa-mcc", value: f.home_mcc, max: 999, outputType: "string",
+            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving },
+            on: { input: function (v) { vm.$set(f, "home_mcc", v == null ? "" : String(v)); } } }))
+      ])]),
+      h("p", { staticClass: "esa-note" }, t("mcc_hint")),
+      h("p", { staticClass: "esa-note" }, t("name_hint")),
+      render.formErrors(h, vm)
+    ];
+    return render.dialog(h, vm, "edit", name ? t("edit_title", { name: name }) : t("edit"), body, [
+      render.button(h, t("cancel"), vm.closeDialog),
+      render.button(h, t("apply"), vm.applyEdit, { type: "primary" })
+    ]);
   };
 
   render.usageDialog = function (h, vm) {
-    var f = vm.form, t = vm.tr;
-    if (vm.dialog !== "usage") return render.dialog(h, vm, "usage", t("usage_title"), [], function () {});
-    return render.dialog(h, vm, "usage", t("usage_title"), [
+    var t = vm.tr, open = vm.dialog && vm.dialog.kind === "usage";
+    var p = open ? vm.liveOf(vm.dialog.iccid) : null;
+    var body = !open || !p ? [] : [
+      h("p", { staticClass: "esa-note" }, t("usage_now", { total: H.gb3(p.total_bytes), roaming: H.gb3(p.roaming_bytes) })),
+      h("ul", { staticClass: "esa-form" }, [
+        h("li", [h("label", { attrs: { for: "esa-used-total" } }, t("f_used_total")),
+          h("div", [render.input(h, vm, "esa-used-total", "total_gb", { inputmode: "decimal", placeholder: t("keep") })])]),
+        h("li", [h("label", { attrs: { for: "esa-used-roaming" } }, t("f_used_roaming")),
+          h("div", [render.input(h, vm, "esa-used-roaming", "roaming_gb", { inputmode: "decimal", placeholder: t("keep") })])])
+      ]),
       h("p", { staticClass: "esa-note" }, t("usage_note")),
-      render.field(h, vm, "esa-used-total", t("f_used_total"), f, "total_gb", { inputmode: "decimal" }),
-      render.field(h, vm, "esa-used-roaming", t("f_used_roaming"), f, "roaming_gb", { inputmode: "decimal" }),
-      render.errors(h, vm)
-    ], vm.applyUsage, t("save"));
+      render.formErrors(h, vm)
+    ];
+    return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
+      render.button(h, t("cancel"), vm.closeDialog),
+      render.button(h, t("set_usage"), vm.applyUsage, { type: "primary", loading: vm.sendingUsage })
+    ]);
   };
 
   render.confirmDialog = function (h, vm) {
-    var names = (vm.confirmList || []).map(function (d) { return d.name; }).join(", ");
-    return render.dialog(h, vm, "confirm", vm.tr("confirm_title"),
-      [h("p", { staticClass: "esa-note" }, vm.tr("confirm_reset", { names: names }))],
-      function () { vm.dialog = null; vm.send(); }, vm.tr("save_and_reset"));
+    var t = vm.tr, open = vm.dialog && vm.dialog.kind === "confirm";
+    var names = open ? vm.dialog.names.join(", ") : "";
+    return render.dialog(h, vm, "confirm", t("confirm_title"),
+      open ? [h("p", { staticClass: "esa-muted" }, t("confirm_reset", { names: names }))] : [], [
+        render.button(h, t("cancel"), vm.closeDialog),
+        render.button(h, t("save_and_reset"), function () { vm.closeDialog(); vm.send(); }, { type: "primary" })
+      ]);
+  };
+
+  render.errorCard = function (h, vm) {
+    var t = vm.tr, s = vm.status, errs = (s && s.errors) || [];
+    var key = s && s.config_unreadable ? "config_unreadable" : "load_failed";
+    return h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-error-card", attrs: { role: "alert" } }, [
+      h("gl-tips", { attrs: { state: "error", tips: t(key) + (errs.length ? " " + errs.join("; ") : "") } }),
+      render.button(h, t("retry"), vm.fetch, { loading: vm.busy })
+    ])]);
   };
 
   var component = {
     name: "esim_autoswitch",
     data: function () {
-      return { status: null, draft: null, base: null, loading: true, loadError: false, saving: false,
-        busy: false, dialog: null, form: {}, formIndex: -1, formErrors: [], confirmList: [], timer: null };
+      return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
+        busy: false, dialog: null, form: {}, formErrors: {}, timer: null };
     },
     computed: {
-      dirty: function () { return !!this.draft && !H.same(this.draft, this.base); }
+      canEdit: function () { return H.usable(this.status) && !!this.draft; },
+      canSave: function () { return this.canEdit && !this.loadError; }
     },
     created: function () {
       injectStyle();
-      document.addEventListener("visibilitychange", this.onVisible);
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisible);
       this.fetch();
       this.timer = setInterval(this.poll, POLL_MS);
     },
     beforeDestroy: function () {
       clearInterval(this.timer);
       this.timer = null;
-      document.removeEventListener("visibilitychange", this.onVisible);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisible);
     },
     methods: {
       tr: function (key, values) { return this.$t(NS + key, values); },
@@ -394,102 +704,140 @@ module.exports = (function () {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
       },
       onVisible: function () { if (document.visibilityState === "visible") this.poll(); },
-      poll: function () { if (document.visibilityState !== "hidden" && !this.busy) this.fetch(); },
+      poll: function () {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        if (!this.busy && !this.saving) this.fetch();
+      },
       fetch: function () {
         var vm = this;
         vm.busy = true;
-        return vm.rpc("get_status").then(function (s) {
-          if (!s || s.ok === false || !Array.isArray(s.profiles)) throw s || {};
-          var wasDirty = vm.dirty;
-          vm.status = s;
-          vm.loadError = false;
-          var fresh = H.draftFrom(s);
-          if (!vm.draft || !wasDirty) { vm.draft = fresh; vm.base = H.draftFrom(s); }
-          else { vm.base = fresh; } // unsaved edits stay; the next save replaces what the router has
-        }).catch(function () { vm.loadError = true; })
+        return Promise.resolve().then(function () { return vm.rpc("get_status"); }).then(function (s) {
+          vm.accept(s);
+        }, function () { vm.loadError = true; })
           .then(function () { vm.loading = false; vm.busy = false; });
       },
+      // A get_status reply. Only a usable one feeds the draft; unsaved edits are always kept.
+      accept: function (s) {
+        if (!s || typeof s !== "object") { this.loadError = true; return; }
+        this.loadError = false;
+        this.status = s;
+        if (!H.usable(s)) return;
+        this.draft = H.rebase(this.draft, s);
+        this.checkDialog();
+      },
+      // P3: a dialog follows its ICCID; when the row is gone it closes and says so.
+      checkDialog: function () {
+        var dl = this.dialog;
+        if (!dl || !dl.iccid) return;
+        var gone = dl.kind === "usage" ? !this.liveOf(dl.iccid) : this.draft.order.indexOf(dl.iccid) < 0;
+        if (gone) { this.closeDialog(); this.$message.warning(this.tr("row_gone")); }
+      },
       liveOf: function (iccid) {
-        return (this.status.profiles || []).filter(function (p) { return p.iccid === iccid; })[0];
+        return ((this.status && this.status.profiles) || []).filter(function (p) { return p.iccid === iccid; })[0];
       },
-      names: function () {
-        var out = {};
-        (this.status.unconfigured || []).forEach(function (u) { if (u.name) out[u.iccid] = u.name; });
-        (this.draft.profiles || []).forEach(function (d) { out[d.iccid] = d.name; });
-        return out;
+      nameOf: function (iccid) {
+        var i = this.draft.order.indexOf(iccid);
+        return i < 0 ? H.last4(iccid) : H.rowView(iccid, i, this.draft, this.status).name;
       },
-      nameOf: function (iccid) { return this.names()[iccid] || H.last4(iccid); },
-      discard: function () { this.draft = H.draftFrom(this.status); this.base = H.draftFrom(this.status); },
-      move: function (i, by) {
-        var list = this.draft.profiles, j = i + by;
-        if (j < 0 || j >= list.length) return;
+      discard: function () { this.draft = H.makeDraft(this.status); this.closeDialog(); },
+      move: function (iccid, by) {
+        if (this.saving) return;
+        var list = this.draft.order.slice(), i = list.indexOf(iccid), j = i + by;
+        if (i < 0 || j < 0 || j >= list.length) return;
         list.splice(j, 0, list.splice(i, 1)[0]);
+        this.draft.order = list;
+      },
+      reorder: function (list) {
+        if (this.saving || !Array.isArray(list) || list.length !== this.draft.order.length) return;
+        this.draft.order = list.slice();
+      },
+      setEnabled: function (iccid, v) {
+        if (this.saving) return;
+        var p = this.liveOf(iccid);
+        this.$set(this.draft.edits, iccid, H.applyForm(H.baseForm(p), this.draft.edits[iccid], { enabled: v }));
       },
       add: function (u) {
-        this.draft.profiles.push({ iccid: u.iccid, name: H.safeName(u.name || "Profile " + u.iccid.slice(-4)),
-          enabled: true, total_gb: "", roaming_gb: "", next_reset: "", repeat: "monthly", home_mcc: "" });
+        if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
+        this.$set(this.draft.added, u.iccid, { name: H.safeName(u.name), cardName: u.name || "" });
+        this.draft.order = this.draft.order.concat([u.iccid]);
       },
-      openEdit: function (i) {
-        this.formIndex = i;
-        this.form = Object.assign({}, this.draft.profiles[i]);
-        this.formErrors = [];
-        this.dialog = "edit";
+      closeDialog: function () { this.dialog = null; this.formErrors = {}; },
+      openEdit: function (iccid) {
+        if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
+        this.form = H.formFor(this.liveOf(iccid), this.draft.edits[iccid]);
+        this.formErrors = {};
+        this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyEdit: function () {
+        var dl = this.dialog;
+        if (!dl || dl.kind !== "edit") return;
+        if (this.draft.order.indexOf(dl.iccid) < 0) { this.checkDialog(); return; }
         this.formErrors = H.checkEdit(this.form);
-        if (this.formErrors.length) return;
-        var f = this.form;
-        this.$set(this.draft.profiles, this.formIndex, Object.assign({}, f, {
-          name: f.name.trim(), total_gb: String(f.total_gb).trim(), roaming_gb: String(f.roaming_gb).trim() }));
-        this.dialog = null;
+        var ref = this.$refs && this.$refs.editForm;
+        if (ref && ref.validate) ref.validate(function () {});
+        if (Object.keys(this.formErrors).length) return;
+        var edits = H.applyForm(H.baseForm(this.liveOf(dl.iccid)), this.draft.edits[dl.iccid], this.form);
+        this.$set(this.draft.edits, dl.iccid, edits);
+        this.closeDialog();
       },
-      openUsage: function (row) {
-        var p = this.liveOf(row.iccid);
-        this.form = { iccid: row.iccid, total_gb: H.gb(p.total_bytes), roaming_gb: H.gb(p.roaming_bytes) };
-        this.formErrors = [];
-        this.dialog = "usage";
+      openUsage: function (iccid) {
+        if (!this.liveOf(iccid) || (this.status && this.status.adjust_pending)) return;
+        this.form = { total_gb: "", roaming_gb: "" };
+        this.formErrors = {};
+        this.dialog = { kind: "usage", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyUsage: function () {
-        var vm = this, f = vm.form;
-        vm.formErrors = H.checkUsage(f);
-        if (vm.formErrors.length) return;
-        var params = { iccid: f.iccid, total_gb: Number(f.total_gb) };
-        if (String(f.roaming_gb).trim() !== "") params.roaming_gb = Number(f.roaming_gb);
-        vm.rpc("set_usage", params).then(function (r) {
-          vm.report(r, "usage_saved");
-          if (r && r.ok) { vm.dialog = null; vm.fetch(); }
-        }).catch(function () {});
+        var vm = this, dl = vm.dialog;
+        if (!dl || dl.kind !== "usage" || vm.sendingUsage) return;
+        var p = vm.liveOf(dl.iccid);
+        if (!p) { vm.checkDialog(); return; }
+        vm.formErrors = H.checkUsage(vm.form, p);
+        if (Object.keys(vm.formErrors).length) return;
+        vm.sendingUsage = true;
+        return Promise.resolve().then(function () { return vm.rpc("set_usage", H.usageParams(vm.form, dl.iccid)); })
+          .then(function (r) {
+            vm.report(r, "usage_saved");
+            if (r && r.ok) { vm.closeDialog(); return vm.fetch(); }
+          }, function () { vm.report(null, "usage_saved"); })
+          .then(function () { vm.sendingUsage = false; });
       },
       save: function () {
-        this.confirmList = H.resetsNow(this.draft, this.status);
-        if (this.confirmList.length) { this.dialog = "confirm"; return; }
-        this.send();
+        if (this.saving || !this.canSave || !H.isDirty(this.draft)) return;
+        var due = H.resetsNow(this.draft, this.status), vm = this;
+        if (due.length) {
+          this.dialog = { kind: "confirm", names: due.map(function (k) { return vm.nameOf(k); }) };
+          return;
+        }
+        return this.send();
       },
       send: function () {
         var vm = this;
+        if (vm.saving || !vm.canSave) return;
+        var params = H.toParams(vm.draft);
         vm.saving = true;
-        vm.rpc("set_config", H.toParams(vm.draft)).then(function (r) {
+        return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
           vm.report(r, "saved");
-          if (r && r.ok) { vm.base = JSON.parse(JSON.stringify(vm.draft)); return vm.fetch(); }
-        }).catch(function () {}).then(function () { vm.saving = false; });
+          if (r && r.ok) vm.draft = H.afterSave(vm.draft, params);
+        }, function () { vm.report(null, "saved"); })
+          .then(function () { vm.saving = false; return vm.fetch(); });
       },
       report: function (r, okKey) {
         if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
-        this.$message.error(this.tr("save_failed") + (errs.length ? " " + errs.join("; ") : ""));
+        this.$message.error(this.tr("not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       }
     },
     render: function (h) {
-      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title") } })];
+      var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title"), capitalize: false } })];
       if (vm.loading && !vm.status) {
-        kids.push(h("gl-card", [h("div", { staticClass: "esa-empty", attrs: { role: "status" } }, t("loading"))]));
-      } else if (!vm.status) {
-        kids.push(h("gl-card", [h("div", { staticClass: "esa-empty", attrs: { role: "alert" } }, t("load_failed")),
-          h("gl-button", { on: { click: vm.fetch } }, t("retry"))]));
+        kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty", attrs: { role: "status" } },
+          t("loading"))]));
+      } else if (!vm.canEdit) {
+        kids.push(render.errorCard(h, vm));
       } else {
-        if (vm.loadError) kids.push(h("gl-tips", { attrs: { state: "warning", tips: t("stale") } }));
-        kids.push(render.header(h, vm), render.alerts(h, vm), render.profiles(h, vm), render.unmanaged(h, vm),
-          render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm));
+        kids.push(render.alerts(h, vm), render.header(h, vm, H.headerView(vm.status, vm.draft)), render.profiles(h, vm),
+          render.unmanaged(h, vm), render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm),
+          render.confirmDialog(h, vm));
       }
       return h("div", { attrs: { id: "esim-autoswitch-wrapper" } }, kids);
     },

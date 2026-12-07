@@ -1354,7 +1354,7 @@ function readyWith(s, over) { const v = vm(Object.assign({ loading: false }, ove
 
 test("G3 seed, recovery off: the setup-profile line, 'Automatic recovery is off.' and the quiet hint", () => {
   const s = headNow(readyWith(seedStatus({ leave_seed: false })));
-  assert.match(s, /The card is on its setup profile \(Setup\)\. No data plan is active\./);
+  assert.match(s, /The card is on its Seed Profile \(Setup\)\. No data plan is active\./);
   assert.match(s, /Automatic recovery is off\./);
   assert.match(s, /To switch now, enable a profile in eSIM Management\./);
   assert.doesNotMatch(s, /Rearm|Switching to/);
@@ -1389,7 +1389,7 @@ test("G3 seed, stuck: a warning line and a stock Rearm button that sends attempt
   const v = readyWith(stuck, { replies: { rearm_seed: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(stuck) } });
   const tree = render(v);
   const line = find(tree, (n) => n.data.staticClass === "esa-seed-line")[0];
-  assert.strictEqual(text(line), "The card went back to its setup profile after a recovery attempt. Automatic recovery is stopped.");
+  assert.strictEqual(text(line), "The card went back to its Seed Profile after a recovery attempt. Automatic recovery is stopped.");
   assert.strictEqual(line.data.class, "is-warning");
   const btn = find(tree, (n) => n.tag === "gl-button" && text(n) === "Rearm")[0];
   assert.ok(btn && !btn.data.attrs.disabled);
@@ -1446,7 +1446,7 @@ test("G3 unmanaged and unknown: plain lines, no profile claims", () => {
   assert.match(nolabel, /Using …0055, which is not in the list below/);
   const unk = headNow(readyWith(status({ active_kind: "unknown" })));
   assert.match(unk, /Could not read the card\./);
-  assert.doesNotMatch(unk, /Travel EU|roaming|setup profile/);
+  assert.doesNotMatch(unk, /Travel EU|roaming|Seed Profile/);
 });
 
 test("G3 words: never 'registered' or 'bearer' on the page", () => {
@@ -1459,7 +1459,7 @@ test("G3 live region: entering the setup profile, its recovery state and unknown
   v.clock = () => ms;
   v.accept(status());
   v.accept(seedStatus({ leave_seed: false }));
-  assert.strictEqual(v.announce, "The card is on its setup profile (Setup). No data plan is active. Automatic recovery is off.");
+  assert.strictEqual(v.announce, "The card is on its Seed Profile (Setup). No data plan is active. Automatic recovery is off.");
   v.accept(seedStatus({ switch_at: 1800000300, target_name: "Travel EU" }));
   assert.match(v.announce, /Switching to Travel EU in about 5 min\./);
   const before = v.announce;
@@ -1482,21 +1482,21 @@ test("G4: a named stock gl-switch under the master switch, with its help tied by
   const v = readyWith(seedStatus({ leave_seed: false }));
   const tree = render(v);
   const sws = find(find(tree, (n) => n.data.staticClass === "esa-head")[0], (n) => n.tag === "gl-switch");
-  assert.deepStrictEqual(sws.map((n) => n.data.attrs["aria-label"]), ["Automatic switching", "Leave the setup profile automatically"]);
+  assert.deepStrictEqual(sws.map((n) => n.data.attrs["aria-label"]), ["Automatic switching", "Leave the Seed Profile automatically"]);
   const sw = sws[1];
   assert.strictEqual(sw.data.attrs.value, false);
   assert.strictEqual(sw.data.attrs.tabindex, 0);
   assert.strictEqual(sw.data.attrs["aria-describedby"], "esa-leave-help");
   assert.strictEqual(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help")),
-    "After 10 minutes with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.");
-  assert.strictEqual(find(render(ready()), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the setup profile automatically").length, 0);
+    "After 10 minutes with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.");
+  assert.strictEqual(find(render(ready()), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the Seed Profile automatically").length, 0);
 });
 
 test("G4: the switch is part of the draft and Save sends leave_seed; Discard puts it back; locked while saving", async () => {
-  const s = seedStatus({ leave_seed: false }); // M7: the switch shows on the setup profile only
+  const s = seedStatus({ leave_seed: false }); // M7: the switch shows on the Seed Profile only
   let resolve;
   const v = readyWith(s, { replies: { set_config: () => new Promise((r) => { resolve = r; }), get_status: () => Promise.resolve(s) } });
-  const sw = () => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the setup profile automatically")[0];
+  const sw = () => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === "Leave the Seed Profile automatically")[0];
   sw().data.on.change(true);
   assert.strictEqual(v.draft.leaveSeed, true);
   assert.strictEqual(H.isDirty(v.draft), true);
@@ -1515,7 +1515,7 @@ test("G4: the switch is part of the draft and Save sends leave_seed; Discard put
 
 test("K3 minutes: the help and the waiting line use seed.outage_minutes; 1 is singular; a missing value keeps the old wording", () => {
   const help = (v) => text(find(render(v), (n) => n.data.attrs && n.data.attrs.id === "esa-leave-help"));
-  const tail = " with no mobile connection on the setup profile, switch to the first profile in the list. Tries once.";
+  const tail = " with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.";
   // M7: the help shows with the switch, on the setup profile only.
   assert.strictEqual(help(readyWith(seedStatus({ leave_seed: false, outage_minutes: 15 }))), "After 15 minutes" + tail);
   assert.strictEqual(help(readyWith(seedStatus({ leave_seed: false, outage_minutes: 1 }))), "After 1 minute" + tail);
@@ -1588,16 +1588,16 @@ test("G5: a configured setup profile and a setup profile on the card carry a 'Se
   const rows = find(tree, (n) => n.tag === "tr" && n.data.staticClass === "esa-row");
   const tagged = rows.filter((r) => find(r, (n) => n.data.staticClass === "esa-tag").length).map((r) => r.data.key);
   assert.deepStrictEqual(tagged, [B]);
-  assert.strictEqual(text(find(rows[1], (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  assert.strictEqual(text(find(rows[1], (n) => n.data.staticClass === "esa-tag")), "Seed Profile");
   const list = find(tree, (n) => n.data.staticClass === "esa-plain-list")[0];
   const items = find(list, (n) => n.tag === "li");
   assert.strictEqual(find(items[0], (n) => n.data.staticClass === "esa-tag").length, 0);
-  assert.strictEqual(text(find(items[1], (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  assert.strictEqual(text(find(items[1], (n) => n.data.staticClass === "esa-tag")), "Seed Profile");
   const labels = find(list, (n) => n.tag === "gl-button").map((b) => b.data.attrs["aria-label"]);
-  assert.deepStrictEqual(labels, ["Add New plan to the list", "Add setup profile Setup"]);
+  assert.deepStrictEqual(labels, ["Add New plan to the list", "Add Seed Profile Setup"]);
   v.add(s.unconfigured[1]);
   const added = find(render(v), (n) => n.tag === "tr" && n.data.key === SEED)[0];
-  assert.strictEqual(text(find(added, (n) => n.data.staticClass === "esa-tag")), "Setup profile");
+  assert.strictEqual(text(find(added, (n) => n.data.staticClass === "esa-tag")), "Seed Profile");
   assert.ok(/\.esa-tag\{[^}]*border:1px solid currentColor[^}]*color:" \+ INK\("primary"\)/.test(SOURCE), "outlined, INK colour");
 });
 
@@ -1625,9 +1625,9 @@ test("G6: names carrying an ICCID never show it, in text or in any accessible la
   walk(tree, (n) => { for (const val of Object.values((n.data && n.data.attrs) || {})) all.push(String(val)); });
   const body = text(tree);
   for (const str of all.concat([body])) assert.doesNotMatch(str, /\d{12,}/, str);
-  assert.match(body, /setup profile \(…0066\)/);
+  assert.match(body, /Seed Profile \(…0066\)/);
   assert.match(body, /Switching to To …0066 in about/);
-  assert.ok(all.includes("Edit Card " + SHOWN) && all.includes("Actions for Card " + SHOWN) && all.includes("Add setup profile " + SHOWN));
+  assert.ok(all.includes("Edit Card " + SHOWN) && all.includes("Actions for Card " + SHOWN) && all.includes("Add Seed Profile " + SHOWN));
   assert.ok(all.includes("Use Card " + SHOWN + " for switching"));
   const w = H.watchState(s, 0, false, 0);
   assert.strictEqual(w.name, SHOWN);
@@ -1901,11 +1901,11 @@ test("M5b: while a switch is pending, Now says 'Switching to <target>…' for ev
   for (const s of cases) {
     const now = headNow(readyWith(s));
     assert.match(now, /Switching to Backup…/, s.active_kind);
-    assert.doesNotMatch(now, /Using|at home|setup profile \(/, s.active_kind);
+    assert.doesNotMatch(now, /Using|at home|Seed Profile \(/, s.active_kind);
   }
 });
 
-const LEAVE = "Leave the setup profile automatically";
+const LEAVE = "Leave the Seed Profile automatically";
 const head = (tree) => find(tree, (n) => n.data.staticClass === "esa-head")[0];
 const kidsOf = (n) => (n.children || []).filter(Boolean);
 
@@ -1968,7 +1968,7 @@ test("M6: README's Admin page covers Remove from list, what Use off means, the l
   assert.match(admin, /\*\*Undo\*\*/);
   assert.match(admin, /stays in the list and keeps counting, but the daemon never switches to it/);
   assert.match(admin, /the last save wins\s+if two people save between refreshes/);
-  assert.match(admin, /The switch appears only while the card is on its setup profile/);
+  assert.match(admin, /The switch appears only while the card is on its Seed Profile/);
   assert.doesNotMatch(admin, /The page never removes a profile/);
 });
 
@@ -1991,4 +1991,23 @@ test("review fixes: Add from the rendered list keeps the setup-profile tag; an o
   w.accept(status({ profiles: [p[1], p[0], p[2]] }));
   w.move(C, -1);
   assert.deepStrictEqual(H.conflicts(w.draft, w.status), [], "the owner's new order is made against the order now shown");
+});
+
+test("M8: the stock eSIM Management terms: 'Seed Profile' everywhere on the page and in README's Admin page, never 'setup profile'", () => {
+  const all = JSON.stringify(EN);
+  assert.doesNotMatch(all, /setup[ -]profile/i);
+  assert.doesNotMatch(all, /seed profile/, "capitalised as the stock page does");
+  const E = EN.esim_autoswitch;
+  assert.strictEqual(E.seed_tag, "Seed Profile");
+  assert.strictEqual(E.leave_seed, "Leave the Seed Profile automatically");
+  assert.strictEqual(E.now_seed, "The card is on its Seed Profile ({name}). No data plan is active.");
+  assert.strictEqual(E.add_seed_label, "Add Seed Profile {name}");
+  assert.strictEqual(E.seed_stuck, "The card went back to its Seed Profile after a recovery attempt. Automatic recovery is stopped.");
+  assert.strictEqual(E.leave_seed_help_n, "After {n} minutes with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.");
+  const s = text(render(readyWith(seedStatus({ recovery_used: true, attempt_id: "1.1" }))));
+  assert.doesNotMatch(s, /setup[ -]profile/i);
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const admin = readme.slice(readme.indexOf("## Admin page"), readme.indexOf("\n## ", readme.indexOf("## Admin page") + 1));
+  assert.doesNotMatch(admin, /setup[ -]profile/i);
+  assert.match(admin, /Seed Profile/);
 });

@@ -325,11 +325,11 @@ browser tab once to see the menu entry. The page shows:
   ("Updated 12 s ago", from `state_age_s` and counted on each second; "Switching profile…" while a switch is
   pending; a warning once the state is older than three ticks), and **Save** / **Discard** with an
   "Unsaved changes" note.
-- While the card is on its setup profile, the header says so ("The card is on its setup profile (…). No data
-  plan is active.") and shows a **Leave the setup profile automatically** switch (`main.leave_seed`): after
+- While the card is on its Seed Profile, the header says so ("The card is on its Seed Profile (…). No data
+  plan is active.") and shows a **Leave the Seed Profile automatically** switch (`main.leave_seed`): after
   `outage_minutes` (10 by default; the page shows the service's value) with no mobile connection on the setup
   profile, switch to the first profile in the list, once. It is saved with **Save** like the other settings.
-  The switch appears only while the card is on its setup profile; otherwise set `leave_seed` in the config
+  The switch appears only while the card is on its Seed Profile; otherwise set `leave_seed` in the config
   file. The header also adds one line for the recovery state: "Automatic recovery is off."; a countdown to the
   switch ("Switching to EE in about 4 min", counted down on the page, "shortly" under a minute); a wait before
   the countdown starts; or, after the one attempt, a warning that recovery is stopped with a **Rearm** button.
@@ -350,8 +350,8 @@ browser tab once to see the menu entry. The page shows:
   sends `home_mcc`, so an override stays in the config file and a learned code is never written there.
   **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
   and the new order is an unsaved change like any other.
-- The profiles on the card that the config does not list yet, each with **Add**. The card's setup profile
-  carries a "Setup profile" tag here and in the table once added.
+- The profiles on the card that the config does not list yet, each with **Add**. The card's Seed Profile
+  carries a "Seed Profile" tag here and in the table once added.
 - **Remove from list** asks first, then takes the profile off the list as an unsaved change: the row moves to
   the not-managed list with "Will be removed on Save" and an **Undo** button. Save sends it as `remove`; the
   daemon stops managing the profile and deletes its limits and reset date. Its usage count is kept and comes

@@ -64,7 +64,7 @@ module.exports = (function () {
   // The page-wide settings: the draft key, its base key, and how to read the router's value. A setting the router
   // does not report (null) is never shown or sent.
   var GLOBALS = [
-    { field: "enabled", base: "baseEnabled", read: function (s) { return s.enabled; } },
+    { field: "enabled", base: "baseEnabled", param: "enabled", read: function (s) { return s.enabled; } },
     { field: "leaveSeed", base: "baseLeaveSeed", param: "leave_seed",
       read: function (s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; } }
   ];
@@ -216,12 +216,10 @@ module.exports = (function () {
 
   function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
 
-  // set_config's params: the order, `enabled`, leave_seed only when the owner changed it, and per row its ICCID plus
-  // only the fields changed here (FIELDS only). set_config requires `enabled`; an untouched one is the router's latest
-  // value (H.rebase), never the value seen when the page opened.
+  // set_config's params: the order, `enabled` and leave_seed only when the owner changed that switch (an omitted one
+  // keeps the router's stored value), and per row its ICCID plus only the fields changed here (FIELDS only).
   H.toParams = function (d) {
     var out = {
-      enabled: d.enabled === true,
       profiles: d.order.map(function (iccid) {
         var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
         if (a && !a.saved) row.enabled = true;
@@ -237,7 +235,6 @@ module.exports = (function () {
   H.afterSave = function (d, params) {
     var out = copy(d);
     out.seen = out.seen || {};
-    out.baseEnabled = params.enabled;
     GLOBALS.forEach(function (g) { if (g.param && own(params, g.param)) out[g.base] = params[g.param]; });
     out.baseOrder = params.profiles.map(function (r) { return r.iccid; });
     out.orderMoved = false;

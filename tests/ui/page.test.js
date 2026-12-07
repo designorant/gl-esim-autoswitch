@@ -174,10 +174,10 @@ test("P1: a draft exists only from a good status; a bad reply later keeps the ed
   assert.deepStrictEqual(v.draft.order, [B, A, C]);
 });
 
-test("P2: Save with no field edits sends only order, enabled and ICCIDs", () => {
+test("P2: Save with no field edits sends only the order and ICCIDs", () => {
   const v = ready();
   v.move(C, -1);
-  assert.deepStrictEqual(H.toParams(v.draft), { enabled: true, profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] });
+  assert.deepStrictEqual(H.toParams(v.draft), { profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] });
 });
 
 test("P2: an edit sends only the fields changed; rounded display values are never re-sent", () => {
@@ -257,7 +257,7 @@ test("P4: while saving, inputs, reorder and Save are locked; success saves exact
   await new Promise((r) => setImmediate(r));
   resolve({ ok: true });
   await pending;
-  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: true, profiles: [{ iccid: A, total_gb: 60 }, { iccid: C }, { iccid: B }] }]);
+  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A, total_gb: 60 }, { iccid: C }, { iccid: B }] }]);
   assert.strictEqual(v.saving, false);
   assert.deepStrictEqual(v.draft.edits, {});
   assert.deepStrictEqual(v.draft.baseOrder, [A, C, B]);
@@ -1201,7 +1201,40 @@ test("G1a: an order change after switching was turned off elsewhere does not tur
   assert.strictEqual(v.draft.enabled, false);
   assert.strictEqual(H.isDirty(v.draft), true);
   await v.save();
-  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: false, profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] }]);
+  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] }]);
+});
+
+test("K2 set_config: enabled goes only when the owner changed the master switch; leave_seed only when they changed that one", async () => {
+  const seed = { leave_seed: false, recovery_used: false };
+  // Order only (and a profile edit): neither setting is sent.
+  const v = readyWith(status({ seed }));
+  v.move(C, -1);
+  v.openEdit(A);
+  v.form.roaming_gb = "25";
+  v.applyEdit();
+  let params = H.toParams(v.draft);
+  assert.ok(!("enabled" in params) && !("leave_seed" in params), JSON.stringify(params));
+  await v.save();
+  assert.ok(!("enabled" in v.calls[0][1]) && !("leave_seed" in v.calls[0][1]), "the request carries neither");
+  // Master switch only.
+  const m = readyWith(status({ seed }));
+  m.draft.enabled = false;
+  params = H.toParams(m.draft);
+  assert.strictEqual(params.enabled, false);
+  assert.ok(!("leave_seed" in params));
+  // Recovery switch only.
+  const l = readyWith(status({ seed }));
+  l.draft.leaveSeed = true;
+  params = H.toParams(l.draft);
+  assert.strictEqual(params.leave_seed, true);
+  assert.ok(!("enabled" in params));
+  // After a save of the master switch, the saved value is the base: the next save sends it no more.
+  const after = H.afterSave(m.draft, H.toParams(m.draft));
+  assert.strictEqual(after.baseEnabled, false);
+  assert.ok(!("enabled" in H.toParams(after)));
+  // Changing it back to the router's value is no change.
+  m.draft.enabled = true;
+  assert.ok(!("enabled" in H.toParams(m.draft)));
 });
 
 test("G1a: a setting the owner changed is kept across polls and sent; an untouched leave_seed is never sent", () => {
@@ -1214,6 +1247,7 @@ test("G1a: a setting the owner changed is kept across polls and sent; an untouch
   assert.strictEqual(v.draft.leaveSeed, true, "untouched leave_seed follows the router");
   assert.ok(!("leave_seed" in H.toParams(v.draft)));
   assert.strictEqual(H.toParams(v.draft).enabled, false);
+  assert.ok(!("leave_seed" in H.toParams(v.draft)));
   v.draft.leaveSeed = false;
   v.accept(status({ seed: seed(true) }));
   assert.strictEqual(H.toParams(v.draft).leave_seed, false);
@@ -1471,7 +1505,7 @@ test("G4: the switch is part of the draft and Save sends leave_seed; Discard put
   await new Promise((r) => setImmediate(r));
   resolve({ ok: true });
   await pending;
-  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: true, profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
+  assert.deepStrictEqual(v.calls[0], ["set_config", { profiles: [{ iccid: A }, { iccid: B }, { iccid: C }], leave_seed: true }]);
 });
 
 // ---- G5: the setup-profile tag ----

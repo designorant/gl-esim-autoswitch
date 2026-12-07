@@ -2,7 +2,7 @@
 -- Pure apart from the injected primitives; runs under Lua 5.1 and LuaJIT.
 -- p: the primitives of app.lua (read_file, write_file, rename, remove, json, now, date, new_cursor) plus run_cli
 --   (rearm_seed only). run is never called: get_status reads files only (the config, the state copies, the event
---   log), so it never blocks nginx on the eSIM service or a shell command. rearm_seed runs one fixed command
+--   log, /proc/uptime), so it never blocks nginx on the eSIM service or a shell command. rearm_seed runs one fixed command
 --   (rearm.ask), so the page needs no nixio.
 -- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p, params) -> {ok = true} |
 --   {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
@@ -20,6 +20,7 @@ local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
 local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
+local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
 
@@ -48,15 +49,26 @@ local function switch_of(s)
   return { from = sw.from, to = sw.to, started_at = sw.started_at }
 end
 
--- The setup-profile rule (seed.lua) for the page. attempt_id: the latch's (rearm_seed sends it back). switch_at: when the rule would fire, only while its timer runs,
--- the latch is clear and a target exists. The target goes out as its name and the last 4 digits of its ICCID.
-local function seed_of(cfg, s, list)
+-- The setup-profile rule (seed.lua) for the page. attempt_id: the latch's (rearm_seed sends it back).
+-- outage_minutes: the minutes the rule waits (seed.minutes). The countdown (dead_since, switch_at, the target by
+-- name and the last 4 digits of its ICCID) only while the service runs, leave_seed is on, the fresh card list's
+-- active row is the setup profile the timer runs for and a target exists. switch_at comes from the monotonic due
+-- time (since_mono + the wait) and the monotonic time now (mono_now, /proc/uptime), translated to wall time now;
+-- without either it is left out. Never from the wall-clock dead_since, which a clock step moves.
+local function seed_of(cfg, s, list, running, kind, active_row, now, mono_now)
   local sd = s.seed
+  local out = { leave_seed = cfg.leave_seed == true, recovery_used = sd.recovery_used ~= nil,
+    attempt_id = sd.recovery_used and sd.recovery_used.attempt_id or nil, outage_minutes = seed.minutes(cfg) }
   local target = sd.dead_since ~= nil and sd.target or nil
-  return { leave_seed = cfg.leave_seed == true, dead_since = sd.dead_since, recovery_used = sd.recovery_used ~= nil,
-    attempt_id = sd.recovery_used and sd.recovery_used.attempt_id or nil,
-    switch_at = (target and sd.recovery_used == nil) and sd.dead_since + seed.minutes(cfg) * 60 or nil,
-    target_iccid_tail = target and target:sub(-4) or nil, target_name = target and card.namer(cfg, list)(target) or nil }
+  if not (running and out.leave_seed and target and sd.recovery_used == nil and kind == "seed"
+    and active_row and active_row.iccid == sd.iccid) then
+    return out
+  end
+  out.dead_since, out.target_iccid_tail, out.target_name = sd.dead_since, target:sub(-4), card.namer(cfg, list)(target)
+  if type(sd.since_mono) == "number" and type(mono_now) == "number" and mono_now >= (sd.last_mono or sd.since_mono) then
+    out.switch_at = now + math.max(0, sd.since_mono + out.outage_minutes * 60 - mono_now)
+  end
+  return out
 end
 
 function M.get_status(p)
@@ -92,7 +104,8 @@ function M.get_status(p)
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
-    active_kind = kind, active_label = active_row and active_row.name or nil, seed = seed_of(cfg, s, list),
+    active_kind = kind, active_label = active_row and active_row.name or nil,
+    seed = seed_of(cfg, s, list, running, kind, active_row, now, observe.parse_uptime(p.read_file("/proc/uptime"))),
     unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),
     adjust_pending = p.read_file(paths.adjust) ~= nil,

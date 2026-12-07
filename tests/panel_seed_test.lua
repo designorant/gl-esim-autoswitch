@@ -7,12 +7,33 @@ local F, C = P.F, P.C
 local SEED_ON = { { iccid = F.SEED, class = 1, name = "Data used up", active = true },
   { iccid = F.A, class = 2, name = "Alpha", active = false } }
 
-local function status(over, uci)
+local UPTIME = "/proc/uptime"
+
+-- get_status over a live copy (over replaces its top-level keys); uptime: /proc/uptime's text (default 5000 s).
+local function status(over, uci, uptime)
   local o = { card = SEED_ON, card_at = C.T0 - 10, saved_at = C.T0 - 10, active_iccid = F.SEED }
   for k, v in pairs(over or {}) do
     o[k] = v
   end
-  return panel.get_status(P.router({ [C.LIVE] = C.state(o) }, nil, uci and { uci = uci } or nil))
+  local files = { [C.LIVE] = C.state(o), [UPTIME] = uptime == nil and "5000.00 9000.00\n" or uptime or nil }
+  return panel.get_status(P.router(files, nil, uci and { uci = uci } or nil))
+end
+
+-- A running timer 120 s old: started at uptime 4880, last reading at 4990.
+local function timer(over)
+  local sd = { iccid = F.SEED, dead_since = C.T0 - 120, since_mono = 4880, last_mono = 4990, last_tick = 7,
+    readings = 5, target = F.A }
+  for k, v in pairs(over or {}) do
+    sd[k] = v
+  end
+  return { seed = sd }
+end
+
+local function EF_merge(a, b)
+  for k, v in pairs(b) do
+    a[k] = v
+  end
+  return a
 end
 
 local function main_with(options)
@@ -25,20 +46,45 @@ end
 
 return {
   ["get_status.seed: while the timer runs, when it fires and to which profile, by tail and name"] = function(t)
-    local st = status({ seed = { iccid = F.SEED, dead_since = C.T0 - 120, target = F.A } },
-      main_with({ leave_seed = "1", outage_minutes = "15" }))
+    -- Ruling F10: the fixture timer now carries its monotonic fields, and the reply its outage_minutes.
+    local st = status(timer(), main_with({ leave_seed = "1", outage_minutes = "15" }))
     t.eq({ st.active_kind, st.active_label }, { "seed", "Data used up" })
     t.eq(st.seed, { leave_seed = true, dead_since = C.T0 - 120, switch_at = C.T0 - 120 + 900, recovery_used = false,
-      target_iccid_tail = F.A:sub(-4), target_name = "Alpha" })
+      target_iccid_tail = F.A:sub(-4), target_name = "Alpha", outage_minutes = 15 })
   end,
 
   ["get_status.seed: no switch_at without a running timer, a target, or with the latch set"] = function(t)
     local st = status(nil, main_with({}))
-    t.eq(st.seed, { leave_seed = false, recovery_used = false })
+    t.eq(st.seed, { leave_seed = false, recovery_used = false, outage_minutes = 10 })
     st = status({ seed = { iccid = F.SEED, dead_since = C.T0 - 60 } }, main_with({ leave_seed = "1" }))
     t.eq(st.seed.switch_at, nil, "no target")
     st = status({ seed = { recovery_used = { seed = F.SEED, target = F.A, at = C.T0 - 900 } } })
     t.eq({ st.seed.recovery_used, st.seed.switch_at }, { true, nil })
+  end,
+
+  ["get_status.seed: no countdown with the service stopped, leave_seed off or another profile active"] = function(t)
+    local on = main_with({ leave_seed = "1" })
+    local function countdown(seed)
+      return { seed.dead_since, seed.switch_at, seed.target_name, seed.target_iccid_tail }
+    end
+    t.eq(countdown(status(EF_merge(timer(), { saved_at = C.T0 - 91 }), on).seed), {}, "stopped mid-countdown")
+    t.eq(countdown(status(timer(), main_with({})).seed), {}, "leave_seed off")
+    local other = { { iccid = F.SEED, class = 1, name = "Data used up", active = false },
+      { iccid = F.A, class = 2, name = "Alpha", active = true } }
+    t.eq(countdown(status(EF_merge(timer(), { card = other }), on).seed), {}, "the card is on another profile")
+    t.eq(countdown(status(EF_merge(timer(), { card_at = C.T0 - 91 }), on).seed), {}, "no fresh card list")
+    t.eq(status(timer(), on).seed.outage_minutes, 10, "outage_minutes always")
+  end,
+
+  ["get_status.seed.switch_at follows the monotonic clock, not a stepped wall clock"] = function(t)
+    local on = main_with({ leave_seed = "1" })
+    -- The wall clock stepped back an hour after the timer started: dead_since is an hour later than it should be.
+    local st = status(timer({ dead_since = C.T0 + 3600 - 120 }), on)
+    t.eq(st.seed.switch_at, C.T0 + 600 - 120, "600 s after the monotonic start, translated to now")
+    t.eq(status(timer(), on, "5600.00 1\n").seed.switch_at, C.T0, "past due: now")
+    t.eq(status(timer(), on, false).seed.switch_at, nil, "no uptime")
+    t.eq(status(timer(), on, "4000.00 1\n").seed.switch_at, nil, "uptime before the last reading: a reboot")
+    t.eq(status(timer({ since_mono = false }), on).seed.switch_at, nil, "no monotonic start")
   end,
 
   ["get_status.seed.attempt_id: the latch's own id, the literal legacy for an id-less one, none when clear"] =

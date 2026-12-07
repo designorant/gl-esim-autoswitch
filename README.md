@@ -427,7 +427,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 - A power cut can lose up to `flush_minutes` (10 minutes) or `flush_mb` (50 MB)
   of counting, whichever comes first. A clean stop or reboot loses no saved count: on
   stop the service runs `esim-autoswitchd flush`, which copies the live state to
-  flash when it is newer. If the daemon has not exited after 30 s, the copy is
+  flash when it is newer or further along. If the daemon has not exited after 30 s, the copy is
   skipped and logged to the system log (`logread -e esim_autoswitch`). Flash
   writes are synced before they replace the old file.
 - A switch made outside the daemon can book up to one tick of traffic (30 s by

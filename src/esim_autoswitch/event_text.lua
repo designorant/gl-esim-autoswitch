@@ -44,7 +44,8 @@ M.REARM_REFUSED = {
   invalid = "the request file could not be read",
 }
 
--- Why a switch was cancelled just before its enable (daemon_act veto), other than recovery turned off.
+-- Why a switch was cancelled before its enable (daemon_act: a veto, or "save" for a failed flash save), other than
+-- recovery turned off.
 M.CANCELLED = {
   target = "it is no longer an eligible plan in the settings",
   unreadable = "the settings could not be read",

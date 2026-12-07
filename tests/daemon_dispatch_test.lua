@@ -1,6 +1,7 @@
 -- The dispatch protocol for every enable: snapshot, the prepared save (with its undo), one final check with no other
 -- I/O before the modem call (a Seed Profile recovery saves `dispatching` in between), undo on veto, logs after the
--- modem call, and the restart rules (prepared = never sent: undone; dispatching or used = used).
+-- modem call, and the restart rules (a prepared recovery = never sent: undone; dispatching or used = used; a
+-- prepared ordinary switch waits for the first valid card reading: daemon_resolve_test).
 local D = require("daemon_fixtures")
 local EF = require("engine_fixtures")
 local A, B, C, S, T0 = EF.A, EF.B, EF.C, EF.S, EF.T0

@@ -8,7 +8,9 @@
 --   seed.since_mono, seed.last_mono), never on wall time; seed.dead_since (wall time) is for display only. A reading
 --   continues the timer only when it is the very next tick (obs.tick_no = seed.last_tick + 1: a tick the engine
 --   discarded, or one that raised, breaks the run), its monotonic time has not gone backwards (a reboot) and is at
---   most 3 ticks after the last one; a broken run stops, and the next dead reading starts it again. It runs only on an unconfigured setup profile (card.kind "seed"), with
+--   most 1.5 ticks (tick_s) after the last one. A larger gap means a scheduled check was missed: the interval
+--   restarts at this reading. Any other broken run stops, and the next dead reading starts it again. It runs only
+--   on an unconfigured setup profile (card.kind "seed"), with
 --   switching enabled, leave_seed on and the latch (recovery_used) clear. Any other tick drops it: an unknown or
 --   live reading, a tick without a monotonic time, another kind or ICCID, a pending or interrupted switch (any tick
 --   that began mid-switch), the stock_cap or no_interface alert, a blown hourly fuse or the first tick ever.
@@ -69,13 +71,17 @@ local function eligible(ctx)
     and s.last_tick_at ~= nil and type(ctx.obs.mono) == "number" and type(ctx.obs.tick_no) == "number"
 end
 
--- Whether this dead reading continues the running timer: same ICCID, the very next tick, monotonic time not gone
--- backwards and at most 3 ticks after the last reading.
-local function continues(ctx, iccid)
+-- How this dead reading relates to the running timer: "next" continues it (same ICCID, the very next tick,
+-- monotonic time not gone backwards and at most 1.5 ticks after the last reading); "gap" is the same run but
+-- later than that (a scheduled check was missed); nil: anything else.
+local function link(ctx, iccid)
   local sd, mono = ctx.s.seed, ctx.obs.mono
-  return sd.dead_since ~= nil and sd.iccid == iccid and type(sd.last_mono) == "number"
+  if not (sd.dead_since ~= nil and sd.iccid == iccid and type(sd.last_mono) == "number"
     and type(sd.since_mono) == "number" and type(sd.readings) == "number" and sd.last_tick == ctx.obs.tick_no - 1
-    and mono >= sd.last_mono and mono - sd.last_mono <= 3 * (ctx.cfg.tick_s or 30)
+    and mono >= sd.last_mono) then
+    return nil
+  end
+  return mono - sd.last_mono <= 1.5 * (ctx.cfg.tick_s or 30) and "next" or "gap"
 end
 
 local function stop_timer(sd)
@@ -98,13 +104,15 @@ end
 function M.track(ctx)
   local sd, now, mono = ctx.s.seed, ctx.obs.now, ctx.obs.mono
   local iccid = ctx.kind_row and ctx.kind_row.iccid
-  if not eligible(ctx) or M.dead(ctx.obs) ~= true then
+  local counts = eligible(ctx) and M.dead(ctx.obs) == true
+  local how = counts and link(ctx, iccid)
+  if not counts then
     stop_timer(sd)
-  elseif continues(ctx, iccid) then
+  elseif how == "next" then
     sd.readings, sd.last_mono, sd.last_tick = sd.readings + 1, mono, ctx.obs.tick_no
-  elseif sd.dead_since ~= nil and sd.iccid == iccid then
-    stop_timer(sd) -- a broken run (a skipped tick, a gap, a reboot) starts again on the next dead reading
-  else
+  elseif how ~= "gap" and sd.dead_since ~= nil and sd.iccid == iccid then
+    stop_timer(sd) -- a broken run (a skipped tick, a reboot) starts again on the next dead reading
+  else -- a new run, or a missed check: the interval restarts at this reading
     stop_timer(sd)
     sd.iccid, sd.dead_since, sd.since_mono, sd.last_mono, sd.last_tick, sd.readings =
       iccid, now, mono, mono, ctx.obs.tick_no, 1

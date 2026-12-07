@@ -81,14 +81,38 @@ return {
     local x = sim()
     F.step(x, { card = S, obs = DEAD })
     t.ok(since(x) ~= nil, "running")
+    -- Ruling H1 flips "more than 3 ticks since the last one" (nil, then a fresh start on the next reading): a gap
+    -- over 1.5 ticks restarts the interval at the later reading.
     F.step(x, { card = S, obs = DEAD, dt = 91 })
-    t.eq(since(x), nil, "more than 3 ticks since the last one")
+    t.eq({ since(x), x.state.seed.readings }, { x.now, 1 }, "more than 1.5 ticks since the last one: restarted here")
     F.step(x, { card = S, obs = DEAD })
-    t.eq(since(x), x.now, "a fresh start")
+    t.eq(x.state.seed.readings, 2, "the restarted run continues")
     F.step(x, { card = S, obs = DEAD, dt = -5 })
     t.eq(since(x), nil, "time went backwards")
     F.step(x, { card = S, obs = DEAD, dt = 90 })
-    t.eq(since(x), x.now, "exactly 3 ticks is no gap")
+    t.eq(since(x), x.now, "a fresh start after the break")
+  end,
+
+  ["a missed scheduled check restarts the interval: two dead readings 60 s apart never switch"] = function(t)
+    local x = sim({ outage_minutes = 1 })
+    F.step(x, { card = S, obs = DEAD })
+    local actions = F.step(x, { card = S, obs = DEAD, dt = 60 }) -- the next tick number, one check missed
+    t.eq(F.enables(actions), {}, "60 s with one check missed is not a continuous minute")
+    t.eq({ since(x), x.state.seed.readings, x.state.seed.since_mono }, { x.now, 1, x.mono }, "restarted here")
+    t.eq(F.enables(F.step(x, { card = S, obs = DEAD })), {}, "30 s into the restarted run")
+    t.eq(F.enables(F.step(x, { card = S, obs = DEAD })), { A }, "a continuous minute")
+  end,
+
+  ["the gap bound is 1.5 ticks on the monotonic clock, whatever the wall clock says"] = function(t)
+    local x = sim({ tick_s = 20 })
+    F.step(x, { card = S, obs = DEAD, dt = 20 })
+    local start = since(x)
+    F.step(x, { card = S, obs = DEAD, dt = 30, mono_dt = 30 })
+    t.eq({ since(x), x.state.seed.readings }, { start, 2 }, "exactly 1.5 ticks continues")
+    F.step(x, { card = S, obs = DEAD, dt = 20, mono_dt = 31 })
+    t.eq({ since(x), x.state.seed.readings }, { x.now, 1 }, "31 s on a 20 s tick restarts")
+    F.step(x, { card = S, obs = DEAD, dt = 200, mono_dt = 20 })
+    t.eq(x.state.seed.readings, 2, "a wall clock jump alone is no gap")
   end,
 
   ["a guard resets it; when it clears a fresh interval starts"] = function(t)

@@ -68,6 +68,7 @@ module.exports = (function () {
     { field: "leaveSeed", base: "baseLeaveSeed", param: "leave_seed",
       read: function (s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; } }
   ];
+  var LEAVE = GLOBALS[1];
 
   // The draft: what the owner changed this session, never a copy of stored values.
   // edits[iccid] holds only the fields changed; seen[iccid][field] the router's value when that edit was made (to
@@ -572,9 +573,25 @@ module.exports = (function () {
     return { key: "now_none" };
   };
 
+  // The recovery switch is on the page: the card is on its Seed Profile, no switch is pending (the Seed Profile block is
+  // hidden then) and the status reports leave_seed.
+  H.recoveryShown = function (s) {
+    return !!s && !s.switch && s.active_kind === "seed" && LEAVE.read(s) !== null;
+  };
+
+  // A recovery edit the page no longer shows is never saved: { draft, dropped } with that one edit taken back when the
+  // switch is hidden. Other edits stay.
+  H.dropHidden = function (d, s) {
+    if (!d || !touched(d, LEAVE) || H.recoveryShown(s)) return { draft: d, dropped: false };
+    var out = copy(d);
+    out[LEAVE.field] = out[LEAVE.base];
+    return { draft: out, dropped: true };
+  };
+
   // The header's view model: what runs now (now), the setup-profile part (seed) and the freshness.
   H.headerView = function (s, d, ageS, sinceS) {
-    return { enabled: d.enabled, leaveSeed: d.leaveSeed, leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
+    return { enabled: d.enabled, leaveSeed: d.leaveSeed, showLeave: H.recoveryShown(s) && typeof d.leaveSeed === "boolean",
+      leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
       seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
   };
 
@@ -779,6 +796,7 @@ module.exports = (function () {
     W + ".esa-seed-hint{margin:4px 0 0;color:var(--text-weak);font-size:13px;line-height:1.5}",
     W + ".esa-rearm{margin-top:8px}" + W + ".esa-rearm .gl-btn{margin:0;min-width:110px;height:40px}",
     W + ".esa-rearm-tips{margin-top:8px}",
+    W + ".esa-dropped{flex:1 1 100%;margin:0;text-align:right;color:var(--text-weak);font-size:13px;line-height:1.5}",
     W + ".esa-unsaved{color:" + INK("warning") + ";font-size:14px;font-weight:700}",
     // The profiles table (hand-made in the stock table look: gl-table is ElTable, whose fixed columns cannot stack).
     // No gutter of our own: gl-card's container pads 20 px, and the first and last cells drop their side padding, so the
@@ -1014,7 +1032,7 @@ module.exports = (function () {
     var t = vm.tr, out = sv.lines.map(function (l) {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
-    if (typeof hv.leaveSeed === "boolean") out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
+    if (hv.showLeave) out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
       render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.draft.leaveSeed = v; },
         { disabled: vm.saving, ref: "esa-leave", describedby: "esa-leave-help" }),
       h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
@@ -1034,6 +1052,8 @@ module.exports = (function () {
   render.saveBar = function (h, vm, hv) {
     var t = vm.tr;
     return h("div", { staticClass: "esa-save" }, [
+      // A quiet line (no role): the live region already said it once.
+      vm.dropNote ? h("p", { staticClass: "esa-dropped" }, t("seed_edit_dropped")) : null,
       hv.dirty ? h("span", { staticClass: "esa-unsaved" }, t("unsaved")) : null,
       hv.dirty ? render.button(h, t("discard"), vm.discard, { disabled: vm.saving }) : null,
       render.button(h, t("save"), vm.save, { type: "primary", disabled: !hv.dirty || vm.saving || !vm.canSave,
@@ -1428,7 +1448,7 @@ module.exports = (function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
         announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false, rearming: false,
-        colsOpen: false };
+        colsOpen: false, dropNote: false };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -1469,11 +1489,14 @@ module.exports = (function () {
       },
       // Writes to the live region; the same text twice is made different so it is spoken again.
       say: function (text) { this.announce = text === this.announce ? text + "\u00a0" : text; },
-      // Announces a switch, the freshness warning coming or going, and the router not answering (or answering again).
-      notice: function () {
+      // Announces a switch, the freshness warning coming or going, and the router not answering (or answering again);
+      // extra (optional) is said after it in the same message, so neither overwrites the other.
+      notice: function (extra) {
         var next = H.watchState(this.status, this.ageS(), this.loadError, this.sinceS()), a = H.announcement(this.watched, next);
+        var parts = a ? [this.tr(a.key, a.values) + (a.also ? " " + this.tr(a.also.key, a.also.values) : "")] : [];
         this.watched = next;
-        if (a) this.say(this.tr(a.key, a.values) + (a.also ? " " + this.tr(a.also.key, a.also.values) : ""));
+        if (extra) parts.push(extra);
+        if (parts.length) this.say(parts.join(" "));
       },
       // Seconds since the last reply arrived (the page's own clock).
       sinceS: function () { return this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0; },
@@ -1515,15 +1538,18 @@ module.exports = (function () {
         }, function () { vm.loadError = true; vm.notice(); })
           .then(function () { vm.loading = false; vm.busy = false; });
       },
-      // A get_status reply. Only a usable one feeds the draft; unsaved edits are always kept.
+      // A get_status reply. Only a usable one feeds the draft; unsaved edits are kept, except a recovery edit whose
+      // switch is no longer shown (H.dropHidden): it is dropped and said once, with a quiet line by Save.
       accept: function (s) {
         if (!s || typeof s !== "object") { this.loadError = true; this.notice(); return; }
         this.loadError = false;
         this.status = s;
         this.receivedAt = this.nowMs = this.clock();
-        this.notice();
-        if (!H.usable(s)) return;
-        this.draft = H.rebase(this.draft, s);
+        if (!H.usable(s)) { this.notice(); return; }
+        var r = H.dropHidden(H.rebase(this.draft, s), s);
+        this.draft = r.draft;
+        if (r.dropped) this.dropNote = true;
+        this.notice(r.dropped ? this.tr("seed_edit_dropped") : "");
         this.checkDialog();
       },
       // P3: a dialog follows its ICCID; when the row is gone it closes and says so.
@@ -1542,6 +1568,7 @@ module.exports = (function () {
       },
       discard: function () {
         this.draft = H.makeDraft(this.status);
+        this.dropNote = false;
         this.refused = null;
         this.ordering = false;
         this.closeDialog();
@@ -1780,7 +1807,7 @@ module.exports = (function () {
         return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
           vm.report(r, "saved", "save");
           ok = !!(r && r.ok);
-          if (ok) vm.draft = H.afterSave(vm.draft, params);
+          if (ok) { vm.draft = H.afterSave(vm.draft, params); vm.dropNote = false; }
         }, function () { vm.report(null, "saved", "save"); })
           .then(function () { vm.saving = false; vm.focusAfter(H.focusAfterSave(ok)); return vm.fetch(); });
       },

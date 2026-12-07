@@ -42,6 +42,7 @@
         "fresh_switching": "Switching profile…",
         "unsaved": "Unsaved changes",
         "discarded": "Changes discarded.",
+        "seed_edit_dropped": "The Seed Profile recovery change was dropped: the card is no longer on its Seed Profile.",
         "announce_switched": "Now using {name}.",
         "announce_back": "Updating again.",
         "discard": "Discard",

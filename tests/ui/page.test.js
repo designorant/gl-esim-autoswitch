@@ -522,7 +522,11 @@ function pageStates() {
   const removed = ready();
   removed.openRemove(B);
   removed.confirmRemove();
-  return { clean, dirty, edit, usage, confirm, saving, ordering, failed, removing, removed };
+  // Q3: a recovery edit dropped when the card left the Seed Profile (the quiet line by Save).
+  const dropped = readyWith(seedStatus({ leave_seed: false }));
+  dropped.draft.leaveSeed = true;
+  dropped.accept(status());
+  return { clean, dirty, edit, usage, confirm, saving, ordering, failed, removing, removed, dropped };
 }
 
 test("T2: every button, switch, field, menu item and dialog in every state has an accessible name", () => {
@@ -1247,20 +1251,22 @@ test("K2 set_config: enabled goes only when the owner changed the master switch;
 
 test("G1a: a setting the owner changed is kept across polls and sent; an untouched leave_seed is never sent", () => {
   const seed = (on) => ({ leave_seed: on, recovery_used: false });
+  // Q3 ruling: the recovery switch is edited only on the Seed Profile (elsewhere a recovery edit is dropped), so the
+  // replies are on the Seed Profile.
   const v = vm({ loading: false });
-  v.accept(status({ seed: seed(false) }));
+  v.accept(seedStatus(seed(false)));
   v.draft.enabled = false;
-  v.accept(status({ seed: seed(true) }));
+  v.accept(seedStatus(seed(true)));
   assert.strictEqual(v.draft.enabled, false);
   assert.strictEqual(v.draft.leaveSeed, true, "untouched leave_seed follows the router");
   assert.ok(!("leave_seed" in H.toParams(v.draft)));
   assert.strictEqual(H.toParams(v.draft).enabled, false);
   assert.ok(!("leave_seed" in H.toParams(v.draft)));
   v.draft.leaveSeed = false;
-  v.accept(status({ seed: seed(true) }));
+  v.accept(seedStatus(seed(true)));
   assert.strictEqual(H.toParams(v.draft).leave_seed, false);
   // Changed elsewhere to the owner's own value: nothing left to send, no conflict.
-  v.accept(status({ enabled: false, seed: seed(false) }));
+  v.accept(seedStatus(seed(false), { enabled: false }));
   assert.strictEqual(H.isDirty(v.draft), false);
   assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
 });
@@ -2101,4 +2107,52 @@ test("Q2 (Sol): swap A/B and remove D; another admin moves only D to the front: 
   removeRow(w, D);
   w.accept(four([C, A, B, D]));
   assert.deepStrictEqual(H.conflicts(w.draft, w.status), [{ field: "order" }], "C moved among the kept rows: a conflict");
+});
+
+const DROPPED = "The Seed Profile recovery change was dropped: the card is no longer on its Seed Profile.";
+const leaveSwitch = (v) => find(render(v), (n) => n.tag === "gl-switch" && n.data.attrs["aria-label"] === LEAVE)[0];
+const saveGroup = (v) => find(render(v), (n) => n.data.staticClass === "esa-save")[0];
+
+test("Q3: the card leaves the Seed Profile with an unsaved recovery edit: that edit is dropped and said once; other edits stay", async () => {
+  const v = readyWith(seedStatus({ leave_seed: false }), { replies: saveOk() });
+  leaveSwitch(v).data.on.change(true);
+  v.move(C, -1);
+  assert.strictEqual(H.toParams(v.draft).leave_seed, true);
+  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
+  assert.strictEqual(leaveSwitch(v), undefined, "the switch is gone");
+  assert.ok(!("leave_seed" in H.toParams(v.draft)), JSON.stringify(H.toParams(v.draft)));
+  assert.deepStrictEqual(v.draft.order, [A, C, B], "the reorder is untouched");
+  assert.strictEqual(H.isDirty(v.draft), true);
+  assert.ok(v.announce.includes(DROPPED), v.announce);
+  assert.strictEqual(v.announce, "Now using Travel EU. " + DROPPED, "one string: the switch, then the dropped edit");
+  const line = find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped")[0];
+  assert.strictEqual(text(line), DROPPED);
+  assert.strictEqual((line.data.attrs || {}).role, undefined, "a quiet line, not a second alert");
+  const said = v.announce;
+  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
+  assert.strictEqual(v.announce, said, "said once");
+  await v.save();
+  assert.ok(!("leave_seed" in v.calls[0][1]));
+  assert.strictEqual(find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped").length, 0, "a successful Save clears the line");
+});
+
+test("Q3: a recovery edit that was the only change: the draft is clean, the line still shows; a pending switch hides and drops it too; Discard clears the line", () => {
+  const v = readyWith(seedStatus({ leave_seed: false }));
+  leaveSwitch(v).data.on.change(true);
+  v.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
+  assert.strictEqual(H.isDirty(v.draft), false);
+  assert.strictEqual(text(find(saveGroup(v), (n) => n.data.staticClass === "esa-dropped")), DROPPED);
+  const w = readyWith(seedStatus({ leave_seed: false }));
+  leaveSwitch(w).data.on.change(true);
+  w.move(C, -1);
+  w.accept(seedStatus({ leave_seed: false }, { switch: { from: SEED, to: A, started_at: 1799999990 } }));
+  assert.strictEqual(leaveSwitch(w), undefined);
+  assert.ok(!("leave_seed" in H.toParams(w.draft)));
+  assert.ok(w.announce.includes(DROPPED));
+  w.discard();
+  assert.strictEqual(find(saveGroup(w), (n) => n.data.staticClass === "esa-dropped").length, 0);
+  // An untouched switch that disappears drops nothing and says nothing.
+  const u = readyWith(seedStatus({ leave_seed: false }));
+  u.accept(status({ seed: { leave_seed: false, recovery_used: false } }));
+  assert.ok(!u.announce.includes(DROPPED));
 });

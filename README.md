@@ -10,6 +10,25 @@ profile, and a page in the admin UI.
 **Status: not built yet.** The repository holds the verified groundwork below.
 This is a community project and is not affiliated with GL.iNet.
 
+## Requirements
+
+- **A SIMPoYo eSIM Physical Card.** This is the removable card that stores eSIM profiles:
+  [product page](https://www.gl-inet.com/en-gb/products/simpoyo-esim-physical-card).
+  Do not confuse it with the standard SIMPoYo SIM Card, which is an ordinary data SIM and cannot hold eSIM
+  profiles. The names are close and the wrong one is easy to buy.
+- **A GL.iNet cellular router that supports the card.** GL.iNet lists the supported models on its
+  [eSIM Management](https://docs.gl-inet.com/router/en/4/interface_guide/esim_management/) page. In December 2026
+  that list was GL-X3000 (Spitz AX), GL-XE3000 (Puli AX), GL-X2000 (Spitz Plus) and GL-E750V2 (Mudi V2), plus some
+  older models depending on their modem. The GL-E5800 (Mudi 7) has a built-in eSIM and treats the card as a regular
+  SIM.
+- **The card set up and its profiles installed**, following GL.iNet's tutorial:
+  [Use eSIM Physical Card with GL.iNet routers](https://docs.gl-inet.com/router/en/4/tutorials/how_to_use_esim_physical_card_with_glinet_routers/).
+  This project switches between profiles that are already on the card. It does not buy or install them.
+- **SSH access to the router**, to install.
+
+Only the GL-X3000 on firmware 4.8.5 has been tested. Other supported models may differ in modem and interface
+names.
+
 ## Design mockup
 
 ![Design mockup of the eSIM Auto Switch page](docs/mockup.png)

@@ -55,7 +55,9 @@ local function start(ctx, from, to, reason)
   tick.emit(ctx, { type = "enable", iccid = to })
 end
 
--- No switch in progress: raise unmanaged, track the outage, and switch away from an ineligible active profile.
+-- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
+-- from an ineligible active profile. With switching disabled or an unmanaged active profile no selection decision
+-- applies, so exhausted and fuse clear.
 function M.decide(ctx)
   local s, cfg, obs, now = ctx.s, ctx.cfg, ctx.obs, ctx.obs.now
   local active = ctx.card
@@ -64,15 +66,15 @@ function M.decide(ctx)
   local managed = pcfg ~= nil and row ~= nil and tonumber(row.class) == 2
   tick.alert(ctx, "unmanaged", not managed)
   if not cfg.enabled or not managed then
+    tick.alert(ctx, "exhausted", false)
+    tick.alert(ctx, "fuse", false)
     return
   end
 
-  local since, fired = policy.outage(s, cfg, obs)
-  s.outage_since = since
-  if fired then
+  if ctx.outage_fired then
     tick.cooldown(ctx, active)
+    tick.log(ctx, "outage", { iccid = active, since = s.outage_since })
     s.outage_since = nil
-    tick.log(ctx, "outage", { iccid = active, since = since })
   end
 
   local ok, reason = policy.eligibility(cfg, pcfg, s.profiles[active], row, s.roaming, now)

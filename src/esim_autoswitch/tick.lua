@@ -1,10 +1,10 @@
--- The working context of one engine tick: ctx = {cfg, obs, s, actions, saved, card}.
+-- The working context of one engine tick: ctx = {cfg, obs, s, actions, saved, card, outage_fired}.
 -- ctx.s is the tick's own deep copy of the state; these helpers change ctx only, never the engine's inputs.
 
 local M = {}
 
 function M.new(cfg, s, obs, card)
-  return { cfg = cfg, obs = obs, s = s, actions = {}, saved = false, card = card }
+  return { cfg = cfg, obs = obs, s = s, actions = {}, saved = false, card = card, outage_fired = false }
 end
 
 function M.emit(ctx, action)

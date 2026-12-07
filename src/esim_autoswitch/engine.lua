@@ -1,5 +1,6 @@
 -- The tick engine (spec rules 1, 3-9, 11, 12, 14). Pure: engine.tick(cfg, state, obs) -> state', actions.
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
+-- A tick whose obs.now is not a finite number returns the state unchanged and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
 -- {type="adjust_done"} (delete adjust.json), {type="enable", iccid}. At most one save per tick, always before enable.
 
@@ -45,6 +46,9 @@ local function normalize(state)
   if type(s.unsaved_bytes) ~= "number" then
     s.unsaved_bytes = 0
   end
+  if type(s.last_tick_at) ~= "number" then
+    s.last_tick_at = nil
+  end
   local sw = s.switch
   if type(sw) ~= "table" or type(sw.from) ~= "string" or type(sw.to) ~= "string"
     or type(sw.started_at) ~= "number" then
@@ -57,11 +61,19 @@ local function normalize(state)
 end
 
 -- Books the tick's bytes, with the roaming flag from the start of the tick, to the profile active at the previous
--- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them). Then adopts the
--- card's active profile and re-reads roaming.
+-- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them). A baseline taken
+-- on another interface (state.last.ifname differs from cfg.ifname) is dropped: the sample only sets a new one.
+-- Then adopts the card's active profile and re-reads roaming.
 local function book(ctx)
   local s, obs = ctx.s, ctx.obs
-  local delta, last = usage.delta(s.last, obs.bytes)
+  local base = s.last
+  if type(base) == "table" and base.ifname ~= ctx.cfg.ifname then
+    base = nil
+  end
+  local delta, last = usage.delta(base, obs.bytes)
+  if last then
+    last.ifname = ctx.cfg.ifname
+  end
   local n, roaming = delta.rx + delta.tx, s.roaming == true
   if s.switch then
     s.switch.bytes = s.switch.bytes + n
@@ -109,19 +121,22 @@ local function adjust(ctx)
   tick.emit(ctx, { type = "adjust_done" })
 end
 
--- Rule 7, only with a sane clock. A changed config next_reset replaces the stored one (and its reset_day).
--- A "none" reset leaves next_reset nil, so it fires once per configured date.
+-- Rule 7. Every tick syncs the config's next_reset into state: a changed date replaces the stored one (and its
+-- reset_day); a removed one clears the schedule, so restoring the same date re-arms it. Resets fire only with a
+-- sane clock. A "none" reset leaves next_reset nil, so it fires once per configured date.
 local function resets(ctx)
-  if not ctx.obs.clock_ok then
-    return
-  end
   for _, p in ipairs(ctx.cfg.profiles or {}) do
-    if p.next_reset then
-      local e = tick.profile(ctx, p.iccid)
+    local e = ctx.s.profiles[p.iccid]
+    if not p.next_reset then
+      if e then
+        e.next_reset, e.reset_day, e.cfg_next_reset = nil, nil, nil
+      end
+    else
+      e = tick.profile(ctx, p.iccid)
       if e.cfg_next_reset ~= p.next_reset then
         e.next_reset, e.reset_day, e.cfg_next_reset = p.next_reset, nil, p.next_reset
       end
-      if e.next_reset then
+      if e.next_reset and ctx.obs.clock_ok then
         local next, day, periods = dates.roll(e.next_reset, p.repeat_rule, e.reset_day, ctx.obs.today)
         if periods > 0 then
           ctx.s.profiles = usage.reset(ctx.s.profiles, p.iccid)
@@ -154,14 +169,14 @@ local function prune_switch_times(s, now)
   s.switch_times = kept
 end
 
--- Rule 9: save after flush_mb of new traffic or flush_minutes since the last save (0 turns that trigger off).
+-- Rule 9: save after flush_mb of new traffic (0 turns that trigger off) or flush_minutes since the last save.
 local function flush(ctx)
   local s, cfg, now = ctx.s, ctx.cfg, ctx.obs.now
   if type(s.last_save_at) ~= "number" then
     s.last_save_at = now
   end
   local mb, minutes = cfg.flush_mb or 50, cfg.flush_minutes or 10
-  if (mb > 0 and s.unsaved_bytes >= mb * MB) or (minutes > 0 and now - s.last_save_at >= minutes * 60) then
+  if (mb > 0 and s.unsaved_bytes >= mb * MB) or now - s.last_save_at >= minutes * 60 then
     tick.save(ctx)
   end
   if ctx.saved then
@@ -169,16 +184,47 @@ local function flush(ctx)
   end
 end
 
+local function finite(n)
+  return type(n) == "number" and n == n and n > -math.huge and n < math.huge
+end
+
+-- A jump in obs.now since the last tick beyond max(300 s, 10 ticks), either way (a clock step or a long pause),
+-- restarts a running outage timer and a pending switch's timer, so neither fires on that tick. The first tick ever
+-- (no last_tick_at) is not a step.
+local function clock_step(ctx)
+  local s, now = ctx.s, ctx.obs.now
+  if s.last_tick_at == nil or math.abs(now - s.last_tick_at) <= math.max(300, 10 * (ctx.cfg.tick_s or 30)) then
+    return
+  end
+  if s.outage_since then
+    s.outage_since = now
+  end
+  if s.switch then
+    s.switch.started_at = now
+  end
+end
+
+-- Rule 5's timer runs on every tick, whatever cfg.enabled or the eSIM reading: no service starts it, service clears
+-- it. Failing over (switching.decide) needs a decision tick.
+local function track_outage(ctx)
+  ctx.s.outage_since, ctx.outage_fired = policy.outage(ctx.s, ctx.cfg, ctx.obs)
+end
+
 function M.tick(cfg, state, obs)
   local s = normalize(state)
+  if type(obs) ~= "table" or not finite(obs.now) then
+    return s, {}
+  end
   local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
   local switching_at_start = s.switch ~= nil
 
+  clock_step(ctx)
   book(ctx)
+  resets(ctx) -- before adjust, so a correction made on a reset day survives the reset
   adjust(ctx)
-  resets(ctx)
   signal(ctx)
   prune_switch_times(s, obs.now)
+  track_outage(ctx)
   if ctx.card then
     if switching_at_start then
       switching.progress(ctx)
@@ -190,6 +236,7 @@ function M.tick(cfg, state, obs)
     tick.alert(ctx, "stock_cap", obs.stock_cap == true)
   end
   flush(ctx)
+  s.last_tick_at = obs.now
   return s, ctx.actions
 end
 

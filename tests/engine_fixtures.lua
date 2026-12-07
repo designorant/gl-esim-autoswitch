@@ -60,8 +60,8 @@ end
 
 -- A running state: A active at home, counter baseline 0, saved at T0.
 function F.state(over)
-  return F.merge(F.merge(engine.new_state(), { active_iccid = F.A, last = { rx = 0, tx = 0 }, roaming = false,
-    last_save_at = F.T0 }), over)
+  return F.merge(F.merge(engine.new_state(), { active_iccid = F.A, last = { rx = 0, tx = 0, ifname = "rmnet_mhi0" },
+    roaming = false, last_save_at = F.T0 }), over)
 end
 
 -- A simulator: time starts at T0 and the rx counter at 0. sim.all collects every action.

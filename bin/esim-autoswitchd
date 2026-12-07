@@ -26,7 +26,8 @@ local function read_file(path)
   return data or ""
 end
 
-local function write_file(path, data)
+-- Plain io, for a router without nixio. With nixio, nixfile.write_file (synced) replaces it below.
+local function plain_write_file(path, data)
   local f, err = io.open(path, "wb")
   if not f then
     return false, err
@@ -63,7 +64,7 @@ end
 local prims = {
   run = exec.new({ popen = io.popen }).run,
   read_file = read_file,
-  write_file = write_file,
+  write_file = nix and nix.write_file or plain_write_file,
   rename = os.rename,
   remove = os.remove,
   json = json,

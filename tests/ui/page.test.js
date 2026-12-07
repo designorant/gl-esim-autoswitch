@@ -1855,3 +1855,26 @@ test("M3 (Sol ui:116): an added profile is appended to the router's latest order
   assert.deepStrictEqual(v.draft.order, [C, B, D, A]);
   assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ field: "order" }]);
 });
+
+test("M4 (Sol ui:166): when the router reaches the drafted value, that edit and its baseline clear; a later edit compares with the new value", () => {
+  const v = ready();
+  v.openEdit(C);
+  v.form.total_gb = "20";
+  v.applyEdit();
+  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "20" });
+  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
+  assert.strictEqual(v.draft.edits[C], undefined, "the router holds the drafted value: no edit left");
+  assert.strictEqual((v.draft.seen[C] || {}).total_gb, undefined, "and no baseline");
+  assert.strictEqual(H.isDirty(v.draft), false);
+  v.openEdit(C);
+  assert.strictEqual(v.form.total_gb, "20");
+  v.form.total_gb = "30";
+  v.applyEdit();
+  assert.strictEqual(v.dialog, null, "no conflict");
+  assert.deepStrictEqual(v.draft.edits[C], { total_gb: "30" });
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+  // Other fields of the same row stay drafted.
+  v.setEnabled(C, true);
+  v.accept(withProfile(C, { total_limit_bytes: 30e9 }));
+  assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
+});

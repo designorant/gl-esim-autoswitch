@@ -123,6 +123,16 @@ module.exports = (function () {
     if (H.orderEdited(d)) H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0 && !out.removed[k]) out.order.push(k); });
     else out.order = natural(out, H.order(s));
     Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
+    // A field the router now holds as drafted is no longer an edit: it and its baseline go, so a later edit compares
+    // with the router's new value.
+    s.profiles.forEach(function (p) {
+      var e = out.edits[p.iccid], seen = out.seen[p.iccid] || {}, now = H.baseForm(p);
+      if (!e) return;
+      Object.keys(e).forEach(function (f) {
+        if (same(f, norm(f, now[f]), norm(f, e[f]))) { delete e[f]; delete seen[f]; }
+      });
+      if (!Object.keys(e).length) { delete out.edits[p.iccid]; delete out.seen[p.iccid]; }
+    });
     GLOBALS.forEach(function (g) {
       var v = g.read(s);
       if (!touched(d, g)) out[g.field] = v;

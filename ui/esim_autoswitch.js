@@ -55,36 +55,79 @@ module.exports = (function () {
 
   H.order = function (s) { return s.profiles.map(function (p) { return p.iccid; }); };
 
+  // The page-wide settings: the draft key, its base key, and how to read the router's value. A setting the router
+  // does not report (null) is never shown or sent.
+  var GLOBALS = [
+    { field: "enabled", base: "baseEnabled", read: function (s) { return s.enabled; } },
+    { field: "leaveSeed", base: "baseLeaveSeed", param: "leave_seed",
+      read: function (s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; } }
+  ];
+
   // The draft: what the owner changed this session, never a copy of stored values.
-  // edits[iccid] holds only the fields changed; added[iccid] marks a card profile added to the list.
+  // edits[iccid] holds only the fields changed; seen[iccid][field] the router's value when that edit was made (to
+  // notice a change elsewhere); added[iccid] marks a card profile added to the list; orderMoved: the router's order
+  // changed while the owner's order was unsaved.
   H.makeDraft = function (s) {
     if (!H.usable(s)) return null;
-    return { baseEnabled: s.enabled, enabled: s.enabled, baseOrder: H.order(s), order: H.order(s), edits: {},
-      added: {} };
+    var d = { baseOrder: H.order(s), order: H.order(s), edits: {}, seen: {}, added: {}, orderMoved: false };
+    GLOBALS.forEach(function (g) { d[g.field] = d[g.base] = g.read(s); });
+    return d;
   };
 
   function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+  function touched(d, g) { return d[g.field] !== d[g.base]; }
+  // Two orders compared on the profiles both hold (a profile added or removed elsewhere is not a reorder).
+  function sameShared(a, b) {
+    var inB = function (k) { return b.indexOf(k) >= 0; }, inA = function (k) { return a.indexOf(k) >= 0; };
+    return sameList(a.filter(inB), b.filter(inA));
+  }
 
   H.isDirty = function (d) {
     if (!d) return false;
-    if (d.enabled !== d.baseEnabled || !sameList(d.order, d.baseOrder)) return true;
+    if (GLOBALS.some(function (g) { return touched(d, g); }) || !sameList(d.order, d.baseOrder)) return true;
     if (Object.keys(d.edits).some(function (k) { return Object.keys(d.edits[k]).length > 0; })) return true;
     return Object.keys(d.added).some(function (k) { return !d.added[k].saved; });
   };
 
-  // A new status under an existing draft. A clean draft follows the router; a dirty one keeps its edits, drops
-  // rows the router no longer has and appends rows it gained (set_config needs every configured ICCID).
+  // A new status under an existing draft. A clean draft follows the router. A dirty one keeps the owner's edits; every
+  // setting the owner did not change follows the router; rows the router no longer has drop out and rows it gained are
+  // appended (set_config needs every configured ICCID).
   H.rebase = function (d, s) {
     if (!H.usable(s)) return d;
     if (!d || !H.isDirty(d)) return H.makeDraft(s);
     var out = copy(d), configured = {};
+    out.seen = out.seen || {};
     s.profiles.forEach(function (p) { configured[p.iccid] = true; });
     Object.keys(out.added).forEach(function (k) { if (configured[k] || out.added[k].saved) delete out.added[k]; });
     out.order = out.order.filter(function (k) { return configured[k] || out.added[k]; });
     H.order(s).forEach(function (k) { if (out.order.indexOf(k) < 0) out.order.push(k); });
-    Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) delete out.edits[k]; });
-    out.baseEnabled = s.enabled;
+    Object.keys(out.edits).forEach(function (k) { if (out.order.indexOf(k) < 0) { delete out.edits[k]; delete out.seen[k]; } });
+    GLOBALS.forEach(function (g) {
+      var v = g.read(s);
+      if (!touched(d, g)) out[g.field] = v;
+      out[g.base] = v;
+    });
+    if (!sameList(d.order, d.baseOrder) && !sameShared(H.order(s), d.baseOrder)) out.orderMoved = true;
+    if (sameList(out.order, H.order(s))) out.orderMoved = false;
     out.baseOrder = H.order(s);
+    return out;
+  };
+
+  // What changed on the router since the owner edited it, as [{ iccid, field }] ({ field: "order" } for the order).
+  // A field counts only while the router's value differs both from what the owner saw and from the owner's value.
+  H.conflicts = function (d, s) {
+    var out = [];
+    if (!d || !H.usable(s)) return out;
+    Object.keys(d.edits).forEach(function (k) {
+      var live = s.profiles.filter(function (p) { return p.iccid === k; })[0];
+      var seen = (d.seen || {})[k] || {}, now = H.baseForm(live || null);
+      Object.keys(d.edits[k]).forEach(function (f) {
+        if (!own(seen, f)) return;
+        var cur = norm(f, now[f]);
+        if (!same(f, cur, seen[f]) && !same(f, cur, norm(f, d.edits[k][f]))) out.push({ iccid: k, field: f });
+      });
+    });
+    if (d.orderMoved && !sameList(d.order, d.baseOrder)) out.push({ field: "order" });
     return out;
   };
 
@@ -103,14 +146,45 @@ module.exports = (function () {
     return a === b;
   }
 
-  // The edits of one row after a form is applied: a field counts as changed only if it differs from the
-  // stored value; a field put back to the stored value is no longer an edit.
-  H.applyForm = function (base, edits, form) {
-    var out = Object.assign({}, edits || {});
+  // A form applied to one row of the draft. opened: { base, form }, the stored values and the form as the dialog
+  // showed them when it opened. Only the fields the owner changed in the form count (a blank field left alone never
+  // sends ""); untouched fields keep the row's earlier edits. A changed field equal to the stored value now is no longer
+  // an edit. A changed field whose stored value moved since it was seen is a conflict: { draft: null, conflicts }.
+  H.editRow = function (d, iccid, live, opened, form) {
+    var now = H.baseForm(live || null), edits = Object.assign({}, d.edits[iccid] || {});
+    var seen = Object.assign({}, (d.seen || {})[iccid] || {}), conflicts = [];
     FIELDS.forEach(function (k) {
       if (!own(form, k)) return;
       var v = norm(k, form[k]);
-      if (same(k, v, norm(k, base[k]))) delete out[k]; else out[k] = v;
+      if (same(k, v, norm(k, opened.form[k]))) return;
+      var was = own(seen, k) ? seen[k] : norm(k, opened.base[k]), cur = norm(k, now[k]);
+      if (same(k, v, cur)) { delete edits[k]; delete seen[k]; return; }
+      if (!same(k, cur, was)) { conflicts.push(k); return; }
+      edits[k] = v;
+      seen[k] = was;
+    });
+    if (conflicts.length) return { draft: null, conflicts: conflicts };
+    var out = copy(d);
+    out.edits[iccid] = edits;
+    out.seen = out.seen || {};
+    out.seen[iccid] = seen;
+    return { draft: out, conflicts: [] };
+  };
+
+  // What a dialog remembers when it opens, for H.editRow.
+  H.opened = function (live, edits) { return { base: H.baseForm(live || null), form: H.formFor(live || null, edits) }; };
+
+  // The draft with the conflicting edits dropped: those fields (and the order) show the router's values again.
+  H.dropConflicts = function (d, s, list) {
+    var out = copy(d);
+    list.forEach(function (c) {
+      if (c.field === "order") {
+        out.order = H.order(s).concat(out.order.filter(function (k) { return out.added[k]; }));
+        out.orderMoved = false;
+        return;
+      }
+      if (out.edits[c.iccid]) delete out.edits[c.iccid][c.field];
+      if (out.seen && out.seen[c.iccid]) delete out.seen[c.iccid][c.field];
     });
     return out;
   };
@@ -136,9 +210,11 @@ module.exports = (function () {
 
   function param(k, v) { return GB_FIELDS[k] && v !== "" ? Number(v) : v; }
 
-  // set_config's params: the order, `enabled`, and per row its ICCID plus only the fields changed here (FIELDS only).
+  // set_config's params: the order, `enabled`, leave_seed only when the owner changed it, and per row its ICCID plus
+  // only the fields changed here (FIELDS only). set_config requires `enabled`; an untouched one is the router's latest
+  // value (H.rebase), never the value seen when the page opened.
   H.toParams = function (d) {
-    return {
+    var out = {
       enabled: d.enabled === true,
       profiles: d.order.map(function (iccid) {
         var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
@@ -147,18 +223,23 @@ module.exports = (function () {
         return row;
       })
     };
+    GLOBALS.forEach(function (g) { if (g.param && touched(d, g) && typeof d[g.field] === "boolean") out[g.param] = d[g.field]; });
+    return out;
   };
 
   // After a successful save: exactly the payload sent becomes the saved base; later edits stay.
   H.afterSave = function (d, params) {
     var out = copy(d);
+    out.seen = out.seen || {};
     out.baseEnabled = params.enabled;
+    GLOBALS.forEach(function (g) { if (g.param && own(params, g.param)) out[g.base] = params[g.param]; });
     out.baseOrder = params.profiles.map(function (r) { return r.iccid; });
+    out.orderMoved = false;
     params.profiles.forEach(function (r) {
-      var e = out.edits[r.iccid];
+      var e = out.edits[r.iccid], seen = out.seen[r.iccid] || {};
       if (e) {
-        Object.keys(e).forEach(function (k) { if (own(r, k) && param(k, e[k]) === r[k]) delete e[k]; });
-        if (!Object.keys(e).length) delete out.edits[r.iccid];
+        Object.keys(e).forEach(function (k) { if (own(r, k) && param(k, e[k]) === r[k]) { delete e[k]; delete seen[k]; } });
+        if (!Object.keys(e).length) { delete out.edits[r.iccid]; delete out.seen[r.iccid]; }
       }
       if (out.added[r.iccid]) out.added[r.iccid].saved = true;
     });
@@ -979,6 +1060,8 @@ module.exports = (function () {
   render.refused = function (h, vm, where) {
     var r = vm.refused;
     if (!r || r.where !== where) return null;
+    if (r.conflict) return h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } },
+      [h("gl-tips", { attrs: { state: "warning", tips: vm.tr("err_conflict") } })]);
     var lines = r.errors.length ? r.errors : [""];
     return h("div", { staticClass: where === "usage" ? "esa-dialog-tips" : "esa-tips esa-block", attrs: { role: "alert" } },
       lines.map(function (e, i) {
@@ -1225,10 +1308,12 @@ module.exports = (function () {
           if (el && el.focus) el.focus();
         });
       },
+      // The Use switch: an edit of one field, seen against the router's value now (a boolean changed elsewhere can
+      // only have changed to the owner's value, so it never conflicts).
       setEnabled: function (iccid, v) {
         if (this.saving) return;
-        var p = this.liveOf(iccid);
-        this.$set(this.draft.edits, iccid, H.applyForm(H.baseForm(p), this.draft.edits[iccid], { enabled: v }));
+        var p = this.liveOf(iccid), r = H.editRow(this.draft, iccid, p, H.opened(p, this.draft.edits[iccid]), { enabled: v });
+        if (r.draft) this.draft = r.draft;
       },
       add: function (u) {
         if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
@@ -1323,11 +1408,14 @@ module.exports = (function () {
       },
       openEdit: function (iccid) {
         if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
-        this.form = H.formFor(this.liveOf(iccid), this.draft.edits[iccid]);
+        var opened = H.opened(this.liveOf(iccid), this.draft.edits[iccid]);
+        this.form = copy(opened.form);
         this.formErrors = {};
         this.opener = H.rowRefs(iccid).actions;
-        this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid) };
+        this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid), opened: opened };
       },
+      // Apply: only the fields changed in the form. A changed field that also changed on the router since the dialog
+      // opened is marked under the field and nothing is applied.
       applyEdit: function () {
         var dl = this.dialog;
         if (!dl || dl.kind !== "edit") return;
@@ -1336,8 +1424,13 @@ module.exports = (function () {
         var ref = this.$refs && this.$refs.editForm;
         if (ref && ref.validate) ref.validate(function () {});
         if (Object.keys(this.formErrors).length) return;
-        var edits = H.applyForm(H.baseForm(this.liveOf(dl.iccid)), this.draft.edits[dl.iccid], this.form);
-        this.$set(this.draft.edits, dl.iccid, edits);
+        var r = H.editRow(this.draft, dl.iccid, this.liveOf(dl.iccid), dl.opened, this.form), errs = {};
+        if (!r.draft) {
+          r.conflicts.forEach(function (k) { errs[k] = "err_conflict"; });
+          this.formErrors = errs;
+          return;
+        }
+        this.draft = r.draft;
         this.closeDialog();
       },
       openUsage: function (iccid) {
@@ -1363,8 +1456,15 @@ module.exports = (function () {
           }, function () { vm.report(null, "usage_saved", "usage"); })
           .then(function () { vm.sendingUsage = false; });
       },
+      // An edited value that changed on the router meanwhile stops the save: the notice stays (role=alert) and nothing
+      // is sent. Discard (or a reload) shows the router's values.
+      conflicted: function () {
+        if (!H.conflicts(this.draft, this.status).length) return false;
+        this.refused = { where: "save", conflict: true, errors: [] };
+        return true;
+      },
       save: function () {
-        if (this.saving || !this.canSave || !H.isDirty(this.draft)) return;
+        if (this.saving || !this.canSave || !H.isDirty(this.draft) || this.conflicted()) return;
         var due = H.resetsNow(this.draft, this.status), vm = this;
         if (due.length) {
           this.opener = "esa-save";
@@ -1375,7 +1475,7 @@ module.exports = (function () {
       },
       send: function () {
         var vm = this;
-        if (vm.saving || !vm.canSave) return;
+        if (vm.saving || !vm.canSave || vm.conflicted()) return;
         var params = H.toParams(vm.draft);
         vm.saving = true;
         vm.ordering = false;

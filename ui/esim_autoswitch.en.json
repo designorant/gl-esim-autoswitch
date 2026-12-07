@@ -129,6 +129,7 @@
         "err_repeat": "Choose how often the counter resets.",
         "err_usage_empty": "Type the used total, the roaming part, or both.",
         "err_roaming_used": "Roaming use cannot be more than the total used.",
+        "err_conflict": "Changed elsewhere since you opened this. Reload to see the current values.",
         "usage_title": "Set usage of {name}",
         "usage_now": "Counted now: {total} GB in total, {roaming} GB of it roaming.",
         "f_used_total": "Used in total (GB)",

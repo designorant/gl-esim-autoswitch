@@ -283,7 +283,8 @@ test("P4: polling never overwrites unsaved edits; it follows the router when cle
   const v = ready();
   v.setEnabled(C, true);
   v.accept(status({ enabled: false }));
-  assert.strictEqual(v.draft.enabled, true);
+  // Flipped by the G1(a) ruling: the master switch was not edited, so the draft follows the router (was: stays true).
+  assert.strictEqual(v.draft.enabled, false);
   assert.deepStrictEqual(v.draft.edits[C], { enabled: true });
   assert.strictEqual(H.isDirty(v.draft), true);
   const w = ready();
@@ -1183,4 +1184,109 @@ test("P4 keyboard: the last-signal tooltip stays in the Tab order (el-tooltip ge
     assert.strictEqual(tt.data.attrs.tabindex, 0);
     assert.strictEqual(text(find(tt, (x) => x.data.staticClass === "esa-sr")).trim(), tt.data.attrs.content);
   }
+});
+
+// ---- G1: save safety ----
+
+function withProfile(iccid, over) {
+  return status({ profiles: status().profiles.map((p) => p.iccid === iccid ? Object.assign({}, p, over) : p) });
+}
+
+test("G1a: an order change after switching was turned off elsewhere does not turn it back on", async () => {
+  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status({ enabled: false })) } });
+  v.move(C, -1);
+  v.accept(status({ enabled: false }));
+  assert.strictEqual(v.draft.enabled, false);
+  assert.strictEqual(H.isDirty(v.draft), true);
+  await v.save();
+  assert.deepStrictEqual(v.calls[0], ["set_config", { enabled: false, profiles: [{ iccid: A }, { iccid: C }, { iccid: B }] }]);
+});
+
+test("G1a: a setting the owner changed is kept across polls and sent; an untouched leave_seed is never sent", () => {
+  const seed = (on) => ({ leave_seed: on, recovery_used: false });
+  const v = vm({ loading: false });
+  v.accept(status({ seed: seed(false) }));
+  v.draft.enabled = false;
+  v.accept(status({ seed: seed(true) }));
+  assert.strictEqual(v.draft.enabled, false);
+  assert.strictEqual(v.draft.leaveSeed, true, "untouched leave_seed follows the router");
+  assert.ok(!("leave_seed" in H.toParams(v.draft)));
+  assert.strictEqual(H.toParams(v.draft).enabled, false);
+  v.draft.leaveSeed = false;
+  v.accept(status({ seed: seed(true) }));
+  assert.strictEqual(H.toParams(v.draft).leave_seed, false);
+  // Changed elsewhere to the owner's own value: nothing left to send, no conflict.
+  v.accept(status({ enabled: false, seed: seed(false) }));
+  assert.strictEqual(H.isDirty(v.draft), false);
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+});
+
+test("G1b: a blank cap left alone never sends \"\" after a cap was set elsewhere (Sol's scenario)", async () => {
+  const blank = withProfile(C, { total_limit_bytes: undefined });
+  const v = vm({ loading: false, replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(blank) } });
+  v.accept(blank);
+  v.openEdit(C);
+  assert.strictEqual(v.form.total_gb, "");
+  v.accept(withProfile(C, { total_limit_bytes: 50e9 }));
+  v.form.repeat = "monthly";
+  v.applyEdit();
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(v.draft.edits[C], { repeat: "monthly" });
+  await v.save();
+  const row = v.calls[0][1].profiles.find((r) => r.iccid === C);
+  assert.deepStrictEqual(row, { iccid: C, repeat: "monthly" });
+  assert.ok(!("total_gb" in row));
+});
+
+test("G1c: a field edited in the dialog that changed elsewhere since it opened is marked and not applied", () => {
+  const v = ready();
+  v.openEdit(C);
+  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
+  v.form.total_gb = "15";
+  v.applyEdit();
+  assert.strictEqual(v.dialog.kind, "edit", "stays open");
+  assert.deepStrictEqual(v.formErrors, { total_gb: "err_conflict" });
+  assert.strictEqual(v.draft.edits[C], undefined);
+  const tree = render(v);
+  assert.match(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-total-err")),
+    /Changed elsewhere since you opened this\. Reload to see the current values\./);
+  assert.strictEqual(find(tree, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-total")[0].data.attrs["aria-invalid"], "true");
+  // Typing the value set elsewhere is no conflict and no edit.
+  v.form.total_gb = "20";
+  v.applyEdit();
+  assert.strictEqual(v.dialog, null);
+  assert.deepStrictEqual(v.draft.edits[C] || {}, {});
+});
+
+test("G1c: Save stops with the notice when an applied edit changed on the router meanwhile; nothing is sent", async () => {
+  const v = ready({ replies: { set_config: () => Promise.resolve({ ok: true }), get_status: () => Promise.resolve(status()) } });
+  v.openEdit(C);
+  v.form.total_gb = "15";
+  v.applyEdit();
+  v.accept(withProfile(C, { total_limit_bytes: 20e9 }));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ iccid: C, field: "total_gb" }]);
+  await v.save();
+  assert.strictEqual(v.calls.length, 0);
+  const alert = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert" && /Changed elsewhere/.test(text(n)));
+  assert.strictEqual(alert.length, 1);
+  assert.strictEqual(find(alert[0], (n) => n.tag === "gl-tips")[0].data.attrs.state, "warning");
+  v.discard();
+  assert.strictEqual(v.refused, null);
+  assert.deepStrictEqual(H.dropConflicts(Object.assign(H.makeDraft(status()), { edits: { [C]: { total_gb: "15" } },
+    seen: { [C]: { total_gb: "10" } } }), status(), [{ iccid: C, field: "total_gb" }]).edits[C], {});
+});
+
+test("G1c: a reorder elsewhere while the owner's order is unsaved is a conflict; an added profile is not", () => {
+  const v = ready();
+  v.move(C, -1);
+  v.accept(status({ profiles: status().profiles.concat([{ iccid: D, name: "x", enabled: true, state: "ready", total_bytes: 0, roaming_bytes: 0 }]) }));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), []);
+  const p = status().profiles;
+  v.accept(status({ profiles: [p[1], p[0], p[2]] }));
+  assert.deepStrictEqual(H.conflicts(v.draft, v.status), [{ field: "order" }]);
+  v.save();
+  assert.strictEqual(v.calls.length, 0);
+  assert.strictEqual(v.refused.conflict, true);
+  const d = H.dropConflicts(v.draft, v.status, [{ field: "order" }]);
+  assert.deepStrictEqual(d.order, [B, A, C]);
 });

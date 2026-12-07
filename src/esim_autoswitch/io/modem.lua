@@ -33,12 +33,19 @@ function M.payload(out, prefix)
   return nil
 end
 
--- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming; 0 (not searching), 2 (searching) and 3 (denied) none. Any
--- other numeric stat (4 unknown, SMS-only, emergency-only or a value this list does not know) is "limited": never
--- none, so the setup-profile rule (seed.dead) reads it as unknown, while the outage rule (policy.service) counts it
--- as out, as it did before the two were told apart. A reply without a numeric stat is nil. Both fields must be
--- whole numeric tokens, the stat ended by a comma or the line's end ("2,3garbage" is nil).
-local NOT_REGISTERED = { [0] = true, [2] = true, [3] = true }
+-- "+CEREG: <n>,<stat>[,...]" and "+C5GREG: <n>,<stat>[,...]". Only the codes in the module's own <stat> tables
+-- count: Quectel RG520N&RG525F&RG5x0F&RM5x0N Series AT Commands Manual V1.1, 5.4 AT+CEREG (p. 80) and 5.5
+-- AT+C5GREG (p. 82):
+--   both:   0 not registered, not searching; 1 home; 2 not registered, searching; 3 denied; 4 unknown; 5 roaming
+--   C5GREG: 8 registered for emergency services only
+-- So 1 is home, 5 roaming, 0/2/3 none, C5GREG's 8 limited (never none: the setup-profile rule, seed.dead, reads it
+-- as unknown, while the outage rule, policy.service, counts it as out). 4 ("unknown") and every code the table does
+-- not list are nil: unknown, so they never advance a timer. A reply without a numeric stat is nil. Both fields must
+-- be whole numeric tokens, the stat ended by a comma or the line's end ("2,3garbage" is nil).
+local STAT = {
+  CEREG = { [0] = "none", [1] = "home", [2] = "none", [3] = "none", [5] = "roaming" },
+  C5GREG = { [0] = "none", [1] = "home", [2] = "none", [3] = "none", [5] = "roaming", [8] = "limited" },
+}
 
 local function stat_of(payload)
   if type(payload) ~= "string" then
@@ -51,23 +58,15 @@ local function stat_of(payload)
   return tonumber(stat)
 end
 
-function M.parse_reg(payload)
+-- parse_reg(payload, query) -> "home" | "roaming" | "none" | "limited" | nil. query: "CEREG" (default) or "C5GREG".
+function M.parse_reg(payload, query)
   local stat = stat_of(payload)
-  if stat == 1 then
-    return "home"
-  elseif stat == 5 then
-    return "roaming"
-  elseif NOT_REGISTERED[stat] then
-    return "none"
-  elseif stat ~= nil then
-    return "limited"
-  end
-  return nil
+  return stat ~= nil and STAT[query or "CEREG"][stat] or nil
 end
 
 -- Roaming if either says roaming, else home if either says home; else, only when both answered, none when both say
--- none and limited when either says limited. One unanswered query is nil (unknown): a silent radio must not read
--- as an outage.
+-- none and limited when either says limited. One unanswered or unknown query is nil (unknown): a silent radio must
+-- not read as an outage.
 function M.combine_reg(a, b)
   if a == "roaming" or b == "roaming" then
     return "roaming"
@@ -132,8 +131,8 @@ function M.new(deps)
   end
 
   function obj.registration(bus)
-    local lte = M.parse_reg(at(bus, "AT+CEREG?", "+CEREG:"))
-    local nr = M.parse_reg(at(bus, "AT+C5GREG?", "+C5GREG:"))
+    local lte = M.parse_reg(at(bus, "AT+CEREG?", "+CEREG:"), "CEREG")
+    local nr = M.parse_reg(at(bus, "AT+C5GREG?", "+C5GREG:"), "C5GREG")
     return M.combine_reg(lte, nr)
   end
 

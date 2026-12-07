@@ -21,6 +21,7 @@ local store = require("esim_autoswitch.io.store")
 local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
+local policy = require("esim_autoswitch.policy")
 local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
@@ -55,7 +56,8 @@ end
 -- outage_minutes: the minutes the rule waits (seed.minutes). The countdown only while the service runs and is not
 -- stopping (no stop flag), switching and leave_seed are both on (seed.on) and the fresh card list's active row is
 -- the setup profile the timer runs for: dead_since, and with the
--- latch clear and a target, switch_at (seed.switch_at, with mono_now from /proc/uptime; left out without it) and
+-- latch clear and a target that is still an eligible profile in the current config and card list
+-- (policy.target_ok), switch_at (seed.switch_at, with mono_now from /proc/uptime; left out without it) and
 -- the target by name and the last 4 digits of its ICCID.
 local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
   local sd = s.seed
@@ -68,7 +70,8 @@ local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
   end
   out.dead_since = sd.dead_since
   local target = not used and sd.target or nil
-  if not target then
+  local now_obs = { esim = { profiles = list }, now = now, mcc = s.network_mcc }
+  if not (target and policy.target_ok(cfg, s, now_obs, s.roaming, target)) then
     return out
   end
   out.target_iccid_tail, out.target_name = target:sub(-4), card.namer(cfg, list)(target)

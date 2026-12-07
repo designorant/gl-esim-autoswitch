@@ -48,6 +48,19 @@ local function main_with(options)
 end
 
 return {
+  ["get_status.seed: no countdown target when the target is no longer in the settings"] = function(t)
+    local main = { [".type"] = "main", [".index"] = 0, leave_seed = "1" }
+    local st = status(timer(), { main = main, b = C.UCI.b }) -- A removed; B is not on the card
+    t.eq(st.seed, { leave_seed = true, dead_since = C.T0 - 120, recovery_used = false, outage_minutes = 10 })
+  end,
+
+  ["get_status.seed: no countdown target when the target is not eligible (disabled)"] = function(t)
+    local uci = main_with({ leave_seed = "1" })
+    uci.a = EF_merge(EF_merge({}, C.UCI.a), { enabled = "0" })
+    local st = status(timer(), uci)
+    t.eq(st.seed, { leave_seed = true, dead_since = C.T0 - 120, recovery_used = false, outage_minutes = 10 })
+  end,
+
   ["get_status.seed: while the timer runs, when it fires and to which profile, by tail and name"] = function(t)
     -- Ruling F10: the fixture timer now carries its monotonic fields, and the reply its outage_minutes.
     local st = status(timer(), main_with({ leave_seed = "1", outage_minutes = "15" }))

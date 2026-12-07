@@ -142,10 +142,7 @@ module.exports = (function () {
       enabled: d.enabled === true,
       profiles: d.order.map(function (iccid) {
         var row = { iccid: iccid }, a = d.added[iccid], e = d.edits[iccid] || {};
-        if (a && !a.saved) {
-          row.enabled = true;
-          if (a.name) row.name = a.name;
-        }
+        if (a && !a.saved) row.enabled = true;
         Object.keys(e).forEach(function (k) { row[k] = param(k, e[k]); });
         return row;
       })
@@ -175,9 +172,6 @@ module.exports = (function () {
       return e && e.next_reset && e.next_reset <= s.today;
     });
   };
-
-  // A name set_config accepts, from the card's name; "" when nothing usable is left.
-  H.safeName = function (s) { return String(s || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim().slice(0, 32); };
 
   // Usage correction: only the fields typed; errors as { field: key }.
   H.checkUsage = function (f, p) {
@@ -283,7 +277,7 @@ module.exports = (function () {
   };
 
   // The header's view model: what runs now, in one line.
-  H.headerView = function (s, d) {
+  H.headerView = function (s, d, ageS) {
     var names = {};
     s.profiles.forEach(function (p) { names[p.iccid] = p.name; });
     (s.unconfigured || []).forEach(function (u) { if (u.name) names[u.iccid] = u.name; });
@@ -294,13 +288,24 @@ module.exports = (function () {
       now = { key: s.roaming ? "now_using_roaming" : "now_using_home", values: { name: nameOf(s.active_iccid) } };
     else if (s.active_iccid) now = { key: "now_using_unmanaged", values: { name: nameOf(s.active_iccid) } };
     else now = { key: "now_none" };
-    return { enabled: d.enabled, now: now, running: s.service_running !== false, dirty: H.isDirty(d) };
+    return { enabled: d.enabled, now: now, fresh: H.freshness(s, ageS), dirty: H.isDirty(d) };
+  };
+
+  // How fresh the page's data is. The contract has no save time of the live state, so the stand-in is the
+  // seconds since the last good get_status reply (ageS). Stale past 3 ticks, or when the service is not running;
+  // a switch in progress can block the service for up to 100 s, so then it says so instead.
+  H.freshness = function (s, ageS) {
+    var age = Math.max(0, Math.floor(Number(ageS) || 0)), tick = Number(s.tick_s) || 30;
+    if (s.service_running === false || age > 3 * tick) {
+      return s.switch ? { key: "fresh_switching", tone: "info" } : { key: "fresh_stopped", tone: "warning" };
+    }
+    if (age < 60) return { key: "fresh_s", values: { n: age }, tone: "plain" };
+    return { key: "fresh_min", values: { n: Math.floor(age / 60) }, tone: "plain" };
   };
 
   // Warnings above the profiles, in the order they matter.
   H.alertList = function (s) {
     var out = [], a = s.alerts || {};
-    if (s.service_running === false) out.push({ state: "warning", key: s.switch ? "alert_busy" : "alert_stopped" });
     ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
       if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
     });
@@ -330,6 +335,9 @@ module.exports = (function () {
     W + ".esa-strong{color:var(--text-regular);font-size:16px;font-weight:700;line-height:1.4}",
     W + ".esa-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}",
     W + ".esa-save .gl-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-fresh{color:var(--text-weak);font-size:13px;margin-top:4px}",
+    W + ".esa-fresh.is-warning{color:var(--warning);font-weight:700}",
+    W + ".esa-fresh.is-info{color:var(--primary);font-weight:700}",
     W + ".esa-unsaved{color:var(--warning);font-size:14px;font-weight:700}",
     W + ".esa-list>.esa-row{border-bottom:1px solid var(--divider)}",
     W + ".esa-list>.esa-row:last-child{border-bottom:0}",
@@ -444,7 +452,9 @@ module.exports = (function () {
           h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
       ]),
       h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
-        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values))]),
+        h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
+        h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone, attrs: { role: "status" } },
+          t(hv.fresh.key, hv.fresh.values))]),
       render.saveBar(h, vm, hv)
     ])]);
   };
@@ -681,7 +691,7 @@ module.exports = (function () {
     name: "esim_autoswitch",
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
-        busy: false, dialog: null, form: {}, formErrors: {}, timer: null };
+        busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0 };
     },
     computed: {
       canEdit: function () { return H.usable(this.status) && !!this.draft; },
@@ -692,14 +702,23 @@ module.exports = (function () {
       if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisible);
       this.fetch();
       this.timer = setInterval(this.poll, POLL_MS);
+      this.ticker = setInterval(this.tick, 1000);
     },
     beforeDestroy: function () {
       clearInterval(this.timer);
+      clearInterval(this.ticker);
       this.timer = null;
+      this.ticker = null;
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisible);
     },
     methods: {
       tr: function (key, values) { return this.$t(NS + key, values); },
+      clock: function () { return Date.now(); },
+      tick: function () {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        this.nowMs = this.clock();
+      },
+      ageS: function () { return this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0; },
       rpc: function (method, params) {
         return this.$rpcRequest("call", ["sid", "esim_autoswitch", method, params || {}]);
       },
@@ -721,6 +740,7 @@ module.exports = (function () {
         if (!s || typeof s !== "object") { this.loadError = true; return; }
         this.loadError = false;
         this.status = s;
+        this.receivedAt = this.nowMs = this.clock();
         if (!H.usable(s)) return;
         this.draft = H.rebase(this.draft, s);
         this.checkDialog();
@@ -758,7 +778,7 @@ module.exports = (function () {
       },
       add: function (u) {
         if (this.saving || this.draft.order.indexOf(u.iccid) >= 0) return;
-        this.$set(this.draft.added, u.iccid, { name: H.safeName(u.name), cardName: u.name || "" });
+        this.$set(this.draft.added, u.iccid, { cardName: u.name || "" });
         this.draft.order = this.draft.order.concat([u.iccid]);
       },
       closeDialog: function () { this.dialog = null; this.formErrors = {}; },
@@ -835,7 +855,7 @@ module.exports = (function () {
       } else if (!vm.canEdit) {
         kids.push(render.errorCard(h, vm));
       } else {
-        kids.push(render.alerts(h, vm), render.header(h, vm, H.headerView(vm.status, vm.draft)), render.profiles(h, vm),
+        kids.push(render.alerts(h, vm), render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm),
           render.unmanaged(h, vm), render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm),
           render.confirmDialog(h, vm));
       }

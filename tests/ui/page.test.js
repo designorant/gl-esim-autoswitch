@@ -195,13 +195,14 @@ test("P2: an edit sends only the fields changed; rounded display values are neve
   v.setEnabled(C, true);
   assert.strictEqual(H.toParams(v.draft).profiles[2].enabled, true);
   assert.ok(!JSON.stringify(H.toParams(v.draft)).includes("null"));
+  assert.ok(!JSON.stringify(H.toParams(v.draft)).includes("name"));
 });
 
-test("P2: Add sends the new ICCID with enabled and a name the RPC layer accepts", () => {
+test("P2: Add sends the new ICCID with enabled and never a name (names come from the card)", () => {
   const v = ready({ status: null });
   v.accept(status({ unconfigured: [{ iccid: D, name: "Gamma's (x)" }] }));
   v.add({ iccid: D, name: "Gamma's (x)" });
-  assert.deepStrictEqual(H.toParams(v.draft).profiles[3], { iccid: D, enabled: true, name: "Gammas x" });
+  assert.deepStrictEqual(H.toParams(v.draft).profiles[3], { iccid: D, enabled: true });
   assert.match(text(render(v)), /New, not saved/);
   assert.strictEqual(H.unmanaged(v.status, v.draft).length, 0);
 });
@@ -343,7 +344,7 @@ test("P8: loading and empty blocks have their own states", () => {
   assert.match(s, /No profiles are set up yet/);
   assert.match(s, /Nothing has happened yet/);
   assert.match(s, /eSIM card could not be read/);
-  assert.match(s, /service is not running/);
+  assert.match(s, /Not updating: the service may be stopped/);
   assert.match(s, /Settings problem: main\.tick_s/);
 });
 
@@ -427,9 +428,33 @@ test("every translation key the page uses exists, and every key in the file is u
   for (const k of ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"]) used.add("alert_" + k);
   for (const r of ["monthly", "30d", "none"]) { used.add("repeat_" + r); used.add("repeat_" + r + "_short"); }
   for (const w of ["very_weak", "weak", "fair", "good", "excellent"]) used.add("signal_" + w);
-  for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "alert_stopped", "alert_busy",
+  for (const k of ["state_cooldown", "state_cooldown_plain", "load_failed", "config_unreadable", "fresh_s", "fresh_min", "fresh_stopped",
+    "fresh_switching",
     "now_using_home", "now_using_roaming", "saved", "usage_saved"]) used.add(k);
   for (const k of used) lookup("esim_autoswitch." + k, {});
   const unused = Object.keys(EN.esim_autoswitch).filter((k) => !used.has(k));
   assert.deepStrictEqual(unused, []);
+});
+
+test("freshness: counts up between polls, warns past 3 ticks or when stopped, says Switching during a switch", () => {
+  const s = status();
+  assert.deepStrictEqual(H.freshness(s, 12.7), { key: "fresh_s", values: { n: 12 }, tone: "plain" });
+  assert.deepStrictEqual(H.freshness(s, 75), { key: "fresh_min", values: { n: 1 }, tone: "plain" });
+  assert.strictEqual(H.freshness(s, 90).key, "fresh_min");
+  assert.deepStrictEqual(H.freshness(s, 91), { key: "fresh_stopped", tone: "warning" });
+  assert.strictEqual(H.freshness(status({ service_running: false }), 0).key, "fresh_stopped");
+  assert.deepStrictEqual(H.freshness(status({ service_running: false, switch: { from: A, to: B, started_at: 1 } }), 0),
+    { key: "fresh_switching", tone: "info" });
+  let ms = 1000000;
+  const v = vm({ loading: false });
+  v.clock = () => ms;
+  v.accept(status());
+  ms += 12000;
+  v.tick();
+  assert.match(text(render(v)), /Updated 12 s ago/);
+  ms += 80000;
+  v.tick();
+  assert.match(text(render(v)), /Not updating: the service may be stopped/);
+  v.accept(status());
+  assert.match(text(render(v)), /Updated 0 s ago/);
 });

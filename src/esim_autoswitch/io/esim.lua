@@ -3,7 +3,7 @@
 -- M.new({run, json}) -> {status, enable}
 --   status() -> {active = <iccid>|nil, home_mcc = "234"|nil, profiles = {{iccid, class, name, active = <bool>}...}}
 --     | nil. nil for an empty reply (the service is silent for a few seconds mid-switch), non-JSON, code ~= 200, or
---     a missing profile list. active is set only when exactly one row is active; every row keeps its own active
+--     a missing profile list, or a row whose state is not 0 or 1 (missing, malformed). active is set only when exactly one row is active; every row keeps its own active
 --     flag so the engine can reject a reading with several (util.esim_active).
 --     home_mcc: the active profile's home country code, the first 3 digits of its IMSI (data.env.imsi), when
 --     data.env.iccid is the active ICCID and the IMSI is 14-15 digits. The IMSI identifies the subscriber: it never
@@ -45,9 +45,14 @@ local function text(v)
   return nil
 end
 
--- One card row in the engine's shape, or nil when the row is not an object.
+-- One card row in the engine's shape, or nil when the row is not an object or its state is not 0 (inactive) or
+-- 1 (active): a row of unknown state could hide a second active profile.
 local function row(raw)
   if type(raw) ~= "table" then
+    return nil
+  end
+  local state = type(raw.state) ~= "boolean" and tonumber(raw.state) or nil
+  if state ~= 0 and state ~= 1 then
     return nil
   end
   local nick, sp = text(raw.nk_name), text(raw.sp_name)
@@ -55,7 +60,7 @@ local function row(raw)
     iccid = text(raw.iccid),
     class = tonumber(raw.class),
     name = (nick and nick ~= "") and nick or sp,
-    active = tonumber(raw.state) == 1,
+    active = state == 1,
   }
 end
 

@@ -1290,3 +1290,13 @@ test("G1c: a reorder elsewhere while the owner's order is unsaved is a conflict;
   const d = H.dropConflicts(v.draft, v.status, [{ field: "order" }]);
   assert.deepStrictEqual(d.order, [B, A, C]);
 });
+
+test("G2: 'Of which Roaming' is capitalised exactly so in the bar, its column help and both dialogs", () => {
+  const E = EN.esim_autoswitch;
+  for (const k of ["roaming_used", "tip_use", "f_roaming", "f_used_roaming"]) assert.ok(E[k].includes("Of which Roaming"), k);
+  assert.doesNotMatch(JSON.stringify(EN), /[Oo]f which roaming/);
+  const v = ready();
+  assert.match(text(render(v)), /Of which Roaming/);
+  const bars = find(render(v), (n) => n.data.attrs && n.data.attrs.role === "progressbar").map((n) => n.data.attrs["aria-label"]);
+  assert.ok(bars.includes("Of which Roaming"));
+});

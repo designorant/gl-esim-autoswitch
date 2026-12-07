@@ -3,7 +3,7 @@
 // eval()s it; the completion value of the file is the Vue 2 component. Stock bundles end the same way, with
 // `module.exports=<component>`. The runtime has no template compiler, so the page uses render functions.
 // Stock components used (registered by app.js): gl-title, gl-card, gl-button, gl-switch, gl-tips,
-// gl-wireless-signal, gl-number-input, gl-ellipsis-tooltip, GlDraggableSort, el-dialog, el-form, el-form-item,
+// gl-wireless-signal, gl-number-input, gl-ellipsis-tooltip, GlDropdown, el-dialog, el-form, el-form-item,
 // el-input, el-select, el-option, el-tooltip. Values reach the panel's el-select wrapper only through attrs.
 // Layout: logic lives in the pure helpers H (exported as component.helpers for tests/ui, node --test). H.rowView
 // and H.headerView build view models; render.profileRow and render.header draw them. Swap those two to change
@@ -175,9 +175,12 @@ module.exports = (function () {
 
   H.moveBy = function (list, item, by) { var i = list.indexOf(item); return i < 0 ? list.slice() : H.moveTo(list, i, i + by); };
 
-  // A list from a drag is taken only if it holds exactly the same items.
-  H.isReorder = function (list, next) {
-    return Array.isArray(next) && next.length === list.length && next.slice().sort().join() === list.slice().sort().join();
+  // After a move button is pressed: the button that keeps focus ("up" or "down"). The pressed one, unless the row
+  // reached the end it moved towards, where that button is disabled and its counterpart takes focus.
+  H.focusAfterMove = function (position, count, dir) {
+    if (dir === "up" && position <= 1) return "down";
+    if (dir === "down" && position >= count) return "up";
+    return dir;
   };
 
   // Rows whose edited reset date is today or earlier: saving resets their counter at once.
@@ -283,11 +286,11 @@ module.exports = (function () {
   };
 
   // The accessible names of a row's controls, as { control: { key, values } }; every layout uses these.
-  H.rowLabels = function (name, position, count) {
+  H.rowLabels = function (name) {
     var v = { name: name };
     return { toggle: { key: "use_profile", values: v }, edit: { key: "edit_label", values: v },
       usage: { key: "set_usage_label", values: v }, actions: { key: "actions_label", values: v },
-      reorder: { key: "reorder", values: { name: name, n: position, count: count } } };
+      up: { key: "move_up_label", values: v }, down: { key: "move_down_label", values: v } };
   };
 
   // The view model of one profile row: everything a row layout draws, already in words and numbers.
@@ -307,7 +310,7 @@ module.exports = (function () {
     return {
       iccid: iccid, position: i + 1, count: d.order.length, last4: H.last4(iccid),
       name: name, isNew: isNew, changed: Object.keys(e).length > 0 || (!!a && !a.saved),
-      labels: H.rowLabels(name, i + 1, d.order.length), refs: H.rowRefs(iccid),
+      labels: H.rowLabels(name), refs: H.rowRefs(iccid),
       enabled: f.enabled, badge: H.badge(p, isNew),
       total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
       roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
@@ -385,7 +388,9 @@ module.exports = (function () {
   };
 
   // The refs (Vue only, never in the DOM) of the controls that open a row's dialogs; focus returns to them on close.
-  H.rowRefs = function (iccid) { return { edit: "esa-edit-" + iccid, usage: "esa-usage-" + iccid, actions: "esa-more-" + iccid }; };
+  H.rowRefs = function (iccid) {
+    return { actions: "esa-more-" + iccid, up: "esa-up-" + iccid, down: "esa-down-" + iccid };
+  };
 
   // aria-describedby and aria-invalid of a field: its error text first (if any), then its help texts.
   // A reply from set_config or set_usage as a refusal to keep on the page: null when it was accepted.
@@ -418,15 +423,6 @@ module.exports = (function () {
     if (next.active && prev.active && next.active !== prev.active) return { key: "announce_switched", values: { name: next.name } };
     if (next.fresh !== prev.fresh) return next.fresh === "ok" ? { key: "announce_back" } : { key: next.fresh };
     return null;
-  };
-
-  // The item a drag moved, and where to: the first differing slot either lost its item downwards or gained one.
-  H.movedItem = function (prev, next) {
-    var i = 0, j = prev.length - 1;
-    while (i < prev.length && prev[i] === next[i]) i++;
-    if (i >= prev.length) return null;
-    while (j > i && prev[j] === next[j]) j--;
-    return next[j] === prev[i] ? { item: prev[i], to: j } : { item: next[i], to: i };
   };
 
   // Card profiles not in the list yet (and not added in this draft).
@@ -462,11 +458,13 @@ module.exports = (function () {
     W + ".esa-row{display:grid;grid-template-columns:minmax(200px,1.2fr) minmax(220px,1.6fr) minmax(170px,1fr) auto;" +
       "gap:12px 24px;align-items:center;padding:18px 24px;background:var(--background-card)}",
     W + ".esa-row.is-changed{box-shadow:inset 3px 0 0 var(--warning)}",
-    W + ".esa-handle,.esa-handle-off{flex:0 0 40px;height:40px;display:flex;align-items:center;justify-content:center;" +
-      "border-radius:5px;color:var(--icon);font-size:16px;margin:-6px 0 0 -10px}",
-    W + ".esa-handle{cursor:move}",
-    W + ".esa-handle:hover,.esa-handle:focus{background:var(--icon-active);color:var(--icon-hover)}",
-    W + ".esa-handle-off{color:var(--icon-disabled)}",
+    W + ".esa-order-btn{margin:0;min-width:110px;height:40px}",
+    W + ".esa-move{display:flex;gap:4px;flex:none}",
+    W + ".esa-move-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;" +
+      "border:1px solid var(--icon);border-radius:50%;background:none;color:var(--text-weak);cursor:pointer;font-size:14px}",
+    W + ".esa-move-btn:hover,.esa-move-btn:focus{background:var(--icon-active);color:var(--icon-hover)}",
+    W + ".esa-move-btn:disabled{color:var(--icon-disabled);border-color:var(--icon-disabled);background:none;cursor:not-allowed}",
+    W + ".esa-move-btn.is-down .iconfont{display:inline-block;transform:rotate(180deg)}",
     W + ".esa-h{font:inherit;color:inherit;margin:0;padding:0;letter-spacing:inherit;text-transform:inherit}",
     W + ".esa-list,.esa-plain-list,.esa-log{margin:0;padding:0;list-style:none}",
     W + ".esa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}",
@@ -638,27 +636,26 @@ module.exports = (function () {
       h("span", words)])]);
   };
 
-  // The drag handle (GlDraggableSort's handle) is also the keyboard control: Arrow Up / Arrow Down move the row.
-  render.handle = function (h, vm, rv) {
-    var locked = vm.saving;
-    return h("span", { staticClass: "iconfont icon-collapse", class: locked ? "esa-handle-off" : "esa-handle",
-      attrs: { role: "button", tabindex: locked ? -1 : 0, "aria-disabled": locked ? "true" : "false", title: vm.tr("drag"),
-        "aria-label": vm.tr(rv.labels.reorder.key, rv.labels.reorder.values) },
-      on: { keydown: function (ev) {
-        var by = ev.key === "ArrowUp" ? -1 : ev.key === "ArrowDown" ? 1 : 0;
-        if (!by) return;
-        ev.preventDefault();
-        vm.move(rv.iccid, by);
-      } } });
+  // Reorder mode: "Move <name> up" / "Move <name> down" at the front of each row. Hand-made native buttons: gl-button
+  // ignores a second click within 500 ms (it debounces) and is a 90 px pill; the stock icon font has the arrow.
+  render.moveButtons = function (h, vm, rv) {
+    var t = vm.tr, locked = vm.saving;
+    var one = function (dir, off) {
+      return h("button", { ref: rv.refs[dir], staticClass: "esa-move-btn", class: "is-" + dir,
+        attrs: { type: "button", disabled: locked || off, "aria-label": t(rv.labels[dir].key, rv.labels[dir].values) },
+        on: { click: function () { vm.moveRow(rv.iccid, dir); } } },
+        [h("span", { staticClass: "iconfont icon-arrow-up", attrs: { "aria-hidden": "true" } })]);
+    };
+    return h("div", { staticClass: "esa-move" }, [one("up", rv.position === 1), one("down", rv.position === rv.count)]);
   };
 
-  // The pointer path without dragging (WCAG 2.2 SC 2.5.7): Move up / Move down in the stock GlDropdown, made keyboard
-  // operable from outside it: our native button is its reference (Enter/Space click it, the popover toggles), our
+  // A row's actions (Edit, Set usage) in the stock GlDropdown, made keyboard operable from outside it: our native button is its reference (Enter/Space click it, the popover toggles), our
   // menuitems sit inside its items (a click bubbles to the item's own handler), and the page moves focus in and out.
   render.moreMenu = function (h, vm, rv) {
     var t = vm.tr, locked = vm.saving, k = rv.iccid, open = vm.menuFor === k;
     var name = t(rv.labels.actions.key, rv.labels.actions.values);
-    var items = [{ key: "move_up", by: -1, off: rv.position === 1 }, { key: "move_down", by: 1, off: rv.position === rv.count }];
+    var items = [{ key: "edit", label: rv.labels.edit, run: function () { vm.openEdit(k); }, off: false },
+      { key: "set_usage", label: rv.labels.usage, run: function () { vm.openUsage(k); }, off: !rv.canSetUsage }];
     return h("GlDropdown", { staticClass: "esa-more", ref: "esa-dd-" + k, attrs: { disabled: locked },
       on: { show: function () { vm.menuShown(k); }, close: function () { vm.menuClosed(k); } } }, [
       h("button", { slot: "label", ref: rv.refs.actions, staticClass: "esa-more-btn", attrs: { type: "button", disabled: locked,
@@ -666,22 +663,22 @@ module.exports = (function () {
         on: { keydown: function (ev) { vm.menuTriggerKey(ev, k); } } },
         [h("span", { staticClass: "iconfont icon-action", attrs: { "aria-hidden": "true" } })]),
       h("div", { ref: "esa-menu-" + k, attrs: { role: "menu", "aria-label": name } }, items.map(function (it, i) {
-        return h("GlDropdownItem", { key: it.key, attrs: { disabled: it.off }, on: { click: function () { vm.move(k, it.by); } } }, [
+        return h("GlDropdownItem", { key: it.key, attrs: { disabled: it.off }, on: { click: function () { if (!it.off) it.run(); } } }, [
           h("div", { ref: "esa-mi-" + k + "-" + i, staticClass: "esa-menuitem", attrs: { role: "menuitem", tabindex: -1,
-            "aria-disabled": it.off ? "true" : "false" }, on: { keydown: function (ev) { vm.menuItemKey(ev, k, i, items.length); } } },
-            t(it.key))]);
+            "aria-label": t(it.label.key, it.label.values), "aria-disabled": it.off ? "true" : "false" },
+            on: { keydown: function (ev) { vm.menuItemKey(ev, k, i, items.length); } } }, t(it.key))]);
       }))
     ]);
   };
 
   // One profile row. Layout only: every value comes from H.rowView.
   render.profileRow = function (h, vm, rv) {
-    var t = vm.tr, locked = vm.saving;
+    var t = vm.tr, locked = vm.saving, ordering = vm.ordering;
     var when = rv.reset.key === "resets_on" ? t("resets_on", rv.reset.values) + ", " + t("repeat_" + rv.reset.repeat + "_short")
       : t("no_reset");
     return h("li", { key: rv.iccid, staticClass: "esa-row", class: { "is-changed": rv.changed } }, [
       h("div", { staticClass: "esa-id" }, [
-        render.handle(h, vm, rv),
+        ordering ? render.moveButtons(h, vm, rv) : null,
         h("span", { staticClass: "esa-pos", attrs: { "aria-label": t("position", { n: rv.position }) } }, String(rv.position)),
         h("div", { staticClass: "esa-id-text" }, [
           h("gl-ellipsis-tooltip", { staticClass: "esa-name", attrs: { content: rv.name } }, rv.name),
@@ -694,12 +691,8 @@ module.exports = (function () {
       h("div", { staticClass: "esa-when-box" }, [h("div", { staticClass: "esa-when" }, when), render.signal(h, vm, rv.signal)]),
       h("div", { staticClass: "esa-actions" }, [
         render.toggle(h, rv.enabled, t(rv.labels.toggle.key, rv.labels.toggle.values),
-          function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked, size: "small" }),
-        render.button(h, t("edit"), function () { vm.openEdit(rv.iccid); }, { disabled: locked,
-          "aria-label": t(rv.labels.edit.key, rv.labels.edit.values) }, { ref: rv.refs.edit }),
-        render.button(h, t("set_usage"), function () { vm.openUsage(rv.iccid); }, { disabled: !rv.canSetUsage,
-          "aria-label": t(rv.labels.usage.key, rv.labels.usage.values) }, { ref: rv.refs.usage }),
-        render.moreMenu(h, vm, rv)
+          function (v) { vm.setEnabled(rv.iccid, v); }, { disabled: locked || ordering, size: "small" }),
+        ordering ? null : render.moreMenu(h, vm, rv)
       ])
     ]);
   };
@@ -707,9 +700,11 @@ module.exports = (function () {
   render.profiles = function (h, vm) {
     var d = vm.draft, s = vm.status, t = vm.tr;
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
-    var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "ul", role: "list",
-      handle: ".esa-handle" }, on: { change: vm.reorder } }, rows) : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
-    return render.card(h, t("profiles_title"), [body], "esa-h-profiles");
+    var body = rows.length ? h("ul", { staticClass: "esa-list", attrs: { role: "list" } }, rows)
+      : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
+    var order = rows.length > 1 ? render.button(h, vm.ordering ? t("done") : t("change_order"), vm.toggleOrdering,
+      { disabled: vm.saving }, { slot: "header", ref: "esa-order", staticClass: "esa-order-btn" }) : null;
+    return render.card(h, t("profiles_title"), [order, body], "esa-h-profiles");
   };
 
   render.unmanaged = function (h, vm) {
@@ -880,7 +875,7 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null, refused: null, watched: null, menuFor: null };
+        announce: "", opener: null, refused: null, watched: null, menuFor: null, ordering: false };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -964,6 +959,7 @@ module.exports = (function () {
       discard: function () {
         this.draft = H.makeDraft(this.status);
         this.refused = null;
+        this.ordering = false;
         this.closeDialog();
         this.say(this.tr("discarded"));
       },
@@ -974,11 +970,21 @@ module.exports = (function () {
         this.draft.order = next;
         this.say(this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length }));
       },
-      reorder: function (list) {
-        if (this.saving || !H.isReorder(this.draft.order, list)) return;
-        var m = H.movedItem(this.draft.order, list);
-        this.draft.order = list.slice();
-        if (m) this.say(this.tr("moved", { name: this.nameOf(m.item), n: m.to + 1, count: list.length }));
+      // Reorder mode: the header button enters and leaves it; the new order stays an unsaved change.
+      toggleOrdering: function () {
+        if (this.saving) return;
+        this.ordering = !this.ordering;
+        this.menuFor = null;
+      },
+      // A move button: moves the row, then keeps focus on that button (or its counterpart at an end) as the row moves.
+      moveRow: function (iccid, dir) {
+        var vm = this;
+        vm.move(iccid, dir === "up" ? -1 : 1);
+        var keep = H.focusAfterMove(vm.draft.order.indexOf(iccid) + 1, vm.draft.order.length, dir);
+        vm.$nextTick(function () {
+          var el = vm.refEl(H.rowRefs(iccid)[keep]);
+          if (el && el.focus) el.focus();
+        });
       },
       setEnabled: function (iccid, v) {
         if (this.saving) return;
@@ -1033,6 +1039,7 @@ module.exports = (function () {
         var vm = this;
         if (vm.menuFor === k) vm.menuFor = null;
         vm.$nextTick(function () {
+          if (vm.dialog) return;
           var a = typeof document !== "undefined" ? document.activeElement : null;
           var dd = vm.refEl("esa-dd-" + k), menu = vm.refEl("esa-menu-" + k);
           var lost = !a || a === document.body || (dd && dd.contains && dd.contains(a)) || (menu && menu.contains && menu.contains(a));
@@ -1079,7 +1086,7 @@ module.exports = (function () {
         if (this.saving || this.draft.order.indexOf(iccid) < 0) return;
         this.form = H.formFor(this.liveOf(iccid), this.draft.edits[iccid]);
         this.formErrors = {};
-        this.opener = H.rowRefs(iccid).edit;
+        this.opener = H.rowRefs(iccid).actions;
         this.dialog = { kind: "edit", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyEdit: function () {
@@ -1098,7 +1105,7 @@ module.exports = (function () {
         if (!this.liveOf(iccid) || (this.status && this.status.adjust_pending)) return;
         this.form = { total_gb: "", roaming_gb: "" };
         this.formErrors = {};
-        this.opener = H.rowRefs(iccid).usage;
+        this.opener = H.rowRefs(iccid).actions;
         this.dialog = { kind: "usage", iccid: iccid, name: this.nameOf(iccid) };
       },
       applyUsage: function () {
@@ -1132,6 +1139,7 @@ module.exports = (function () {
         if (vm.saving || !vm.canSave) return;
         var params = H.toParams(vm.draft);
         vm.saving = true;
+        vm.ordering = false;
         vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
           vm.report(r, "saved", "save");

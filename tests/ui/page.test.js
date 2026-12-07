@@ -76,6 +76,7 @@ function vm(over) {
   const v = Object.assign({}, component.data(), over || {});
   v.$t = lookup;
   v.$set = (o, k, val) => { o[k] = val; };
+  v.$nextTick = (fn) => { fn(); };
   v.messages = [];
   v.$message = { success: (m) => v.messages.push(["success", m]), error: (m) => v.messages.push(["error", m]),
     warning: (m) => v.messages.push(["warning", m]) };
@@ -98,7 +99,7 @@ function ready(over) {
 function render(v) { return component.render.call(v, h); }
 
 const REGISTERED = new Set(["div", "span", "ul", "li", "p", "b", "label", "time", "button", "h1", "h2", "gl-title", "gl-card", "gl-button",
-  "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip", "GlDraggableSort",
+  "gl-switch", "gl-tips", "gl-wireless-signal", "gl-number-input", "gl-ellipsis-tooltip",
   "el-dialog", "el-form", "el-form-item", "el-input", "el-select", "el-option", "el-tooltip", "GlDropdown", "GlDropdownItem"]);
 
 test("the file evaluates to a component with a render function, like the stock bundles", () => {
@@ -149,7 +150,7 @@ test("P1: a failed get_status shows the error state with no editable control and
     assert.strictEqual(v.draft, null);
     const tree = render(v);
     const tags = find(tree, () => true).map((n) => n.tag);
-    for (const t of ["gl-switch", "el-input", "el-select", "el-dialog", "GlDraggableSort"]) assert.ok(!tags.includes(t), t);
+    for (const t of ["gl-switch", "el-input", "el-select", "el-dialog", "GlDropdown"]) assert.ok(!tags.includes(t), t);
     const buttons = find(tree, (n) => n.tag === "gl-button").map(text);
     assert.deepStrictEqual(buttons, ["Try again"]);
     assert.ok(find(tree, (n) => n.tag === "gl-tips" && n.data.attrs.state === "error").length === 1);
@@ -236,13 +237,16 @@ test("P4: while saving, inputs, reorder and Save are locked; success saves exact
   const tree = render(v);
   const save = find(tree, (n) => n.tag === "gl-button" && text(n) === "Save")[0];
   assert.strictEqual(save.data.attrs.disabled, true);
-  assert.strictEqual(find(tree, (n) => n.data.class === "esa-handle").length, 0);
+  assert.strictEqual(find(tree, (n) => n.data.staticClass === "esa-move-btn" && !n.data.attrs.disabled).length, 0);
+  assert.strictEqual(find(tree, (n) => n.data.ref === "esa-order")[0].data.attrs.disabled, true);
   for (const dd of find(tree, (n) => n.tag === "GlDropdown")) assert.strictEqual(dd.data.attrs.disabled, true);
   for (const sw of find(tree, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
   v.move(A, 1);
   v.openEdit(B);
-  v.reorder([C, B, A]);
+  v.toggleOrdering();
+  v.moveRow(B, "up");
   assert.deepStrictEqual(v.draft.order, [A, C, B]);
+  assert.strictEqual(v.ordering, false);
   assert.strictEqual(v.dialog, null);
   v.poll();
   assert.strictEqual(v.calls.filter((c) => c[0] === "get_status").length, 0);
@@ -489,9 +493,11 @@ function pageStates() {
   const confirm = ready();
   confirm.dialog = { kind: "confirm", names: ["Backup"] };
   const saving = ready({ saving: true });
+  const ordering = ready();
+  ordering.toggleOrdering();
   const failed = vm({ loading: false });
   failed.accept({ ok: false, errors: ["x"] });
-  return { clean, dirty, edit, usage, confirm, saving, failed };
+  return { clean, dirty, edit, usage, confirm, saving, ordering, failed };
 }
 
 test("T2: every button, switch, field, menu item and dialog in every state has an accessible name", () => {
@@ -507,12 +513,17 @@ test("T2: row controls are named after their profile; the master switch after wh
   const tree = render(ready());
   const names = controls(tree).map((n) => nameOf(n, tree));
   for (const want of ["Automatic switching", "Use Travel EU for switching", "Edit Travel EU", "Set usage for Travel EU",
-    "Actions for Travel EU", "Reorder Travel EU, position 1 of 3. Use the up and down arrow keys."]) {
+    "Actions for Travel EU", "Change order"]) {
     assert.ok(names.includes(want), want);
   }
+  const v = ready();
+  v.toggleOrdering();
+  const ord = render(v);
+  const ordNames = controls(ord).map((n) => nameOf(n, ord));
+  for (const want of ["Move Travel EU up", "Move Travel EU down", "Move Spare down", "Done"]) assert.ok(ordNames.includes(want), want);
   assert.deepStrictEqual(H.rowLabels("X", 2, 4).actions, { key: "actions_label", values: { name: "X" } });
-  assert.deepStrictEqual(H.rowView(B, 1, H.makeDraft(status()), status()).labels.reorder,
-    { key: "reorder", values: { name: "Backup", n: 2, count: 3 } });
+  assert.deepStrictEqual(H.rowView(B, 1, H.makeDraft(status()), status()).labels.up,
+    { key: "move_up_label", values: { name: "Backup" } });
 });
 
 test("T1: a bar with a limit is a progressbar with values and spoken text; without one it is plain text", () => {
@@ -573,10 +584,11 @@ test("T3: opening focuses the first field; closing returns focus to the opener b
   assert.deepStrictEqual(log, ["#esa-total"]);
   v.move(C, -1);
   const tree = render(v);
-  const edit = find(tree, (n) => n.tag === "gl-button" && n.data.attrs["aria-label"] === "Edit Spare")[0];
-  assert.strictEqual(edit.data.ref, H.rowRefs(C).edit);
+  assert.ok(find(tree, (n) => (n.data.attrs || {}).role === "menuitem" && n.data.attrs["aria-label"] === "Edit Spare").length);
+  const more = find(tree, (n) => n.tag === "button" && n.data.attrs["aria-label"] === "Actions for Spare")[0];
+  assert.strictEqual(more.data.ref, H.rowRefs(C).actions);
   assert.ok(!find(tree, (n) => n.data.attrs && n.data.attrs.id).some((n) => /\d{12,}/.test(n.data.attrs.id)));
-  v.$refs = { [H.rowRefs(C).edit]: { $el: fakeEl("edit C", log) }, [H.rowRefs(A).edit]: { $el: fakeEl("edit A", log) } };
+  v.$refs = { [H.rowRefs(C).actions]: { $el: fakeEl("edit C", log) }, [H.rowRefs(A).actions]: { $el: fakeEl("edit A", log) } };
   const prev = v.dialog;
   v.closeDialog();
   v.onDialog(null, prev);
@@ -586,7 +598,7 @@ test("T3: opening focuses the first field; closing returns focus to the opener b
   v.onDialog(v.dialog, null);
   run();
   assert.strictEqual(log[2], "#esa-used-total");
-  v.$refs = { [H.rowRefs(A).usage]: { $el: fakeEl("usage A", log, { disabled: true }) }, "esa-h-profiles": fakeEl("heading", log) };
+  v.$refs = { [H.rowRefs(A).actions]: { $el: fakeEl("usage A", log, { disabled: true }) }, "esa-h-profiles": fakeEl("heading", log) };
   v.onDialog(null, v.dialog);
   run();
   assert.strictEqual(log[3], "heading");
@@ -712,9 +724,6 @@ test("T5: announcements for stale and back, a switch, a drag, Discard and Save; 
     { key: "announce_switched", values: { name: "Backup" } });
   assert.deepStrictEqual(H.announcement(ok, H.watchState(status(), 0, true)), { key: "stale" });
   assert.strictEqual(H.announcement(ok, H.watchState(status(), 30, false)), null);
-  assert.deepStrictEqual(H.movedItem([A, B, C, D], [B, C, A, D]), { item: A, to: 2 });
-  assert.deepStrictEqual(H.movedItem([A, B, C, D], [A, D, B, C]), { item: D, to: 1 });
-  assert.strictEqual(H.movedItem([A, B], [A, B]), null);
   let ms = 1000000;
   const v = vm({ loading: false, replies: { set_config: () => Promise.resolve({ ok: true }),
     get_status: () => Promise.resolve(status({ active_iccid: B })) } });
@@ -731,7 +740,8 @@ test("T5: announcements for stale and back, a switch, a drag, Discard and Save; 
   assert.match(v.announce, /did not answer/);
   v.accept(status({ active_iccid: B }));
   assert.strictEqual(v.announce, "Updating again.");
-  v.reorder([B, C, A]);
+  v.moveRow(A, "down");
+  v.moveRow(A, "down");
   assert.strictEqual(v.announce, "Travel EU moved to position 3 of 3.");
   v.discard();
   assert.strictEqual(v.announce, "Changes discarded.");
@@ -762,7 +772,8 @@ test("T6: the stock GlDropdown is keyboard operable from outside: named trigger,
   assert.strictEqual(find(dd, (n) => (n.data.attrs || {}).role === "menu")[0].data.attrs["aria-label"], "Actions for Backup");
   const items = find(dd, (n) => (n.data.attrs || {}).role === "menuitem");
   assert.deepStrictEqual(items.map((n) => [text(n), n.data.attrs.tabindex, n.data.attrs["aria-disabled"]]),
-    [["Move up", -1, "false"], ["Move down", -1, "false"]]);
+    [["Edit", -1, "false"], ["Set usage", -1, "false"]]);
+  assert.deepStrictEqual(items.map((n) => n.data.attrs["aria-label"]), ["Edit Backup", "Set usage for Backup"]);
   const calls = [];
   let clicked = 0;
   v.$refs = { ["esa-dd-" + B]: { doShow: () => calls.push("show"), doClose: () => calls.push("close"), $el: { contains: () => false } },
@@ -806,8 +817,8 @@ test("T7: h1 then h2 headings in stock title slots; profiles and log are lists; 
     ["h2", "Profiles on the card not in the list"], ["h2", "Switch log"]]);
   assert.strictEqual(find(tree, (n) => n.tag === "h1")[0].data.slot, "title");
   assert.ok(find(tree, (n) => n.tag === "h2" && n.data.slot !== "title").every((n) => /esa-sr/.test(n.data.staticClass)));
-  const list = find(tree, (n) => n.tag === "GlDraggableSort")[0];
-  assert.strictEqual(list.data.attrs.tag, "ul");
+  const list = find(tree, (n) => n.data.staticClass === "esa-list")[0];
+  assert.strictEqual(list.tag, "ul");
   assert.strictEqual(list.data.attrs.role, "list");
   assert.deepStrictEqual(list.children.map((n) => n.tag), ["li", "li", "li"]);
   const times = find(find(tree, (n) => n.data.staticClass === "esa-log"), (n) => n.tag === "time");
@@ -823,34 +834,60 @@ test("T8: the page's own CSS adds no transition or animation outside a prefers-r
   assert.doesNotMatch(unguarded, /transition|animation|@keyframes/);
 });
 
-test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
+test("reorder: pure moves and ends; the focus helper keeps the pressed button or its counterpart", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 3), [A, B, C]);
   assert.deepStrictEqual(H.moveBy([A, B, C], A, -1), [A, B, C]);
   assert.deepStrictEqual(H.moveBy([A, B, C], C, 1), [A, B, C]);
   assert.deepStrictEqual(H.moveBy([A, B, C], B, 1), [A, C, B]);
-  assert.strictEqual(H.isReorder([A, B, C], [C, A, B]), true);
-  assert.strictEqual(H.isReorder([A, B, C], [C, A, A]), false);
+  assert.strictEqual(H.focusAfterMove(2, 3, "up"), "up");
+  assert.strictEqual(H.focusAfterMove(1, 3, "up"), "down");
+  assert.strictEqual(H.focusAfterMove(3, 3, "down"), "up");
+  assert.strictEqual(H.focusAfterMove(2, 3, "down"), "down");
+});
+
+test("reorder mode: Change order shows move buttons first in each row, hides the menu, locks Use; Done keeps the order unsaved", () => {
   const v = ready();
-  v.reorder([C, A, A]);
-  assert.deepStrictEqual(v.draft.order, [A, B, C]);
-  v.reorder([C, A, B]);
-  assert.deepStrictEqual(v.draft.order, [C, A, B]);
-  const tree = render(v);
-  const handle = find(tree, (n) => n.data.class === "esa-handle")[1];
-  assert.strictEqual(handle.data.attrs["aria-label"], "Reorder Travel EU, position 2 of 3. Use the up and down arrow keys.");
-  assert.strictEqual(handle.data.attrs.tabindex, 0);
-  let prevented = false;
-  handle.data.on.keydown({ key: "ArrowDown", preventDefault: () => { prevented = true; } });
-  assert.ok(prevented);
-  assert.deepStrictEqual(v.draft.order, [C, B, A]);
-  assert.strictEqual(v.announce, "Travel EU moved to position 3 of 3.");
-  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-sr")), /moved to position 3 of 3/);
-  const items = find(render(v), (n) => n.tag === "GlDropdownItem");
-  assert.deepStrictEqual(items.map((n) => [text(n), n.data.attrs.disabled]),
-    [["Move up", true], ["Move down", false], ["Move up", false], ["Move down", false], ["Move up", false], ["Move down", true]]);
-  items[2].data.on.click();
+  let tree = render(v);
+  const btn = () => find(render(v), (n) => n.data.ref === "esa-order")[0];
+  assert.strictEqual(btn().data.slot, "header");
+  assert.strictEqual(text(btn()), "Change order");
+  assert.strictEqual(find(tree, (n) => n.data.staticClass === "esa-move-btn").length, 0);
+  assert.ok(!/drag|Drag/.test(JSON.stringify(EN)) && !/GlDraggableSort|esa-handle/.test(SOURCE));
+  btn().data.on.click();
+  assert.strictEqual(text(btn()), "Done");
+  tree = render(v);
+  const rows = find(tree, (n) => n.data.staticClass === "esa-row");
+  const first = find(rows[0], (n) => n.data.staticClass === "esa-id")[0].children[0];
+  assert.strictEqual(first.data.staticClass, "esa-move");
+  const moves = find(tree, (n) => n.data.staticClass === "esa-move-btn");
+  assert.deepStrictEqual(moves.map((n) => [n.data.attrs["aria-label"], n.data.attrs.disabled]),
+    [["Move Travel EU up", true], ["Move Travel EU down", false], ["Move Backup up", false], ["Move Backup down", false],
+      ["Move Spare up", false], ["Move Spare down", true]]);
+  assert.strictEqual(find(tree, (n) => n.tag === "GlDropdown").length, 0);
+  for (const sw of find(rows, (n) => n.tag === "gl-switch")) assert.strictEqual(sw.data.attrs.disabled, true);
+  const log = [];
+  v.$refs = { [H.rowRefs(A).up]: fakeEl("A up", log), [H.rowRefs(A).down]: fakeEl("A down", log),
+    [H.rowRefs(C).up]: fakeEl("C up", log), [H.rowRefs(C).down]: fakeEl("C down", log) };
+  moves[1].data.on.click();
+  assert.deepStrictEqual(v.draft.order, [B, A, C]);
+  assert.strictEqual(v.announce, "Travel EU moved to position 2 of 3.");
+  assert.deepStrictEqual(log, ["A down"]);
+  v.moveRow(A, "down");
   assert.deepStrictEqual(v.draft.order, [B, C, A]);
-  assert.ok(!find(render(v), (n) => n.tag === "gl-button" && /icon-arrow/.test(JSON.stringify(n.children))).length);
+  assert.deepStrictEqual(log, ["A down", "A up"]);
+  v.moveRow(C, "up");
+  v.moveRow(C, "up");
+  assert.deepStrictEqual(v.draft.order, [C, B, A]);
+  assert.deepStrictEqual(log.slice(2), ["C down", "C down"]);
+  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-sr")), /Spare moved to position 1 of 3/);
+  btn().data.on.click();
+  assert.strictEqual(v.ordering, false);
+  assert.strictEqual(H.isDirty(v.draft), true);
+  assert.match(text(find(render(v), (n) => n.data.staticClass === "esa-save")), /Unsaved changes/);
+  v.toggleOrdering();
+  v.discard();
+  assert.strictEqual(v.ordering, false);
+  assert.deepStrictEqual(v.draft.order, [A, B, C]);
 });

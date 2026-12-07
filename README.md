@@ -265,9 +265,9 @@ browser tab once to see the menu entry. The page shows:
 - One row per profile in switching order, under the name the card has now (rename it in the stock eSIM
   Management page; the page has no name field and never sends a name): a state badge, usage bars for the total
   and for roaming, the next reset in words, the last signal in words (the dBm figure in a tooltip), an on/off
-  switch, **Edit** (limits, reset date, repeat, home country code) and **Set usage**. Reorder a row by dragging
-  its handle, by focusing the handle and pressing Arrow Up / Arrow Down, or with Move up / Move down in the
-  row's menu.
+  switch, and a "⋯" menu with **Edit** (limits, reset date, repeat, home country code) and **Set usage**.
+  **Change order** puts "Move up" and "Move down" buttons at the front of each row; **Done** leaves that mode,
+  and the new order is an unsaved change like any other.
 - The profiles on the card that the config does not list yet, each with **Add**.
 - The last 20 events in plain words, newest first.
 

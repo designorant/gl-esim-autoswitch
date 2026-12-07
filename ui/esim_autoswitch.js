@@ -1217,7 +1217,7 @@ module.exports = (function () {
 
   render.input = function (h, vm, id, key, extra, hints) {
     var f = vm.form;
-    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving }, extra || {},
+    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving || !!vm.sendingUsage }, extra || {},
       H.fieldAria(id, vm.fieldErr(key), hints)),
       on: { input: function (v) { vm.$set(f, key, v); } } });
   };
@@ -1316,9 +1316,9 @@ module.exports = (function () {
       render.formErrors(h, vm), render.refused(h, vm, "usage")
     ];
     return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
-      render.button(h, t("cancel"), vm.closeDialog),
+      render.button(h, t("cancel"), vm.closeDialog, { disabled: !!vm.sendingUsage }),
       render.button(h, t("set_usage"), vm.applyUsage,
-        { type: "primary", loading: !!vm.sendingUsage && vm.sendingUsage === vm.dialog })
+        { type: "primary", loading: !!vm.sendingUsage && vm.sendingUsage === vm.dialog }, { ref: "esa-usage-ok" })
     ]);
   };
 
@@ -1531,6 +1531,7 @@ module.exports = (function () {
         vm.overlay = H.overlayOf(req);
         vm.overlayUntil = 0;
         vm.refused = null;
+        if (opts.dialog) vm.park(opts.dialog.kind);
         return Promise.resolve().then(function () { return vm.rpc("set_config", req); })
           .then(function (r) { reply = r; }, function () { reply = null; })
           .then(function () {
@@ -1580,8 +1581,14 @@ module.exports = (function () {
         var dl = this.dialog;
         if (!dl) return;
         if (dl.kind === "confirm") { this.cancelReset(); return; }
-        if (this.saving && (dl.kind === "edit" || dl.kind === "remove")) return;
+        if (this.inFlight(dl)) return;
         this.closeDialog();
+      },
+      // The dialog's own request is in flight: its controls are disabled and it waits for the router.
+      inFlight: function (dl) {
+        if (!dl) return false;
+        if (dl.kind === "usage") return !!this.sendingUsage && this.sendingUsage === dl;
+        return (dl.kind === "edit" || dl.kind === "remove") && this.saving && this.pending === dl.kind;
       },
       closeDialog: function () {
         this.dialog = null;
@@ -1595,17 +1602,32 @@ module.exports = (function () {
         else if (!next && prev) vm.$nextTick(function () { vm.focusOpener(); });
       },
       dialogBox: function (kind) {
-        var r = this.$refs["esa-dlg-" + kind], el = r && (r.$el || r);
+        var r = (this.$refs || {})["esa-dlg-" + kind], el = r && (r.$el || r);
         return el && el.querySelector ? el.querySelector(".el-dialog") || el : null;
       },
       focusables: function (kind) {
         var box = this.dialogBox(kind);
         return box ? Array.prototype.slice.call(box.querySelectorAll(H.FOCUSABLE)) : [];
       },
+      // While a dialog's request is in flight its controls are disabled; focus goes to the dialog itself instead (park).
       focusFirst: function (kind) {
+        if (this.inFlight(this.dialog)) { this.focusBox(kind); return; }
         var id = H.FIRST_FIELD[kind], el = id && typeof document !== "undefined" ? document.getElementById(id) : null;
         el = el || this.focusables(kind)[0];
         if (el) el.focus();
+      },
+      // The stock .el-dialog box (role=dialog, named by its title), made focusable by script only (tabindex -1).
+      focusBox: function (kind) {
+        var box = this.dialogBox(kind);
+        if (!box || !box.focus) return;
+        if (box.getAttribute && box.getAttribute("tabindex") === null) box.setAttribute("tabindex", "-1");
+        box.focus();
+      },
+      // A dialog sends: after the next render its buttons are disabled, so focus lost from them parks on the dialog,
+      // where Tab stays (dialogKey) until a control is back.
+      park: function (kind) {
+        var vm = this;
+        vm.$nextTick(function () { if (vm.focusLost()) vm.focusBox(kind); });
       },
       focusOpener: function () {
         var refs = this.$refs || {}, keys = [this.opener, "esa-h-profiles"];
@@ -1617,16 +1639,23 @@ module.exports = (function () {
       // The row actions menu (GlDropdown). Opening moves focus to its first item; closing returns it to the trigger
       // unless the person already moved focus elsewhere (a click outside).
       refEl: function (name) { var r = (this.$refs || {})[name]; return r ? r.$el || r : null; },
-      // After the next render, focus to ref (else fallback) only when focus was lost: on the body, on an element that
-      // went away, or on a button that became disabled (a loading button is natively disabled). Focus the person
-      // moved elsewhere stays there, so a re-poll never moves it.
+      // Focus was lost: on the body, on an element that went away, on a button that became disabled (a loading button
+      // is natively disabled) or parked on the open dialog while its request was in flight (park).
+      focusLost: function () {
+        var a = typeof document !== "undefined" ? document.activeElement : null;
+        var box = this.dialog ? this.dialogBox(this.dialog.kind) : null;
+        return !a || a === document.body || !a.isConnected || a.disabled === true || (!!box && a === box);
+      },
+      // After the next render, focus to ref (else the first of fallback, a ref or a list, that can take it) only when
+      // focus was lost (focusLost). Focus the person moved elsewhere stays there, so a re-poll never moves it.
       focusAfter: function (ref, fallback) {
-        var vm = this;
+        var vm = this, refs = [ref].concat(fallback || []);
         vm.$nextTick(function () {
-          var a = typeof document !== "undefined" ? document.activeElement : null;
-          var lost = !a || a === document.body || !a.isConnected || a.disabled === true;
-          var el = vm.refEl(ref) || (fallback ? vm.refEl(fallback) : null);
-          if (lost && el && el.focus && !el.disabled) el.focus();
+          if (!vm.focusLost()) return;
+          for (var i = 0; i < refs.length; i++) {
+            var el = vm.refEl(refs[i]);
+            if (el && el.focus && !el.disabled) { el.focus(); return; }
+          }
         });
       },
       menuShown: function (k) {
@@ -1671,10 +1700,11 @@ module.exports = (function () {
         var to = this.refEl("esa-mi-" + k + "-" + next);
         if (to) to.focus();
       },
-      // Tab and Shift+Tab stay inside the open dialog.
+      // Tab and Shift+Tab stay inside the open dialog; with every control disabled (in flight), on the dialog itself.
       dialogKey: function (ev, kind) {
         if (ev.key !== "Tab") return;
         var list = this.focusables(kind);
+        if (!list.length && this.dialogBox(kind)) { ev.preventDefault(); this.focusBox(kind); return; }
         var next = H.trapIndex(list.length, list.indexOf(typeof document !== "undefined" ? document.activeElement : null),
           ev.shiftKey);
         if (next < 0) return;
@@ -1819,13 +1849,18 @@ module.exports = (function () {
         if (Object.keys(vm.formErrors).length) return;
         vm.sendingUsage = dl;
         vm.refused = null;
+        vm.park("usage");
+        var failed = function (r) {
+          vm.report(r, "usage", dl);
+          if (vm.dialog === dl) vm.focusAfter("esa-usage-ok");
+        };
         return Promise.resolve().then(function () { return vm.rpc("set_usage", H.usageParams(vm.form, dl.iccid)); })
           .then(function (r) {
-            if (!(r && r.ok)) { vm.report(r, "usage", dl); return; }
+            if (!(r && r.ok)) { vm.sendingUsage = null; failed(r); return; }
             vm.$message.success(vm.tr("usage_saved"));
             if (vm.dialog === dl) vm.closeDialog();
             return vm.fetch();
-          }, function () { vm.report(null, "usage", dl); })
+          }, function () { vm.sendingUsage = null; failed(null); })
           .then(function () { vm.sendingUsage = null; });
       },
       // Rearm: asks the service for one more setup-profile recovery attempt (rearm_seed). Disabled while it is pending;

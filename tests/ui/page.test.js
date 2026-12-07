@@ -2168,3 +2168,85 @@ test("V3: a late reply closes or marks only the dialog that sent it, if still op
     }
   }
 });
+
+// A dialog's DOM for focus tests: the stock .el-dialog box (role=dialog, named by its title) and its controls.
+function fakeDialog(doc, log, controls) {
+  const el = (name, over) => Object.assign({ name, isConnected: true, disabled: false, focus() { log.push(name); doc.activeElement = this; } }, over || {});
+  const box = el("dialog", { attrs: {}, setAttribute(k, val) { this.attrs[k] = String(val); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+    querySelectorAll: () => Object.values(btns).filter((b) => !b.disabled) });
+  const btns = {};
+  for (const c of controls) btns[c] = el(c);
+  return { box, btns, ref: { $el: { querySelector: () => box } } };
+}
+
+test("V4: while a dialog's request is in flight, focus parks on the dialog, Tab stays in it, Escape waits; then focus returns to the pressed button", async () => {
+  const doc = { body: { name: "body" }, activeElement: null };
+  doc.activeElement = doc.body;
+  global.document = doc;
+  try {
+    for (const [kind, open, press, okRef] of [
+      ["remove", (v) => v.openRemove(B), (v) => v.confirmRemove(), "esa-remove-ok"],
+      ["edit", (v) => { v.openEdit(A); v.form.total_gb = "60"; }, (v) => v.saveEdit(), "esa-edit-save"],
+      ["usage", (v) => { v.openUsage(A); v.form.total_gb = "1"; }, (v) => v.applyUsage(), "esa-usage-ok"]]) {
+      const w = deferred(), log = [], ticks = [];
+      const v = ready({ replies: okReplies({ set_config: () => w.p, set_usage: () => w.p }) });
+      v.$nextTick = (fn) => ticks.push(fn);
+      const run = () => { while (ticks.length) ticks.shift()(); };
+      const d = fakeDialog(doc, log, ["cancel", "ok"]);
+      v.$refs = { ["esa-dlg-" + kind]: d.ref, [okRef]: d.btns.ok };
+      open(v);
+      run();
+      d.btns.ok.focus();
+      log.length = 0;
+      const pending = press(v);
+      const btns = find(visibleDialog(v), (n) => n.tag === "gl-button");
+      assert.ok(btns.every((b) => b.data.attrs.disabled || b.data.attrs.loading), kind + ": every button is disabled or loading");
+      assert.ok(find(visibleDialog(v), (n) => n.tag === "el-input").every((n) => n.data.attrs.disabled === true), kind + ": fields locked");
+      Object.values(d.btns).forEach((b) => { b.disabled = true; });
+      run();
+      assert.deepStrictEqual([log, doc.activeElement, d.box.attrs.tabindex], [["dialog"], d.box, "-1"], kind + ": focus parks on the dialog");
+      let prevented = 0;
+      v.dialogKey({ key: "Tab", shiftKey: false, preventDefault: () => prevented++ }, kind);
+      v.dialogKey({ key: "Tab", shiftKey: true, preventDefault: () => prevented++ }, kind);
+      assert.deepStrictEqual([prevented, doc.activeElement], [2, d.box], kind + ": Tab stays in the dialog");
+      v.dismiss();
+      assert.strictEqual(v.dialog && v.dialog.kind, kind, kind + ": Escape waits for the router");
+      w.resolve({ ok: false, errors: ["nope"] });
+      await pending;
+      await settle();
+      Object.values(d.btns).forEach((b) => { b.disabled = false; });
+      run();
+      assert.strictEqual(doc.activeElement, d.btns.ok, kind + ": focus back on the pressed button");
+      assert.strictEqual(v.dialog && v.dialog.kind, kind);
+    }
+  } finally {
+    delete global.document;
+  }
+});
+
+test("V4: Reset usage now? then Save and reset: the Edit dialog comes back in flight and focus parks on it, not on a disabled field", async () => {
+  const doc = { body: { name: "body" }, activeElement: null, getElementById: () => ({ disabled: true, focus() {} }) };
+  doc.activeElement = doc.body;
+  global.document = doc;
+  try {
+    const w = deferred(), log = [], ticks = [];
+    const v = ready({ replies: okReplies({ set_config: () => w.p }) });
+    v.$nextTick = (fn) => ticks.push(fn);
+    const run = () => { while (ticks.length) ticks.shift()(); };
+    const d = fakeDialog(doc, log, []);
+    v.$refs = { "esa-dlg-edit": d.ref };
+    v.openEdit(B);
+    v.form.next_reset = "2027-01-15";
+    v.saveEdit();
+    const back = v.dialog.back;
+    const pending = v.confirmReset();
+    v.onDialog(v.dialog, { kind: "confirm" });
+    assert.strictEqual(v.dialog, back);
+    run();
+    assert.strictEqual(doc.activeElement, d.box);
+    w.resolve({ ok: true });
+    await pending;
+  } finally {
+    delete global.document;
+  }
+});

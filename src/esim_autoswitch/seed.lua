@@ -89,7 +89,7 @@ local function episode(ctx, iccid)
   local sd = ctx.s.seed
   if ctx.kind == "seed" and sd.episode ~= iccid then
     sd.episode = iccid
-    tick.log(ctx, "seed_active", { iccid = iccid, label = ctx.kind_row.name })
+    tick.log(ctx, "seed_active", { iccid = iccid, label = util.display_name(ctx.kind_row.name) })
   elseif ctx.kind ~= "seed" and ctx.kind ~= "unknown" then
     sd.episode = nil
   end

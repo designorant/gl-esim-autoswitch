@@ -24,6 +24,20 @@ function M.mask(s)
   end))
 end
 
+-- A name for display (the page, an event's label): every run of 12 or more digits (an ICCID used as a nickname)
+-- becomes "…" (U+2026) and its last 4 digits. Non-strings are returned as they are.
+function M.display_name(s)
+  if type(s) ~= "string" then
+    return s
+  end
+  return (s:gsub("%d+", function(d)
+    if #d >= 12 then
+      return "\226\128\166" .. d:sub(-4)
+    end
+    return nil
+  end))
+end
+
 -- A mobile country code: exactly 3 decimal digits, as a string ("234").
 function M.valid_mcc(s)
   return type(s) == "string" and s:match("^%d%d%d$") ~= nil

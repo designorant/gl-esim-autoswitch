@@ -69,14 +69,15 @@ function M.find(list, iccid)
 end
 
 -- The name shown for a profile: the card's current name (a rename in the stock eSIM page shows on the next
--- tick), else the config name (cfg_profile may be nil), else "..." and the ICCID's last 4 digits.
+-- tick), else the config name (cfg_profile may be nil), else "..." and the ICCID's last 4 digits. Long digit runs
+-- in a name are cut (util.display_name).
 function M.name(iccid, cfg_profile, list)
   local row = M.find(list, iccid)
   if row and type(row.name) == "string" and row.name:find("%S") then
-    return row.name
+    return util.display_name(row.name)
   end
   if cfg_profile and type(cfg_profile.name) == "string" and cfg_profile.name ~= cfg_profile.iccid then
-    return cfg_profile.name
+    return util.display_name(cfg_profile.name)
   end
   return "..." .. tostring(iccid):sub(-4)
 end
@@ -115,14 +116,14 @@ function M.kind(cfg, esim)
   return class == 1 and "seed" or "unmanaged", row
 end
 
--- Profiles on the card that the config does not list: {{iccid, name, is_seed}...}. Operational (class 2) ones, and
+-- Profiles on the card that the config does not list: {{iccid, name (util.display_name), is_seed}...}. Operational (class 2) ones, and
 -- the card's setup profile (class 1, is_seed = true), which the owner may add to use it as a data plan.
 function M.unconfigured(cfg, list)
   local out = {}
   for _, r in ipairs(list or {}) do
     local class = tonumber(r.class)
     if (class == 1 or class == 2) and util.valid_iccid(r.iccid) and not util.find_profile(cfg, r.iccid) then
-      out[#out + 1] = { iccid = r.iccid, name = r.name, is_seed = class == 1 or nil }
+      out[#out + 1] = { iccid = r.iccid, name = util.display_name(r.name), is_seed = class == 1 or nil }
     end
   end
   return out

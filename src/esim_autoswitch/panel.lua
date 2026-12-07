@@ -35,6 +35,7 @@ local function events(list, name_of)
   local out = {}
   for i = #list, 1, -1 do
     local e = util.deep_copy(list[i])
+    e.label = util.display_name(e.label) -- one logged before labels were cut
     e.text = event_text.text(e, name_of)
     out[#out + 1] = e
   end
@@ -104,7 +105,7 @@ function M.get_status(p)
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
     roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
-    active_kind = kind, active_label = active_row and active_row.name or nil,
+    active_kind = kind, active_label = active_row and util.display_name(active_row.name) or nil,
     seed = seed_of(cfg, s, list, running, kind, active_row, now, observe.parse_uptime(p.read_file("/proc/uptime"))),
     unconfigured = card.unconfigured(cfg, list),
     events = events(a.new_eventlog(paths.events).tail(M.EVENTS), card.namer(cfg, list)),

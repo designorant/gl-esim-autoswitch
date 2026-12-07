@@ -673,6 +673,76 @@ test("T4: a refused save or usage stays listed in a role=alert region until the 
   assert.strictEqual(v.refused, null);
 });
 
+// Nodes with their ancestors, to see whether a node sits inside a live region.
+function withAncestors(n, fn, up) {
+  up = up || [];
+  if (Array.isArray(n)) return n.forEach((c) => withAncestors(c, fn, up));
+  if (n && typeof n === "object") { fn(n, up); withAncestors(n.children, fn, up.concat([n])); }
+}
+const isLive = (n) => { const a = (n.data && n.data.attrs) || {}; return !!a["aria-live"] || ["status", "alert", "log"].includes(a.role); };
+
+test("T5: one polite live region; the once-a-second counter is outside every live region and never writes to it", () => {
+  let ms = 1000000;
+  const v = vm({ loading: false });
+  v.clock = () => ms;
+  v.accept(status());
+  const tree = render(v);
+  const live = find(tree, (n) => (n.data.attrs || {})["aria-live"]);
+  assert.strictEqual(live.length, 1);
+  assert.strictEqual(live[0].data.attrs["aria-live"], "polite");
+  let freshInLive = null;
+  withAncestors(tree, (n, up) => { if (n.data.staticClass === "esa-fresh") freshInLive = isLive(n) || up.some(isLive); });
+  assert.strictEqual(freshInLive, false);
+  const before = v.announce;
+  for (let i = 0; i < 85; i++) { ms += 1000; v.tick(); }
+  assert.match(text(render(v)), /Updated 1 min ago/);
+  assert.strictEqual(v.announce, before);
+  for (const st of [vm({ loading: true }), (() => { const f = vm({ loading: false }); f.accept({ ok: false }); return f; })()]) {
+    assert.strictEqual(find(render(st), (n) => (n.data.attrs || {})["aria-live"]).length, 1);
+  }
+});
+
+test("T5: announcements for stale and back, a switch, a drag, Discard and Save; none on first load", async () => {
+  assert.strictEqual(H.announcement(null, H.watchState(status(), 0, false)), null);
+  const ok = H.watchState(status(), 0, false);
+  assert.deepStrictEqual(ok, { active: A, name: "Travel EU", fresh: "ok", stale: false });
+  assert.deepStrictEqual(H.announcement(ok, H.watchState(status(), 95, false)), { key: "fresh_stopped" });
+  assert.deepStrictEqual(H.announcement(H.watchState(status(), 95, false), ok), { key: "announce_back" });
+  assert.deepStrictEqual(H.announcement(ok, H.watchState(status({ active_iccid: B }), 0, false)),
+    { key: "announce_switched", values: { name: "Backup" } });
+  assert.deepStrictEqual(H.announcement(ok, H.watchState(status(), 0, true)), { key: "stale" });
+  assert.strictEqual(H.announcement(ok, H.watchState(status(), 30, false)), null);
+  assert.deepStrictEqual(H.movedItem([A, B, C, D], [B, C, A, D]), { item: A, to: 2 });
+  assert.deepStrictEqual(H.movedItem([A, B, C, D], [A, D, B, C]), { item: D, to: 1 });
+  assert.strictEqual(H.movedItem([A, B], [A, B]), null);
+  let ms = 1000000;
+  const v = vm({ loading: false, replies: { set_config: () => Promise.resolve({ ok: true }),
+    get_status: () => Promise.resolve(status({ active_iccid: B })) } });
+  v.clock = () => ms;
+  v.accept(status());
+  assert.strictEqual(v.announce, "");
+  ms += 95000;
+  v.tick();
+  assert.strictEqual(v.announce, "Not updating: the service may be stopped");
+  v.accept(status({ active_iccid: B }));
+  assert.strictEqual(v.announce, "Now using Backup.");
+  v.accept({ ok: false });
+  v.accept("x");
+  assert.match(v.announce, /did not answer/);
+  v.accept(status({ active_iccid: B }));
+  assert.strictEqual(v.announce, "Updating again.");
+  v.reorder([B, C, A]);
+  assert.strictEqual(v.announce, "Travel EU moved to position 3 of 3.");
+  v.discard();
+  assert.strictEqual(v.announce, "Changes discarded.");
+  v.discard();
+  assert.strictEqual(v.announce.trim(), "Changes discarded.");
+  assert.notStrictEqual(v.announce, "Changes discarded.");
+  v.setEnabled(C, true);
+  await v.save();
+  assert.match(v.announce, /^Saved\./);
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

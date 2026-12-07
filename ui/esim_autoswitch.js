@@ -385,6 +385,34 @@ module.exports = (function () {
     return out;
   };
 
+  // What the live region watches between replies and ticks.
+  H.watchState = function (s, ageS, loadError) {
+    if (!s || !Array.isArray(s.profiles)) return { active: null, name: "", fresh: "ok", stale: !!loadError };
+    var p = s.profiles.filter(function (x) { return x.iccid === s.active_iccid; })[0];
+    var u = (s.unconfigured || []).filter(function (x) { return x.iccid === s.active_iccid; })[0];
+    var f = H.freshness(s, ageS);
+    return { active: s.active_iccid || null, name: (p && p.name) || (u && u.name) || H.last4(s.active_iccid),
+      fresh: f.tone === "plain" ? "ok" : f.key, stale: !!loadError };
+  };
+
+  // The one announcement for a change between two watch states, as { key, values }, or null. Nothing on first load.
+  H.announcement = function (prev, next) {
+    if (!prev || !next) return null;
+    if (next.stale !== prev.stale) return next.stale ? { key: "stale" } : { key: "announce_back" };
+    if (next.active && prev.active && next.active !== prev.active) return { key: "announce_switched", values: { name: next.name } };
+    if (next.fresh !== prev.fresh) return next.fresh === "ok" ? { key: "announce_back" } : { key: next.fresh };
+    return null;
+  };
+
+  // The item a drag moved, and where to: the first differing slot either lost its item downwards or gained one.
+  H.movedItem = function (prev, next) {
+    var i = 0, j = prev.length - 1;
+    while (i < prev.length && prev[i] === next[i]) i++;
+    if (i >= prev.length) return null;
+    while (j > i && prev[j] === next[j]) j--;
+    return next[j] === prev[i] ? { item: prev[i], to: j } : { item: next[i], to: i };
+  };
+
   // Card profiles not in the list yet (and not added in this draft).
   H.unmanaged = function (s, d) {
     return (s.unconfigured || []).filter(function (u) { return d.order.indexOf(u.iccid) < 0; });
@@ -527,7 +555,7 @@ module.exports = (function () {
       ]),
       h("div", { staticClass: "esa-head-now" }, [h("div", { staticClass: "esa-label" }, t("now")),
         h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
-        h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone, attrs: { role: "status" } },
+        h("div", { staticClass: "esa-fresh", class: "is-" + hv.fresh.tone },
           t(hv.fresh.key, hv.fresh.values))]),
       render.saveBar(h, vm, hv)
     ])]);
@@ -536,7 +564,7 @@ module.exports = (function () {
   render.saveBar = function (h, vm, hv) {
     var t = vm.tr;
     return h("div", { staticClass: "esa-save" }, [
-      hv.dirty ? h("span", { staticClass: "esa-unsaved", attrs: { role: "status" } }, t("unsaved")) : null,
+      hv.dirty ? h("span", { staticClass: "esa-unsaved" }, t("unsaved")) : null,
       hv.dirty ? render.button(h, t("discard"), vm.discard, { disabled: vm.saving }) : null,
       render.button(h, t("save"), vm.save, { type: "primary", disabled: !hv.dirty || vm.saving || !vm.canSave,
         loading: vm.saving }, { ref: "esa-save" })
@@ -547,8 +575,11 @@ module.exports = (function () {
     var items = H.alertList(vm.status).map(function (a, i) {
       return h("gl-tips", { key: "a" + i, attrs: { state: a.state, tips: vm.tr(a.key, a.values) } });
     });
-    if (vm.loadError) items.unshift(h("gl-tips", { key: "stale", attrs: { state: "warning", tips: vm.tr("stale") } }));
-    return items.length ? h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } }, items) : null;
+    // The stale tip is outside the alert: the page's polite region announces its coming and going once.
+    var stale = vm.loadError ? h("div", { staticClass: "esa-tips esa-block" },
+      [h("gl-tips", { attrs: { state: "warning", tips: vm.tr("stale") } })]) : null;
+    var list = items.length ? h("div", { staticClass: "esa-tips esa-block", attrs: { role: "alert" } }, items) : null;
+    return [stale, list];
   };
 
   // Hand-made: the panel has no progress bar (el-progress is not registered; gl-percent-circle is a ring).
@@ -635,8 +666,7 @@ module.exports = (function () {
     var rows = d.order.map(function (k, i) { return render.profileRow(h, vm, H.rowView(k, i, d, s)); });
     var body = rows.length ? h("GlDraggableSort", { staticClass: "esa-list", attrs: { list: d.order.slice(), tag: "div",
       handle: ".esa-handle" }, on: { change: vm.reorder } }, rows) : h("div", { staticClass: "esa-empty" }, t("no_profiles"));
-    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body,
-      h("div", { staticClass: "esa-sr", attrs: { "aria-live": "polite", role: "status" } }, vm.announce)]);
+    return h("gl-card", { staticClass: "esa-block", attrs: { title: t("profiles_title") } }, [body]);
   };
 
   render.unmanaged = function (h, vm) {
@@ -806,7 +836,7 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null, refused: null };
+        announce: "", opener: null, refused: null, watched: null };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -835,6 +865,15 @@ module.exports = (function () {
       tick: function () {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         this.nowMs = this.clock();
+        this.notice();
+      },
+      // Writes to the live region; the same text twice is made different so it is spoken again.
+      say: function (text) { this.announce = text === this.announce ? text + "\u00a0" : text; },
+      // Announces a switch, the freshness warning coming or going, and the router not answering (or answering again).
+      notice: function () {
+        var next = H.watchState(this.status, this.ageS(), this.loadError), a = H.announcement(this.watched, next);
+        this.watched = next;
+        if (a) this.say(this.tr(a.key, a.values));
       },
       ageS: function () { return this.receivedAt ? (this.nowMs - this.receivedAt) / 1000 : 0; },
       rpc: function (method, params) {
@@ -850,15 +889,16 @@ module.exports = (function () {
         vm.busy = true;
         return Promise.resolve().then(function () { return vm.rpc("get_status"); }).then(function (s) {
           vm.accept(s);
-        }, function () { vm.loadError = true; })
+        }, function () { vm.loadError = true; vm.notice(); })
           .then(function () { vm.loading = false; vm.busy = false; });
       },
       // A get_status reply. Only a usable one feeds the draft; unsaved edits are always kept.
       accept: function (s) {
-        if (!s || typeof s !== "object") { this.loadError = true; return; }
+        if (!s || typeof s !== "object") { this.loadError = true; this.notice(); return; }
         this.loadError = false;
         this.status = s;
         this.receivedAt = this.nowMs = this.clock();
+        this.notice();
         if (!H.usable(s)) return;
         this.draft = H.rebase(this.draft, s);
         this.checkDialog();
@@ -877,17 +917,24 @@ module.exports = (function () {
         var i = this.draft.order.indexOf(iccid);
         return i < 0 ? H.last4(iccid) : H.rowView(iccid, i, this.draft, this.status).name;
       },
-      discard: function () { this.draft = H.makeDraft(this.status); this.refused = null; this.closeDialog(); },
+      discard: function () {
+        this.draft = H.makeDraft(this.status);
+        this.refused = null;
+        this.closeDialog();
+        this.say(this.tr("discarded"));
+      },
       move: function (iccid, by) {
         if (this.saving) return;
         var next = H.moveBy(this.draft.order, iccid, by);
         if (next.join() === this.draft.order.join()) return;
         this.draft.order = next;
-        this.announce = this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length });
+        this.say(this.tr("moved", { name: this.nameOf(iccid), n: next.indexOf(iccid) + 1, count: next.length }));
       },
       reorder: function (list) {
         if (this.saving || !H.isReorder(this.draft.order, list)) return;
+        var m = H.movedItem(this.draft.order, list);
         this.draft.order = list.slice();
+        if (m) this.say(this.tr("moved", { name: this.nameOf(m.item), n: m.to + 1, count: list.length }));
       },
       setEnabled: function (iccid, v) {
         if (this.saving) return;
@@ -1006,7 +1053,7 @@ module.exports = (function () {
       },
       report: function (r, okKey, where) {
         this.refused = H.refusal(r, where);
-        if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
+        if (r && r.ok) { this.$message.success(this.tr(okKey)); this.say(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr("not_saved") + (errs.length ? " " + errs.join("; ") : ""));
       }
@@ -1014,15 +1061,16 @@ module.exports = (function () {
     render: function (h) {
       var vm = this, t = vm.tr, kids = [h("gl-title", { attrs: { title: t("title"), capitalize: false } })];
       if (vm.loading && !vm.status) {
-        kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty", attrs: { role: "status" } },
-          t("loading"))]));
+        kids.push(h("gl-card", { staticClass: "esa-block" }, [h("div", { staticClass: "esa-empty" }, t("loading"))]));
       } else if (!vm.canEdit) {
         kids.push(render.errorCard(h, vm));
       } else {
-        kids.push(render.alerts(h, vm), render.refused(h, vm, "save"), render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm),
-          render.unmanaged(h, vm), render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm),
-          render.confirmDialog(h, vm));
+        kids = kids.concat(render.alerts(h, vm), [render.refused(h, vm, "save"),
+          render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm), render.unmanaged(h, vm),
+          render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm), render.confirmDialog(h, vm)]);
       }
+      // The page's one polite live region, in every state. The "Updated N s ago" counter is never inside it.
+      kids.push(h("div", { staticClass: "esa-sr", attrs: { "aria-live": "polite", role: "status" } }, vm.announce));
       return h("div", { attrs: { id: "esim-autoswitch-wrapper" } }, kids);
     },
     helpers: H

@@ -15,8 +15,9 @@ local M = {}
 M.USAGE = {
   "Usage: esim-autoswitchd [command]",
   "  run               run the daemon (the default; the init script runs this)",
-  "  once [--dry-run]  run one tick and print its actions as JSON lines; --dry-run sends no switch and saves",
-  "                    no state, but its events go to the event log. Without --dry-run, stop the service first.",
+  "  once [--dry-run]  run one tick and print its actions as JSON lines. --dry-run writes nothing (no switch,",
+  "                    state, event log or adjust.json change) and also prints the events it would log.",
+  "                    Without --dry-run it exits 3 while the service runs.",
   "  flush             copy the live state to flash if it is newer (the init script runs this on stop)",
   "  status            usage per profile, alerts and any pending switch",
   "  discover          a config stanza for each profile on the card (prints full ICCIDs)",
@@ -71,6 +72,9 @@ function commands.once(p, a, args)
   end
   local d = app.daemon(p, a, dry)
   local c = d.step(d.start())
+  for _, event in ipairs(c.dry_events or {}) do
+    p.print(p.json.encode({ type = "log", event = event }) or "")
+  end
   for _, action in ipairs(c.actions or {}) do
     p.print(p.json.encode(action) or "")
   end

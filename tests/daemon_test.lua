@@ -1,91 +1,12 @@
 -- daemon: one tick's actions, enable gating, error isolation, config reload, dry run, sleep and stop.
-local daemon = require("esim_autoswitch.daemon")
 local engine = require("esim_autoswitch.engine")
 local EF = require("engine_fixtures")
 local A, B, GB, T0 = EF.A, EF.B, EF.GB, EF.T0
 
-local FLASH, LIVE = "/etc/esim_autoswitch/state.json", "/tmp/esim_autoswitch/state.json"
-local ADJUST, EVENTS = "/etc/esim_autoswitch/adjust.json", "/etc/esim_autoswitch/events.log"
+local D = require("daemon_fixtures")
 
-local function raw(main)
-  return { main = main or {}, profiles = { { iccid = A, total_gb = "10" }, { iccid = B, total_gb = "10" } } }
-end
-
--- A running state with A over its limit, so the next tick switches to B.
-local function full_state()
-  return EF.state({ profiles = { [A] = { total = 10 * GB, roaming = 0 } } })
-end
-
--- Fake adapters around the real engine. h.calls lists every effect in order as "kind:detail".
--- o: {state, raw, mtime, fail (path -> true), enable_result, dry_run, build (fn), stop_after, tick_cost}
-local function harness(o)
-  o = o or {}
-  local h = { calls = {}, events = {}, saved = {}, builds = {}, sleeps = {}, clock = T0, loads = 0,
-    mtime = o.mtime or 1, raw = o.raw or raw(), stop_checks = 0 }
-  local function note(s)
-    h.calls[#h.calls + 1] = s
-  end
-  local deps = {
-    uciconf = {
-      mtime = function() return h.mtime end,
-      load = function() h.loads = h.loads + 1; return h.raw end,
-    },
-    observe = { build = function(cfg, tick_no, er)
-      h.builds[#h.builds + 1] = { tick_no = tick_no, enable_result = er, tick_s = cfg.tick_s }
-      if o.build then
-        return o.build(h, #h.builds)
-      end
-      h.clock = h.clock + (o.tick_cost or 0)
-      return EF.obs({ now = h.clock, enable_result = er })
-    end },
-    store = {
-      load = function(paths) h.load_paths = paths; return o.state end,
-      save = function(path, state)
-        note("save:" .. path)
-        if (o.fail or {})[path] then
-          return false, "disk full"
-        end
-        h.saved[path] = state
-        return true
-      end,
-    },
-    esim = { enable = function(iccid) note("enable:" .. iccid); return o.enable_result or "ok" end },
-    new_eventlog = function(path)
-      return { append = function(e)
-        note("log:" .. e.kind)
-        h.events[#h.events + 1] = { path = path, event = e }
-      end }
-    end,
-    remove = function(path) note("remove:" .. path) end,
-    now = function() return h.clock end,
-    sleep = function(s) h.sleeps[#h.sleeps + 1] = s; h.clock = h.clock + s end,
-    should_stop = function()
-      h.stop_checks = h.stop_checks + 1
-      return o.stop_after ~= nil and h.stop_checks > o.stop_after
-    end,
-    dry_run = o.dry_run,
-  }
-  h.d = daemon.new(deps)
-  return h
-end
-
-local function kinds(h, kind)
-  local out = {}
-  for _, e in ipairs(h.events) do
-    if e.event.kind == kind then
-      out[#out + 1] = e.event
-    end
-  end
-  return out
-end
-
-local function total(list)
-  local n = 0
-  for _, v in ipairs(list) do
-    n = n + v
-  end
-  return n
-end
+local FLASH, LIVE, ADJUST, EVENTS = D.FLASH, D.LIVE, D.ADJUST, D.EVENTS
+local raw, full_state, harness, kinds, total = D.raw, D.full_state, D.harness, D.kinds, D.total
 
 return {
   ["step runs the actions in order: log, flash save, live copy, enable, live copy"] = function(t)
@@ -203,7 +124,8 @@ return {
       t.ok(not call:find("^enable") and not call:find("^save") and not call:find("^remove"), call)
     end
     t.eq(h.saved[FLASH], nil)
-    t.eq(kinds(h, "dry_run")[1], { at = T0, kind = "dry_run", iccid = B })
+    t.eq(c.dry_events[#c.dry_events], { at = T0, kind = "dry_run", iccid = B }, "returned, not logged")
+    t.eq(h.events, {})
     t.eq(c.state.switch, nil)
     t.eq(c.actions[#c.actions], { type = "enable", iccid = B }, "the engine's actions are kept for printing")
   end,

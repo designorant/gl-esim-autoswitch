@@ -55,7 +55,8 @@ stop_service() {
 }
 
 # A config change runs reload, which (with no reload_service) runs start: procd keeps the running instance when
-# its command is unchanged. The daemon itself rereads the config when the file's mtime changes.
+# its command is unchanged. The daemon itself rereads the config when the file's mtime changes, and every 10
+# ticks.
 service_triggers() {
     procd_add_reload_trigger "esim_autoswitch"
 }

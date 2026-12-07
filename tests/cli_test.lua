@@ -31,6 +31,13 @@ return {
     no_full_iccid(t, out)
   end,
 
+  ["status with an unreadable config: switching off and the reason"] = function(t)
+    local p, out = router(nil, nil, { uci = false })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.ok(out[1]:find("^Switching: off"), out[1])
+    t.eq(out[#out], "Config error: cannot read /etc/config/esim_autoswitch: no such package; switching off")
+  end,
+
   ["status with no saved state"] = function(t)
     local p, out = router()
     t.eq(cli.main({ "status" }, p), 0)
@@ -92,18 +99,21 @@ return {
     t.eq(cli.main({ "--help" }, p), 0)
   end,
 
-  ["once --dry-run prints the actions, sends no switch and writes no state"] = function(t)
+  ["once --dry-run prints the actions and events, sends no switch and writes nothing"] = function(t)
     local over = state({ profiles = { [F.A] = { total = 10e9, roaming = 0 } }, alerts = {} })
-    local p, out, calls, fs = router({ [FLASH] = over })
+    local p, out, calls, fs = router({ [FLASH] = over, [C.ADJUST] = '{"id":"z","iccid":"bad"}' })
+    local before = {}
+    for k, v in pairs(fs.files) do
+      before[k] = v
+    end
     t.eq(cli.main({ "once", "--dry-run" }, p), 0)
+    t.eq(fs.files, before, "no file written or removed")
     t.eq(out[#out], '{"iccid":"' .. F.B .. '","type":"enable"}')
     t.ok(find(out, '"switch_start"'), table.concat(out, "\n"))
     for _, c in ipairs(calls) do
       t.ok(not c.cmd:find('"enable"'), "no enable request")
     end
-    t.eq(fs.files[FLASH], over, "flash copy unchanged")
-    t.eq(fs.files[LIVE], nil, "no live copy")
-    t.ok(fs.files[EVENTS]:find('"dry_run"'), fs.files[EVENTS])
+    t.ok(find(out, '^{"event":{.*"kind":"dry_run"'), table.concat(out, "\n"))
   end,
 
   ["once without --dry-run saves and sends the enable"] = function(t)

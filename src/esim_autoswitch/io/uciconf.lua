@@ -2,9 +2,10 @@
 -- M.new({new_cursor, run}) -> {load, mtime, stock_cap}
 --   new_cursor() returns a fresh OpenWrt uci cursor (uci.cursor). Each call takes a new one, so an edited file is
 --   read again; whether a long-lived cursor would cache the old package is unverified.
---   load() -> {main = {...}, profiles = {{...}, ...}}   the shape config.validate takes: the first `main` section and
---                                       the `profile` sections in file order, without their dot-keys. A missing
---                                       package or a cursor error gives {main = {}, profiles = {}}.
+--   load() -> raw[, err]                raw: the shape config.validate takes: the first `main` section and the
+--                                       `profile` sections in file order, without their dot-keys. err (a string)
+--                                       when the load failed: a cursor error, a missing package or no `main`
+--                                       section; raw is then {main = {}, profiles = {}} or what was found.
 --   mtime() -> <epoch> | nil            the config file's modification time, for reload on change.
 --   stock_cap(slot, section) -> true | false | nil   glmodem.<section>.sim<slot>_enable == "1"; an unset option is
 --                                       false; an invalid argument or a cursor error is nil.
@@ -43,11 +44,11 @@ local function of_type(all, kind)
   return list
 end
 
--- The raw config from get_all's result.
+-- The raw config from get_all's result, and whether it had a main section.
 function M.shape(all)
   local raw = { main = {}, profiles = {} }
   if type(all) ~= "table" then
-    return raw
+    return raw, false
   end
   local mains = of_type(all, "main")
   if mains[1] then
@@ -56,7 +57,7 @@ function M.shape(all)
   for _, p in ipairs(of_type(all, "profile")) do
     raw.profiles[#raw.profiles + 1] = options(p.section)
   end
-  return raw
+  return raw, mains[1] ~= nil
 end
 
 function M.new(deps)
@@ -67,7 +68,17 @@ function M.new(deps)
     local ok, all = pcall(function()
       return new_cursor():get_all(M.PACKAGE)
     end)
-    return M.shape(ok and all or nil)
+    if not ok then
+      return M.shape(nil), "cannot read " .. M.PATH .. ": " .. tostring(all)
+    end
+    if type(all) ~= "table" then
+      return M.shape(nil), "cannot read " .. M.PATH .. ": no such package"
+    end
+    local raw, has_main = M.shape(all)
+    if not has_main then
+      return raw, M.PATH .. " has no main section"
+    end
+    return raw
   end
 
   function obj.mtime()

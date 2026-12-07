@@ -1,4 +1,5 @@
 -- Validates the UCI config (spec "Config (UCI)" and rule 15). Pure: reads only its argument.
+-- unreadable() -> cfg   the config to run on when none could be read: the defaults, switching off.
 -- validate(raw) -> cfg, errors. raw = {main = {...}, profiles = {{...}, ...}}, every value a string or missing.
 -- An empty string counts as missing. A bad value falls back as documented below and adds an error naming the option.
 
@@ -200,6 +201,12 @@ function M.validate(raw)
   end
 
   return cfg, errors
+end
+
+function M.unreadable()
+  local cfg = M.validate({})
+  cfg.enabled = false
+  return cfg
 end
 
 return M

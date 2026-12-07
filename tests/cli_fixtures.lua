@@ -6,6 +6,7 @@ local C = {}
 C.T0 = 1800000000 -- 2027-01-15 08:00:00 UTC
 C.FLASH, C.LIVE = "/etc/esim_autoswitch/state.json", "/tmp/esim_autoswitch/state.json"
 C.EVENTS, C.STOP = "/etc/esim_autoswitch/events.log", "/tmp/esim_autoswitch/stop"
+C.ADJUST = "/etc/esim_autoswitch/adjust.json"
 
 C.CARD = '{"code":200,"data":{"profile_list":['
   .. '{"iccid":"' .. F.SEED .. '","class":1,"state":0,"sp_name":"Seed"},'

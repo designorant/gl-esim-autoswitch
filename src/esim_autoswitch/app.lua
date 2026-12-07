@@ -36,9 +36,13 @@ function M.adapters(p)
   return a
 end
 
--- The validated config and its errors.
+-- The validated config and its errors. An unreadable config: the defaults with switching off, and the reason.
 function M.config(a)
-  return config.validate(a.uciconf.load())
+  local raw, err = a.uciconf.load()
+  if err ~= nil then
+    return config.unreadable(), { tostring(err) .. "; switching off" }
+  end
+  return config.validate(raw)
 end
 
 function M.daemon(p, a, dry_run)

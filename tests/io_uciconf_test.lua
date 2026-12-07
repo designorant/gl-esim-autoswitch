@@ -90,10 +90,22 @@ return {
     t.eq(u.load().profiles, { { iccid = { F.A, F.B } } })
   end,
 
-  ["a missing package or a failing cursor gives empty sections"] = function(t)
-    t.eq(with({}).load(), { main = {}, profiles = {} })
+  ["a missing package or a failing cursor gives empty sections and the reason"] = function(t)
+    local raw, err = with({}).load()
+    t.eq(raw, { main = {}, profiles = {} })
+    t.eq(err, "cannot read /etc/config/esim_autoswitch: no such package")
     local u = uciconf.new({ new_cursor = function() error("uci: entry not found") end })
-    t.eq(u.load(), { main = {}, profiles = {} })
+    raw, err = u.load()
+    t.eq(raw, { main = {}, profiles = {} })
+    t.ok(type(err) == "string" and err:find("uci: entry not found", 1, true), tostring(err))
+  end,
+
+  ["a package without a main section is a failed load; one with it is not"] = function(t)
+    local raw, err = with({ esim_autoswitch = { p = sec("profile", 0, "p", { iccid = F.A }) } }).load()
+    t.eq(raw.profiles, { { iccid = F.A } })
+    t.eq(err, "/etc/config/esim_autoswitch has no main section")
+    local _, ok_err = with({ esim_autoswitch = { m = sec("main", 0, "m", {}) } }).load()
+    t.eq(ok_err, nil)
   end,
 
   ["mtime reads the file time"] = function(t)

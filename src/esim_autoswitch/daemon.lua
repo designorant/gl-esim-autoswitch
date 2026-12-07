@@ -3,19 +3,26 @@
 --   deps: uciconf, observe, store, esim (adapters from io/*.lua); new_eventlog(path) -> eventlog; remove(path);
 --   now() -> epoch; sleep(seconds); should_stop(cfg) -> bool; warn(line) (optional, stderr); dry_run (bool).
 --   start() -> ctx           loads the config and the newest state ({flash, live}); none: a fresh state, logged.
---   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, state, tick_no, enable_result, actions,
---                            errors_at, config_errors}. step never changes the ctx it is given.
+--   step(ctx) -> ctx'        one tick. ctx is plain data: {cfg, mtime, loaded_tick, load_failed, config_errors,
+--                            state, tick_no, enable_result, actions, errors_at, dry_events}. step never changes the
+--                            ctx it is given. Config reload: reload.lua.
 --   run() -> ctx             start, then step and sleep until should_stop(cfg). An error in a step is logged
 --                            (at most once per 10 minutes) and the loop goes on.
 -- An enable is sent only when the state that records the switch was saved to flash in the same tick. When it is
 -- not sent (failed save, dry run) state.switch is cleared, so the engine decides again on the next tick; the
 -- switch time the engine recorded stays, so the hourly fuse also bounds these retries.
--- Dry run: no enable, no state file written (flash or live), adjust.json left in place; events are still logged.
+-- adjust_done removes adjust.json only after a flash save of this tick's state succeeded; with no save earlier in
+-- the tick the daemon saves first. The engine records the correction's id, so a file left by a failed save is not
+-- applied twice.
+-- Dry run writes nothing: no enable, no state file, no event log line, adjust.json kept. The events it would log,
+-- other than the engine's log actions (which stay in ctx.actions), collect in ctx.dry_events.
 
 local engine = require("esim_autoswitch.engine")
-local config = require("esim_autoswitch.config")
+local reload = require("esim_autoswitch.reload")
 
 local M = {}
+
+local unpack = unpack or table.unpack
 
 M.ERROR_EVERY = 600
 
@@ -54,6 +61,10 @@ function M.new(deps)
   end
 
   local function emit(c, event)
+    if dry then
+      c.dry_events[#c.dry_events + 1] = event
+      return
+    end
     pcall(function()
       eventlog(c.cfg).append(event)
     end)
@@ -72,22 +83,13 @@ function M.new(deps)
     end
   end
 
-  -- Reloads the config on the first tick and when its mtime changes. An unknown mtime reloads every tick; then
-  -- errors are logged only when they differ from the last ones logged.
-  local function reload(c)
-    local m = deps.uciconf.mtime()
-    if c.cfg and m ~= nil and m == c.mtime then
-      return
-    end
-    local cfg, errors = config.validate(deps.uciconf.load())
-    c.cfg, c.mtime = cfg, m
-    local text = table.concat(errors, "\n")
-    if m ~= nil or text ~= c.config_errors then
-      for _, e in ipairs(errors) do
-        emit(c, { at = now(), kind = "config", error = e })
+  local function load_config(c)
+    reload.apply(c, deps.uciconf, function(event)
+      emit(c, event)
+      if event.kind == "error" and deps.warn then
+        pcall(deps.warn, "esim-autoswitchd: config: " .. tostring(event.message))
       end
-    end
-    c.config_errors = text
+    end, now)
   end
 
   local function save(c, where)
@@ -98,19 +100,23 @@ function M.new(deps)
     return ok
   end
 
+  -- Saves to flash, then the live copy (kept at least as new as flash while a long enable blocks). -> flash ok
+  local function persist(c)
+    local ok = save(c, "flash")
+    if ok then
+      save(c, "live")
+    end
+    return ok
+  end
+
   -- Runs one action. persisted: a flash save succeeded earlier in this tick. Returns the new persisted flag.
   local function act(c, a, persisted)
     if a.type == "save" then
-      if dry then
-        return false
-      end
-      local ok = save(c, "flash")
-      if ok then
-        save(c, "live") -- keeps the live copy at least as new as flash while a long enable blocks
-      end
-      return ok
+      return not dry and persist(c)
     elseif a.type == "log" then
-      emit(c, a.event)
+      if not dry then
+        emit(c, a.event)
+      end
     elseif a.type == "enable" then
       if persisted and not dry then
         c.enable_result = deps.esim.enable(a.iccid)
@@ -122,14 +128,17 @@ function M.new(deps)
         c.state.switch = nil
       end
     elseif a.type == "adjust_done" and not dry then
-      deps.remove(M.paths(c.cfg).adjust)
+      persisted = persisted or persist(c)
+      if persisted then
+        deps.remove(M.paths(c.cfg).adjust)
+      end
     end
     return persisted
   end
 
   function obj.start()
-    local c = { tick_no = 0, errors_at = {}, actions = {} }
-    reload(c)
+    local c = { tick_no = 0, errors_at = {}, actions = {}, dry_events = {} }
+    load_config(c)
     local p = M.paths(c.cfg)
     local state = deps.store.load({ p.flash, p.live })
     if state == nil then
@@ -143,7 +152,8 @@ function M.new(deps)
   function obj.step(ctx)
     local c = shallow(ctx)
     c.errors_at = shallow(ctx.errors_at)
-    reload(c)
+    c.dry_events = { unpack(ctx.dry_events or {}) }
+    load_config(c)
     local obs = deps.observe.build(c.cfg, c.tick_no, c.enable_result)
     c.enable_result, c.tick_no = nil, c.tick_no + 1
     local state, actions = engine.tick(c.cfg, c.state, obs)
@@ -191,9 +201,10 @@ function M.new(deps)
         c.tick_no = c.tick_no + 1
         report(c, "tick", res)
       end
-      local t1 = now()
-      local took = (t0 and t1) and (t1 - t0) or 0
-      pause(c, math.max(1, (c.cfg.tick_s or 30) - took))
+      local t1, tick_s = now(), c.cfg.tick_s or 30
+      -- A clock step during the step must not stretch or skip the sleep: elapsed time is clamped to 0..tick_s.
+      local took = (t0 and t1) and math.min(math.max(t1 - t0, 0), tick_s) or 0
+      pause(c, math.max(1, tick_s - took))
     end
     return c
   end

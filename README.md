@@ -33,10 +33,15 @@ names.
 
 ## Design mockup
 
-![Design mockup of the eSIM Auto Switch page](docs/mockup.png)
+![Design mockup of the eSIM Auto Switch page in the GL.iNet admin panel](docs/mockup-desktop.png)
 
-This is a design mockup, not a screenshot of working software. The carriers,
-plans, usage figures and dates are sample data.
+<p>
+  <img src="docs/mockup-phone.png" alt="Design mockup of the page on a phone" width="260">
+  <img src="docs/mockup-edit.png" alt="Design mockup of the Edit dialog" width="560">
+</p>
+
+These are design mockups of the admin page, not screenshots of working software. The profiles, usage figures and
+dates are sample data. The page is being built to this design; real screenshots will replace the mockups.
 
 ## Features
 

@@ -1,6 +1,6 @@
 -- The tick engine (spec rules 1, 3-9, 11, 12, 14). Pure: engine.tick(cfg, state, obs) -> state', actions.
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
--- A tick whose obs.now is not a finite number returns the state unchanged and no actions.
+-- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
 -- {type="adjust_done"} (delete adjust.json), {type="enable", iccid}. At most one save per tick, always before enable.
 
@@ -28,16 +28,19 @@ local function is_bytes(n)
   return type(n) == "number" and n == n and n >= 0 and n < math.huge
 end
 
--- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults.
+-- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
+-- entries that are not tables dropped.
 local function normalize(state)
   local s = util.deep_copy(type(state) == "table" and state or {})
   s.version = s.version or 1
   if type(s.switch_times) ~= "table" then
     s.switch_times = {}
   end
-  if type(s.profiles) ~= "table" then
-    s.profiles = {}
+  local profiles = {}
+  for iccid, e in pairs(type(s.profiles) == "table" and s.profiles or {}) do
+    profiles[iccid] = type(e) == "table" and e or nil
   end
+  s.profiles = profiles
   local alerts = type(s.alerts) == "table" and s.alerts or {}
   s.alerts = {}
   for _, name in ipairs(ALERTS) do
@@ -100,7 +103,8 @@ local function valid_adjust(a)
     and is_bytes(a.total_bytes) and (a.roaming_bytes == nil or is_bytes(a.roaming_bytes))
 end
 
--- Rule 11: apply a usage correction once per id. Order: log, save, adjust_done (delete only after the save).
+-- Rule 11: apply a usage correction once per id. A new one: log, the tick's one save, adjust_done (delete only after
+-- the save); a save already emitted this tick (switch end, reset) comes before the log. Seen or invalid: adjust_done.
 local function adjust(ctx)
   local a = ctx.obs.adjust
   if a == nil then
@@ -209,15 +213,15 @@ local function track_outage(ctx)
 end
 
 function M.tick(cfg, state, obs)
-  local s = normalize(state)
   if type(obs) ~= "table" or not finite(obs.now) then
-    return s, {}
+    return state, {}
   end
+  local s = normalize(state)
   local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
   local switching_at_start = s.switch ~= nil
 
-  -- Order: book bytes, switch progress (settles the pending bytes), resets, adjust (so a correction on a reset day
-  -- or at switch end is the final value), signal, decide. No decision in a tick that began mid-switch.
+  -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), resets, adjust (so a
+  -- correction is final), signal, decide (never in a tick that began mid-switch), stock_cap, flush.
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)

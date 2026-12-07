@@ -106,10 +106,35 @@ return {
     t.eq(m.registration(BUS), nil)
     m = with({ cereg = { rc = nil, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
     t.eq(m.registration(BUS), nil, "no exit code: the shell did not finish")
+    -- Ruling H2 flips these two from "none" to nil: only exit 0 with the final OK line is a completed reply.
     m = with({ cereg = { rc = 1, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
-    t.eq(m.registration(BUS), "none", "an ordinary exit code is not evidence either way")
+    t.eq(m.registration(BUS), nil, "exit 1 is not a completed command")
     m = with({ cereg = { rc = 255, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
-    t.eq(m.registration(BUS), "none", "gl_modem's own codes are unverified: only the timeout's kill discards")
+    t.eq(m.registration(BUS), nil, "exit 255 is not a completed command")
+  end,
+
+  -- gl_modem prints the modem's final "OK" after a complete reply and exits 0 (router-answers.txt Q1, Q5, Q10).
+  ["registration counts only a completed command: exit 0 and the modem's final OK line"] = function(t)
+    local function cereg(r)
+      return with({ cereg = r, c5greg = reply("+C5GREG: 2,0") }).registration(BUS)
+    end
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n\nOK\n" }), "none", "complete")
+    t.eq(cereg({ rc = 0, out = "\r\n+CEREG: 2,0\r\n\r\nOK\r\n" }), "none", "complete, CRLF")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n" }), nil, "exit 0 without OK: cut short")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0,\n\nOK\n" }), nil, "a dangling comma")
+    t.eq(cereg({ rc = 1, out = "\n+CEREG: 2,0,\n" }), nil, "a dangling comma, exit 1")
+    t.eq(cereg({ rc = 1, out = "\n+CEREG: 2,0\n\nOK\n" }), nil, "OK but exit 1")
+    t.eq(cereg({ rc = 143, out = "\n+CEREG: 2,0\n\nOK\n" }), nil, "terminated (143)")
+    t.eq(cereg({ rc = 0, out = "\n+CEREG: 2,0\n\nERROR\n" }), nil, "final ERROR")
+    t.eq(cereg({ rc = 0, out = "\nOK\n+CEREG: 2,0\n" }), nil, "OK before the payload is not its final line")
+    t.eq(modem.parse_reg("2,0,"), nil, "a dangling comma alone")
+    t.eq(modem.parse_reg('2,1,"1A2B",,11'), "home", "an empty field inside the line is kept")
+  end,
+
+  ["mcc and signal also need a completed command"] = function(t)
+    t.eq(with({ qnwinfo = { rc = 0, out = '\n+QNWINFO: "FDD LTE","23415","LTE BAND 1",223\n' } }).mcc(BUS), nil)
+    t.eq(with({ qnwinfo = { rc = 1, out = '\n+QNWINFO: "FDD LTE","23415","LTE BAND 1",223\n\nOK\n' } }).mcc(BUS), nil)
+    t.eq(with({ qcsq = { rc = 143, out = '\n+QCSQ: "LTE",-80,-109,2,-10\n\nOK\n' } }).signal(BUS), nil)
   end,
 
   ["registration: limited on either, with neither registered, is limited; one unanswered is unknown"] = function(t)

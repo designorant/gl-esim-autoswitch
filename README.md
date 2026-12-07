@@ -226,7 +226,8 @@ The daemon runs one tick every `tick_s` seconds.
   0, 2 or 3 ("not registered"), or 5G status 8, emergency-only service
   ("limited"). Only the codes in the modem manual's tables count (Quectel
   RG520N/RM5x0N AT manual V1.1, sections 5.4 and 5.5). Status 4 "unknown", a
-  code the manual does not list, a reply cut short or malformed, one query
+  code the manual does not list, a reply cut short or malformed (a query
+  counts only when it exits 0 with the modem's final `OK`), one query
   unanswered or a probe that could not run is a reading it cannot make sense
   of: it neither starts nor stops the outage timer.
 - **Missing interface.** When `ifname` has no byte counters (the interface

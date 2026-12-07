@@ -337,6 +337,19 @@ return {
     t.eq({ a.total_bytes, a.roaming_bytes }, { 0, nil })
   end,
 
+  ["set_usage: only roaming sent leaves total out of the file; more roaming than the exact total is refused"] =
+  function(t)
+    local live = C.state({ profiles = { [F.A] = { total = 1234567891, roaming = 5 } } })
+    local p, _, fs = P.router({ [C.LIVE] = live })
+    t.eq(panel.set_usage(p, { iccid = F.A, roaming_gb = 1.2345 }), { ok = true })
+    local a = F.json.decode(fs.files[C.ADJUST])
+    t.eq({ a.total_bytes, a.roaming_bytes }, { nil, 1234500000 })
+    local p2, _, fs2 = P.router({ [C.LIVE] = live })
+    t.eq(panel.set_usage(p2, { iccid = F.A, roaming_gb = 1.3 }),
+      { ok = false, errors = { "used while roaming cannot be more than used total (1.235 GB)" } })
+    t.eq(fs2.files[C.ADJUST], nil)
+  end,
+
   ["set_usage: a correction still waiting is never overwritten"] = function(t)
     local p, _, fs = P.router({ [C.ADJUST] = '{"id":"x"}' })
     local r = panel.set_usage(p, { iccid = F.A, total_gb = 1 })
@@ -352,6 +365,7 @@ return {
 
   ["set_usage: hostile or out-of-range input writes nothing"] = function(t)
     local bad = { "x", { iccid = F.HOSTILE, total_gb = 1 }, { iccid = F.A }, { iccid = F.A, total_gb = -2 },
+      { iccid = F.A, roaming_gb = -1 }, { iccid = F.A, roaming_gb = "1" },
       { iccid = F.A, total_gb = 2e6 }, { iccid = F.A, total_gb = 1, roaming_gb = 2 },
       { iccid = F.A, total_gb = "1" }, { iccid = F.A, total_gb = 0 / 0 } }
     for i, params in ipairs(bad) do

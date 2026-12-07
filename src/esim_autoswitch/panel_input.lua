@@ -4,7 +4,8 @@
 --   home_mcc}...}} in priority order; profiles must be a JSON array. Only iccid is required. A sent option comes
 --   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
 --   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
--- usage(params) -> {iccid, total_bytes, roaming_bytes} | nil, errors
+-- usage(params) -> {iccid, total_bytes?, roaming_bytes?} | nil, errors. params: {iccid, total_gb?, roaming_gb?},
+--   at least one of the two. A counter left out is not in the result: the daemon keeps it as counted.
 -- Error texts never hold a run of 12 or more digits (util.mask): profiles are named by position.
 
 local util = require("esim_autoswitch.util")
@@ -151,11 +152,15 @@ function M.usage(params)
     errors[#errors + 1] = "the ICCID is not 18-22 digits"
   end
   local total, roaming = params.total_gb, params.roaming_gb
-  if not gb_ok(total) then
-    errors[#errors + 1] = "used total must be a number from 0 to " .. string.format("%.0f", parse.MAX_GB)
+  local range = " must be a number from 0 to " .. string.format("%.0f", parse.MAX_GB)
+  if total == nil and roaming == nil then
+    errors[#errors + 1] = "send used total, used while roaming or both"
+  end
+  if total ~= nil and not gb_ok(total) then
+    errors[#errors + 1] = "used total" .. range
   end
   if roaming ~= nil and not gb_ok(roaming) then
-    errors[#errors + 1] = "used while roaming must be a number from 0 to " .. string.format("%.0f", parse.MAX_GB)
+    errors[#errors + 1] = "used while roaming" .. range
   elseif roaming ~= nil and gb_ok(total) and roaming > total then
     errors[#errors + 1] = "used while roaming cannot be more than used total"
   end
@@ -163,9 +168,9 @@ function M.usage(params)
     return nil, errors
   end
   local function bytes(gb)
-    return math.floor(gb * parse.GB + 0.5)
+    return gb ~= nil and math.floor(gb * parse.GB + 0.5) or nil
   end
-  return { iccid = params.iccid, total_bytes = bytes(total), roaming_bytes = roaming ~= nil and bytes(roaming) or nil }
+  return { iccid = params.iccid, total_bytes = bytes(total), roaming_bytes = bytes(roaming) }
 end
 
 return M

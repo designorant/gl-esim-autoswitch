@@ -264,7 +264,8 @@ edited in each `profile` section, the profile order, new profiles and `main.enab
 profile: a save that leaves out a configured profile is refused (edit the file to remove one). It saves
 nothing if the result would have any config error, including an error already in a `main` option. A reset date of today or earlier
 asks first, because the daemon then resets that counter at once. **Set usage** writes `adjust.json`, which the
-daemon applies on its next tick; one correction waits at a time. Names take letters, digits, spaces, dots,
+daemon applies on its next tick; one correction waits at a time. It sets the used total, the roaming part or
+both: a counter it leaves out keeps the daemon's exact byte count. Names take letters, digits, spaces, dots,
 dashes and underscores, up to 32: the router's RPC layer refuses other characters.
 
 The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Its backend reads

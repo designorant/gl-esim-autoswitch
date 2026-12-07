@@ -67,9 +67,11 @@ local function book(ctx)
   s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming)
 end
 
+-- A correction sets total_bytes, roaming_bytes or both; a counter it leaves out keeps its value at apply time.
 local function valid_adjust(a)
   return type(a) == "table" and (type(a.id) == "string" or type(a.id) == "number") and util.valid_iccid(a.iccid)
-    and is_bytes(a.total_bytes) and (a.roaming_bytes == nil or is_bytes(a.roaming_bytes))
+    and (a.total_bytes == nil or is_bytes(a.total_bytes)) and (a.roaming_bytes == nil or is_bytes(a.roaming_bytes))
+    and (a.total_bytes ~= nil or a.roaming_bytes ~= nil)
 end
 
 -- Rule 11: apply a usage correction once per id. A new one: log, the tick's one save, adjust_done (delete only after
@@ -83,7 +85,7 @@ local function adjust(ctx)
     tick.log(ctx, "adjust", { error = "invalid" })
   elseif a.id ~= ctx.s.last_adjust_id then
     local e = tick.profile(ctx, a.iccid)
-    local total = math.floor(a.total_bytes)
+    local total = a.total_bytes ~= nil and math.floor(a.total_bytes) or (e.total or 0)
     local roaming = a.roaming_bytes ~= nil and math.floor(a.roaming_bytes) or (e.roaming or 0)
     if roaming > total then
       roaming = total

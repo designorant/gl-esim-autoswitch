@@ -67,7 +67,8 @@ end
 M.set_config = require("esim_autoswitch.panel_config").set_config
 
 -- Writes the daemon's correction file (adjust.json); the daemon applies it on its next tick. One correction waits
--- at a time: a second one is refused until the first is applied, so none is lost.
+-- at a time: a second one is refused until the first is applied, so none is lost. A counter the request left out
+-- is left out of the file too: the daemon keeps it exactly as counted when it applies the correction.
 function M.set_usage(p, params)
   local u, errors = input.usage(params)
   if not u then
@@ -75,11 +76,21 @@ function M.set_usage(p, params)
   end
   local a = app.adapters(p)
   local cfg = app.config(a)
-  local path = daemon.paths(cfg).adjust
+  local paths = daemon.paths(cfg)
+  local path = paths.adjust
   if p.read_file(path) ~= nil then
     return fail({ "a usage correction is still waiting to be applied; try again in a minute" })
   end
-  u.id = string.format("panel-%.0f-%s-%.0f-%.0f", p.now(), u.iccid:sub(-4), u.total_bytes, u.roaming_bytes or -1)
+  if u.total_bytes == nil then
+    local s = state_mod.normalize(a.store.load({ paths.live, paths.flash }))
+    local e = s.profiles[u.iccid]
+    local counted = type(e) == "table" and state_mod.is_bytes(e.total) and e.total or 0
+    if u.roaming_bytes > counted then
+      return fail({ string.format("used while roaming cannot be more than used total (%.3f GB)", counted / 1e9) })
+    end
+  end
+  u.id = string.format("panel-%.0f-%s-%.0f-%.0f", p.now(), u.iccid:sub(-4), u.total_bytes or -1,
+    u.roaming_bytes or -1)
   local text = p.json.encode(u)
   if not text then
     return fail({ "the correction could not be encoded" })

@@ -132,6 +132,18 @@ function M.track(ctx)
   end
 end
 
+-- switch_at(cfg, sd, now, mono_now) -> epoch | nil: when the running timer (state.seed) is due, from its monotonic
+-- start (since_mono + the wait) and the monotonic time now (mono_now), translated to wall time now. nil without
+-- either, or when mono_now is before the last reading (a reboot). Never from the wall-clock dead_since, which a
+-- clock step moves. The admin page and `status` both use it.
+function M.switch_at(cfg, sd, now, mono_now)
+  if type(sd) ~= "table" or type(sd.since_mono) ~= "number" or type(mono_now) ~= "number" or type(now) ~= "number"
+    or mono_now < (type(sd.last_mono) == "number" and sd.last_mono or sd.since_mono) then
+    return nil
+  end
+  return now + math.max(0, sd.since_mono + M.minutes(cfg) * 60 - mono_now)
+end
+
 -- Whether the rule is on: switching enabled and leave_seed set.
 function M.on(cfg)
   return cfg.enabled == true and cfg.leave_seed == true

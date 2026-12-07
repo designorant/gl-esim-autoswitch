@@ -77,9 +77,11 @@ local function row(p, e, state, now, name)
     .. pad(M.next_reset(p, e) or "-", 10) .. "  " .. (#flags > 0 and table.concat(flags, ",") or "-")
 end
 
--- seed_line(cfg, state, label, date, name_of) -> the status line while the card is on an unconfigured setup profile
--- (card.kind "seed"; label: its card name or nil). state as status() takes it.
-function M.seed_line(cfg, state, label, date, name_of)
+-- seed_line(cfg, state, label, date, name_of, now, mono_now) -> the status line while the card is on an
+-- unconfigured setup profile (card.kind "seed"; label: its card name or nil). state as status() takes it. The
+-- switch time comes from seed.switch_at (the monotonic due time; mono_now: /proc/uptime); without it the line
+-- names the wait instead.
+function M.seed_line(cfg, state, label, date, name_of, now, mono_now)
   local sd = type(state) == "table" and type(state.seed) == "table" and state.seed or {}
   local head = "Setup profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
   if sd.recovery_used ~= nil then
@@ -87,9 +89,10 @@ function M.seed_line(cfg, state, label, date, name_of)
   elseif not (cfg.enabled and cfg.leave_seed) then
     return head .. "left alone (leave_seed is 0 or switching is off)."
   elseif type(sd.dead_since) == "number" and sd.target then
-    local at = sd.dead_since + seed.minutes(cfg) * 60
+    local at = seed.switch_at(cfg, sd, now, mono_now)
     return head .. "no connection since " .. when(date, sd.dead_since) .. "; switching to " .. name_of(sd.target)
-      .. " at " .. when(date, at) .. "."
+      .. (at and (" at " .. when(date, at)) or (" after " .. seed.minutes(cfg) .. " minutes without a connection"))
+      .. "."
   elseif type(sd.dead_since) == "number" then
     return head .. "no connection since " .. when(date, sd.dead_since) .. "; no eligible profile to switch to."
   end

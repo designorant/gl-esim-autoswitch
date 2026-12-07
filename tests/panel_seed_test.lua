@@ -126,14 +126,33 @@ return {
   end,
 
   ["status prints one line for a setup-profile episode"] = function(t)
+    -- Ruling H6: the fixture timer gains its monotonic fields and /proc/uptime (the "at" time now comes from them).
     local live = C.state({ card = SEED_ON, card_at = C.T0 - 10, saved_at = C.T0 - 10, active_iccid = F.SEED,
-      seed = { iccid = F.SEED, dead_since = C.T0 - 60, target = F.A } })
-    local p, out = C.router({ [C.LIVE] = live }, nil, { uci = main_with({ leave_seed = "1" }) })
+      seed = { iccid = F.SEED, dead_since = C.T0 - 60, target = F.A, since_mono = 4940, last_mono = 4990 } })
+    local p, out = C.router({ [C.LIVE] = live, [UPTIME] = "5000.00 9000.00\n" }, nil,
+      { uci = main_with({ leave_seed = "1" }) })
     t.eq(cli.main({ "status" }, p), 0)
     t.eq(C.find(out, "^Setup profile"), "Setup profile active (Data used up): no connection since "
       .. "2027-01-15 07:59:00; switching to Alpha at 2027-01-15 08:09:00.")
     local p2, out2 = C.router({ [C.LIVE] = C.state({ card = P.CARD, card_at = C.T0 - 10, saved_at = C.T0 - 10 }) })
     cli.main({ "status" }, p2)
     t.eq(C.find(out2, "^Setup profile"), nil, "not on the setup profile")
+  end,
+
+  ["status: the switch time comes from the monotonic due time, as get_status's switch_at"] = function(t)
+    -- The wall clock was stepped back an hour after the wait began: dead_since reads 07:00, the wait began 60 s ago.
+    local sd = { iccid = F.SEED, dead_since = C.T0 - 3600, target = F.A, since_mono = 4940, last_mono = 4990 }
+    local live = C.state({ card = SEED_ON, card_at = C.T0 - 10, saved_at = C.T0 - 10, active_iccid = F.SEED,
+      seed = sd })
+    local uci = main_with({ leave_seed = "1" })
+    local p, out = C.router({ [C.LIVE] = live, [UPTIME] = "5000.00 9000.00\n" }, nil, { uci = uci })
+    cli.main({ "status" }, p)
+    t.eq(C.find(out, "^Setup profile"), "Setup profile active (Data used up): no connection since "
+      .. "2027-01-15 07:00:00; switching to Alpha at 2027-01-15 08:09:00.")
+    t.eq(status({ seed = sd }, uci).seed.switch_at, C.T0 + 540, "the page says the same time")
+    local p2, out2 = C.router({ [C.LIVE] = live }, nil, { uci = uci })
+    cli.main({ "status" }, p2)
+    t.eq(C.find(out2, "^Setup profile"), "Setup profile active (Data used up): no connection since "
+      .. "2027-01-15 07:00:00; switching to Alpha after 10 minutes without a connection.", "no time since boot")
   end,
 }

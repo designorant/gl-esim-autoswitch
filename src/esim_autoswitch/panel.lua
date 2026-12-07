@@ -54,9 +54,8 @@ end
 -- outage_minutes: the minutes the rule waits (seed.minutes). The countdown only while the service runs and is not
 -- stopping (no stop flag), switching and leave_seed are both on (seed.on) and the fresh card list's active row is
 -- the setup profile the timer runs for: dead_since, and with the
--- latch clear and a target, switch_at and the target by name and the last 4 digits of its ICCID. switch_at comes from the monotonic due
--- time (since_mono + the wait) and the monotonic time now (mono_now, /proc/uptime), translated to wall time now;
--- without either it is left out. Never from the wall-clock dead_since, which a clock step moves.
+-- latch clear and a target, switch_at (seed.switch_at, with mono_now from /proc/uptime; left out without it) and
+-- the target by name and the last 4 digits of its ICCID.
 local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
   local sd = s.seed
   local out = { leave_seed = cfg.leave_seed == true, recovery_used = sd.recovery_used ~= nil,
@@ -71,9 +70,7 @@ local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
     return out
   end
   out.target_iccid_tail, out.target_name = target:sub(-4), card.namer(cfg, list)(target)
-  if type(sd.since_mono) == "number" and type(mono_now) == "number" and mono_now >= (sd.last_mono or sd.since_mono) then
-    out.switch_at = now + math.max(0, sd.since_mono + out.outage_minutes * 60 - mono_now)
-  end
+  out.switch_at = seed.switch_at(cfg, sd, now, mono_now)
   return out
 end
 

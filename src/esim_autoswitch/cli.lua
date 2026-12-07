@@ -11,6 +11,7 @@ local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local view = require("esim_autoswitch.view")
 local card = require("esim_autoswitch.card")
+local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
 
@@ -127,7 +128,8 @@ function commands.status(p, a, args)
   local lines = view.status(cfg, state, p.now(), p.date, unreadable, names)
   local kind, row = card.kind(cfg, list and { profiles = list } or nil)
   if kind == "seed" then
-    lines[#lines + 1] = view.seed_line(cfg, state, row.name, p.date, names)
+    lines[#lines + 1] = view.seed_line(cfg, state, row.name, p.date, names, p.now(),
+      observe.parse_uptime(p.read_file("/proc/uptime")))
   end
   masked(p, lines)
   for _, e in ipairs(errors) do

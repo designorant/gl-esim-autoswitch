@@ -68,6 +68,9 @@ local function parse_number(s)
   if not (s:match("^%d+$") or s:match("^%d*%.%d+$")) then
     return nil
   end
+  if s:sub(1, 1) == "." then
+    s = "0" .. s -- the router's Lua 5.1 (double int32 build) gives tonumber(".25") = nil
+  end
   local n = tonumber(s)
   if not n or n ~= n or n == math.huge then
     return nil

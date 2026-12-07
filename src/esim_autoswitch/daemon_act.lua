@@ -16,9 +16,13 @@
 --     is cancelled (seed.cancel: no pending switch, a setup-profile latch it set is not used up, the fuse slot is
 --     given back), seed_cancel (a setup-profile attempt) or switch_cancel is logged with the reason and c.undo is
 --     set until a flash save succeeds (daemon.step retries it every tick). No enable is sent while c.undo is set.
+--     A log action with with_enable (switch_start) is held in c.held and logged just before its enable is sent
+--     (or, as before, when a failed save leaves it unsent); a vetoed enable drops it. Sending marks a prepared
+--     setup-profile latch used (latch.dispatched) first.
 
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
 local config = require("esim_autoswitch.config")
 local policy = require("esim_autoswitch.policy")
 
@@ -108,6 +112,8 @@ function M.new(deps, paths)
   function obj.act(c, a, persisted, obs)
     if a.type == "save" then
       return not dry and obj.persist(c)
+    elseif a.type == "log" and a.with_enable then
+      c.held = a.event -- switch_start: logged with its enable
     elseif a.type == "log" then
       if not dry then
         obj.emit(c, a.event)
@@ -121,13 +127,18 @@ function M.new(deps, paths)
         c.undo = true
         obj.persist(c)
       elseif persisted and not dry and c.undo == nil then
+        c.state = latch.dispatched(c.state, a.seed_attempt) -- used from here: the enable is being sent
+        if c.held then
+          obj.emit(c, c.held)
+        end
         c.enable_result = deps.esim.enable(a.iccid)
       else
-        if dry then
-          obj.emit(c, { at = obj.now(), kind = "dry_run", iccid = a.iccid })
+        if dry or c.held then
+          obj.emit(c, dry and { at = obj.now(), kind = "dry_run", iccid = a.iccid } or c.held)
         end
         c.state = seed.unsent(c.state, a.seed_attempt)
       end
+      c.held = nil
     elseif DONE[a.type] and not dry then
       persisted = persisted or obj.persist(c)
       if persisted then

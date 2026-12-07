@@ -1,6 +1,7 @@
 -- Builders shared by the engine suites. Not a suite itself (the runner loads tests/*_test.lua only).
 
 local engine = require("esim_autoswitch.engine")
+local latch = require("esim_autoswitch.latch")
 
 local F = {}
 
@@ -73,6 +74,8 @@ end
 
 -- One tick: o.dt seconds later (default 30) on the wall clock, o.mono_dt on the monotonic clock (default o.dt),
 -- the next tick number, o.add more bytes, o.card active (default A), o.obs overrides (mono, tick_no included).
+-- Every enable counts as sent, as the daemon sends it: a setup-profile latch it carries becomes used
+-- (latch.dispatched).
 function F.step(sim, o)
   o = o or {}
   sim.now = sim.now + (o.dt or 30)
@@ -82,10 +85,13 @@ function F.step(sim, o)
   local ob = F.merge(F.obs({ now = sim.now, mono = sim.mono, tick_no = sim.tick_no, bytes = { rx = sim.rx, tx = 0 },
     esim = F.esim(o.card or F.A) }), o.obs)
   local s, actions = engine.tick(sim.cfg, sim.state, ob)
-  sim.state = s
   for _, a in ipairs(actions) do
     sim.all[#sim.all + 1] = a
+    if a.type == "enable" then
+      s = latch.dispatched(s, a.seed_attempt)
+    end
   end
+  sim.state = s
   return actions
 end
 

@@ -23,11 +23,12 @@ end
 local is_bytes = M.is_bytes
 
 -- The setup-profile rule's state (seed.lua): {iccid, dead_since, since_mono, last_mono, last_tick, readings, target,
--- episode, attempts, rearm_id, recovery_used = {seed, target, at, attempt_id}}. A timer without its ICCID is dropped,
+-- episode, attempts, rearm_id, recovery_used = {seed, target, at, attempt_id, state}}. A timer without its ICCID is dropped,
 -- and the target goes with it. rearm_id: the last rearm request the daemon handled (util.valid_token), so a request
 -- file left by a failed unlink is never applied twice. A recovery_used that is anything but nil or false stays set
 -- (fails closed: no second automatic attempt); its odd fields are dropped, and a latch without a valid attempt_id
--- (one saved before ids existed) gets "legacy".
+-- (one saved before ids existed) gets "legacy". Its state is "prepared" (latch.lua) or absent (used): any other
+-- value is dropped, so the latch counts as used.
 local function seed_state(v)
   v = type(v) == "table" and v or {}
   local out = {}
@@ -46,7 +47,8 @@ local function seed_state(v)
     used = type(used) == "table" and used or {}
     out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
       target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil,
-      attempt_id = util.valid_token(used.attempt_id) and used.attempt_id or "legacy" }
+      attempt_id = util.valid_token(used.attempt_id) and used.attempt_id or "legacy",
+      state = used.state == "prepared" and "prepared" or nil }
   end
   return out
 end

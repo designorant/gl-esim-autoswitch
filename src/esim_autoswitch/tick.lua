@@ -11,13 +11,15 @@ function M.emit(ctx, action)
   ctx.actions[#ctx.actions + 1] = action
 end
 
--- Appends {type="log", event={at=now, kind=kind, ...fields}}.
+-- Appends {type="log", event={at=now, kind=kind, ...fields}} and returns that action.
 function M.log(ctx, kind, fields)
   local event = { at = ctx.obs.now, kind = kind }
   for k, v in pairs(fields or {}) do
     event[k] = v
   end
-  M.emit(ctx, { type = "log", event = event })
+  local action = { type = "log", event = event }
+  M.emit(ctx, action)
+  return action
 end
 
 -- At most one save per tick. The daemon saves the state the tick returns, so one save covers every change.

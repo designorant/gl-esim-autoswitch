@@ -2,7 +2,7 @@
 -- text(e, name_of) -> string, masked (util.mask: no run of 12 or more digits). name_of(iccid) -> the profile's name
 -- (card.namer). Covers every kind the daemon logs: switch_start, switch_done, switch_failed, switch_abandoned,
 -- adopted, reset, adjust, alert, outage, error, config, state, dry_run, seed_active, rearm, seed_cancel,
--- switch_cancel. Any other
+-- switch_cancel, seed_unsent. Any other
 -- kind reads as "<kind> event".
 
 local util = require("esim_autoswitch.util")
@@ -82,6 +82,9 @@ local function texts(e, n)
     return "Seed Profile recovery rearmed."
   elseif k == "seed_cancel" and M.CANCELLED[e.reason] then
     return "Seed Profile recovery did not switch to " .. n(e.iccid) .. ": " .. M.CANCELLED[e.reason] .. "."
+  elseif k == "seed_unsent" then
+    return "A Seed Profile recovery switch to " .. n(e.iccid) .. " was prepared but never sent: recovery is still "
+      .. "available."
   elseif k == "switch_cancel" then
     return "Did not switch to " .. n(e.iccid) .. ": " .. (M.CANCELLED[e.reason] or "the settings changed") .. "."
   elseif k == "seed_cancel" then

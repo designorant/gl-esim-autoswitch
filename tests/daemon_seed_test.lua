@@ -37,7 +37,8 @@ return {
       end
     end
     t.ok(i ~= nil, "enabled A")
-    t.eq(h.calls[i - 2], "save:" .. D.FLASH)
+    t.eq({ h.calls[i - 3], h.calls[i - 1] }, { "save:" .. D.FLASH, "log:switch_start" },
+      "flash save, live copy, then switch_start with the enable")
     t.eq(h.saved[D.FLASH].seed.recovery_used.target, A)
     t.eq(h.saved[D.FLASH].switch.to, A)
     t.eq(c.state.seed.recovery_used.seed, S)
@@ -61,7 +62,7 @@ return {
 
   ["a restart keeps the latch from flash and never switches again"] = function(t)
     local h = seed_harness()
-    run(h, 4)
+    run(h, 11) -- the enable at tick 4 times out at tick 10: that save puts the used latch on flash
     local saved = h.saved[D.FLASH]
     saved.saved_at = h.clock
     local h2 = seed_harness({ state = EF.merge(saved, { switch = EF.NONE, active_iccid = S }) })

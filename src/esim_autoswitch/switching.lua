@@ -64,7 +64,7 @@ local function start(ctx, from, to, reason, attempt)
   s.outage_since = nil
   tick.log(ctx, "switch_start", { from = from, to = to, reason = reason,
     cause = reason == "outage" and ctx.outage_cause or nil,
-    minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil })
+    minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil }).with_enable = true -- logged with the enable
   tick.save(ctx)
   tick.emit(ctx, { type = "enable", iccid = to, seed_attempt = attempt })
 end

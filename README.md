@@ -316,7 +316,11 @@ profiles are Normal Profiles. It is not managed unless you add it to the config.
     moves the daemon off it.
 - **One attempt.** The daemon records the attempt in the same flash save as the
   switch, before it asks for the enable. That save counts only when the file
-  and its directory are both synced to flash; otherwise no enable is sent. If the card comes back to the Seed
+  and its directory are both synced to flash; otherwise no enable is sent. The
+  attempt is saved as prepared and counts as used only once the enable is sent:
+  a prepared attempt found at start-up, or with no switch pending, was never
+  sent, so the daemon clears it and logs `seed_unsent`. A power cut between the
+  enable and the next flash save therefore allows one more attempt. If the card comes back to the Seed
   Profile, the daemon raises `seed_stuck` and stays. Only you can allow another
   attempt: `esim-autoswitchd rearm` or the admin page's Rearm button. Nothing
   rearms it on its own.

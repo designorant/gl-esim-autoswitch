@@ -33,6 +33,7 @@ local engine = require("esim_autoswitch.engine")
 local reload = require("esim_autoswitch.reload")
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
 local act_mod = require("esim_autoswitch.daemon_act")
 local scavenge = require("esim_autoswitch.scavenge")
 
@@ -64,9 +65,11 @@ end
 -- A loaded state ready for a restart (a copy; the argument is not changed). The counter baseline is dropped, so the
 -- first tick only sets a new one: the time the daemon was down is not booked to anyone. A pending switch is marked
 -- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept. The setup-profile
--- timer starts again from zero (its latch stays).
+-- timer starts again from zero; a used latch stays, a prepared one (latch.lua: its enable may never have been sent)
+-- is dropped and returned as the second value.
 function M.restarted(state)
-  local s = card.strip(state)
+  local s, dropped = latch.drop(card.strip(state))
+  s = shallow(s)
   s.last = nil
   if type(s.seed) == "table" then
     s.seed = shallow(s.seed)
@@ -76,7 +79,7 @@ function M.restarted(state)
     s.switch = shallow(s.switch)
     s.switch.resumed = true
   end
-  return s
+  return s, dropped
 end
 
 -- The enable action that starts a switch, or nil.
@@ -117,10 +120,17 @@ function M.new(deps)
     if state == nil then
       state = engine.new_state()
       emit(c, { at = now(), kind = "state", what = "fresh" })
+      c.state = state
     else
-      state = M.restarted(state)
+      local dropped
+      c.state, dropped = M.restarted(state)
+      if dropped then -- logged once: the clear goes to flash at once
+        emit(c, { at = now(), kind = "seed_unsent", iccid = dropped.target })
+        if not dry then
+          fx.persist(c)
+        end
+      end
     end
-    c.state = state
     return c
   end
 
@@ -152,6 +162,7 @@ function M.new(deps)
         report(c, "action", res)
       end
     end
+    c.held = nil
     if not dry and not (c.undo ~= nil and fx.persist(c)) then
       save(c, "live") -- a persist that succeeded saved the live copy already
     end

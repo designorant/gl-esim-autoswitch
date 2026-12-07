@@ -23,7 +23,8 @@
 --   timer is due and the latch is clear; switching.decide starts no switch on a tick with obs.switch_veto).
 -- latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before the switch starts, so it goes to flash
 --   in the switch's own save, before the enable. attempt_id names this latch alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
---   Only the owner clears the latch (rearm).
+--   The latch starts prepared; the daemon marks it used when it sends the enable (latch.lua). Only the owner clears
+--   a used latch (rearm).
 -- rearm(ctx): handles a rearm request (obs.rearm, rearm.json = {id, attempt_id, at}; rearm.lua writes it). A
 --   request whose id is the last one handled (state.seed.rearm_id) is only cleaned up again: rearm_done, no log, never
 --   applied twice (its unlink failed). Otherwise it clears the latch and the timer, logs `rearm` and saves, only when
@@ -40,6 +41,7 @@
 --   back: for an enable the owner's settings vetoed at the last moment.
 
 local policy = require("esim_autoswitch.policy")
+local latch_mod = require("esim_autoswitch.latch")
 local tick = require("esim_autoswitch.tick")
 local util = require("esim_autoswitch.util")
 
@@ -69,7 +71,7 @@ end
 -- Whether this tick may run the timer at all (dead() aside).
 local function eligible(ctx)
   local s, cfg = ctx.s, ctx.cfg
-  return ctx.kind == "seed" and cfg.enabled == true and cfg.leave_seed == true and s.seed.recovery_used == nil
+  return ctx.kind == "seed" and cfg.enabled == true and cfg.leave_seed == true and not latch_mod.used(s.seed)
     and not ctx.switching_at_start and s.switch == nil and not s.alerts.stock_cap and not s.alerts.no_interface
     and #s.switch_times < (cfg.max_switches_per_hour or 6)
     and s.last_tick_at ~= nil and type(ctx.obs.mono) == "number" and type(ctx.obs.tick_no) == "number"
@@ -127,7 +129,7 @@ function M.track(ctx)
   ctx.seed_due = sd.dead_since ~= nil and sd.readings >= 2 and mono - sd.since_mono >= M.minutes(ctx.cfg) * 60
   episode(ctx, iccid)
   if ctx.kind ~= "unknown" then
-    tick.alert(ctx, "seed_stuck", ctx.kind == "seed" and sd.recovery_used ~= nil and ctx.s.switch == nil
+    tick.alert(ctx, "seed_stuck", ctx.kind == "seed" and latch_mod.used(sd) and ctx.s.switch == nil
       and not ctx.switching_at_start)
   end
 end
@@ -150,7 +152,7 @@ function M.on(cfg)
 end
 
 function M.wants(ctx)
-  if M.on(ctx.cfg) and ctx.kind == "seed" and ctx.s.seed.recovery_used == nil
+  if M.on(ctx.cfg) and ctx.kind == "seed" and not latch_mod.used(ctx.s.seed)
     and ctx.seed_due then
     return "seed"
   end
@@ -161,7 +163,7 @@ function M.latch(ctx, from, to)
   local sd = ctx.s.seed
   sd.attempts = (sd.attempts or 0) + 1
   local id = string.format("%.0f.%.0f", ctx.obs.now, sd.attempts)
-  sd.recovery_used = { seed = from, target = to, at = ctx.obs.now, attempt_id = id }
+  sd.recovery_used = { seed = from, target = to, at = ctx.obs.now, attempt_id = id, state = latch_mod.PREPARED }
   stop_timer(sd)
   return id
 end
@@ -174,7 +176,7 @@ local function refusal(ctx, r)
     return "stale"
   elseif ctx.switching_at_start or s.switch ~= nil then
     return "switch"
-  elseif used == nil then
+  elseif not latch_mod.used(s.seed) then
     return "idle"
   elseif not util.valid_token(r.id) or type(used) ~= "table" or r.attempt_id ~= used.attempt_id then
     return "attempt"

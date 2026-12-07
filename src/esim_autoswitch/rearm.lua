@@ -24,6 +24,7 @@ local app = require("esim_autoswitch.app")
 local daemon = require("esim_autoswitch.daemon")
 local card = require("esim_autoswitch.card")
 local state_mod = require("esim_autoswitch.state")
+local latch = require("esim_autoswitch.latch")
 local util = require("esim_autoswitch.util")
 local exec = require("esim_autoswitch.io.exec")
 local scavenge = require("esim_autoswitch.scavenge")
@@ -53,7 +54,7 @@ local function check(p, a, attempt_id, paths, cfg, now)
     return "the service is not running, so it cannot rearm; start it and try again"
   end
   local used = s.seed.recovery_used
-  if used == nil then
+  if not latch.used(s.seed) then
     return "Seed Profile recovery is not stopped: there is nothing to rearm"
   end
   if attempt_id ~= nil and attempt_id ~= used.attempt_id then

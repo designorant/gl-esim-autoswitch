@@ -9,10 +9,10 @@ local FLASH, LIVE, ADJUST, EVENTS = D.FLASH, D.LIVE, D.ADJUST, D.EVENTS
 local raw, full_state, harness, kinds, total = D.raw, D.full_state, D.harness, D.kinds, D.total
 
 return {
-  ["step runs the actions in order: log, flash save, live copy, enable, live copy"] = function(t)
+  ["step runs the actions in order: flash save, live copy, switch_start with its enable, live copy"] = function(t)
     local h = harness({ state = full_state() })
     local c = h.d.step(h.d.start())
-    t.eq(h.calls, { "log:switch_start", "save:" .. FLASH, "save:" .. LIVE, "enable:" .. B, "save:" .. LIVE })
+    t.eq(h.calls, { "save:" .. FLASH, "save:" .. LIVE, "log:switch_start", "enable:" .. B, "save:" .. LIVE })
     t.eq(h.events[1].path, EVENTS)
     t.eq(c.state.switch.to, B, "the switch intent stays while the enable runs")
     t.eq(c.enable_result, "ok")

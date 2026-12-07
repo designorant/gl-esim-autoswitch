@@ -7,6 +7,7 @@ local event_text = require("esim_autoswitch.event_text")
 local policy = require("esim_autoswitch.policy")
 local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
 
 local M = {}
 
@@ -84,7 +85,7 @@ end
 function M.seed_line(cfg, state, label, date, name_of, now, mono_now)
   local sd = type(state) == "table" and type(state.seed) == "table" and state.seed or {}
   local head = "Seed Profile active" .. (label and (" (" .. label .. ")") or "") .. ": "
-  if sd.recovery_used ~= nil then
+  if latch.used(sd) then
     return head .. "one recovery attempt used; run `esim-autoswitchd rearm` to allow another."
   elseif not (cfg.enabled and cfg.leave_seed) then
     return head .. "left alone (leave_seed is 0 or switching is off)."

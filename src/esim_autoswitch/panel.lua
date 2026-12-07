@@ -20,6 +20,7 @@ local input = require("esim_autoswitch.panel_input")
 local store = require("esim_autoswitch.io.store")
 local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
 local observe = require("esim_autoswitch.io.observe")
 
 local M = {}
@@ -58,14 +59,15 @@ end
 -- the target by name and the last 4 digits of its ICCID.
 local function seed_of(cfg, s, list, live, kind, active_row, now, mono_now)
   local sd = s.seed
-  local out = { leave_seed = cfg.leave_seed == true, recovery_used = sd.recovery_used ~= nil,
-    attempt_id = sd.recovery_used and sd.recovery_used.attempt_id or nil, outage_minutes = seed.minutes(cfg) }
+  local used = latch.used(sd)
+  local out = { leave_seed = cfg.leave_seed == true, recovery_used = used,
+    attempt_id = used and sd.recovery_used.attempt_id or nil, outage_minutes = seed.minutes(cfg) }
   if not (live and seed.on(cfg) and sd.dead_since ~= nil and kind == "seed" and active_row
     and active_row.iccid == sd.iccid) then
     return out
   end
   out.dead_since = sd.dead_since
-  local target = sd.recovery_used == nil and sd.target or nil
+  local target = not used and sd.target or nil
   if not target then
     return out
   end

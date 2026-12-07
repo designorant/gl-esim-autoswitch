@@ -2,7 +2,8 @@
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
 -- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
--- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable.
+-- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable. A log action with
+-- with_enable (switch_start) belongs to the enable: the daemon logs it only when it sends that enable.
 
 local dates = require("esim_autoswitch.dates")
 local usage = require("esim_autoswitch.usage")
@@ -14,6 +15,7 @@ local state = require("esim_autoswitch.state")
 local adjust = require("esim_autoswitch.adjust").apply
 local card = require("esim_autoswitch.card")
 local seed = require("esim_autoswitch.seed")
+local latch = require("esim_autoswitch.latch")
 
 local M = {}
 
@@ -199,7 +201,7 @@ function M.tick(cfg, prev, obs)
   ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
   -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
-  -- config), resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
+  -- config), latch.settle, resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
   -- mid-switch, unless progress abandoned a resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
   -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
   -- (seed.track) runs on every tick, after those alerts, and reads ctx.kind (card.kind of this tick's reading).
@@ -210,6 +212,7 @@ function M.tick(cfg, prev, obs)
     switching.progress(ctx)
   end
   forget(ctx) -- after progress: a failed switch to a removed target leaves no cooldown behind
+  latch.settle(ctx) -- a prepared latch with no switch pending: its enable was never sent
   resets(ctx)
   adjust(ctx)
   signal(ctx)

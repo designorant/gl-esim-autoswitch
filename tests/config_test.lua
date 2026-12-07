@@ -22,12 +22,20 @@ return {
     t.eq(errors, {})
   end,
 
+  ["leave_seed is opt-in: off by default, garbage reads as off with an error"] = function(t)
+    t.eq((run({ main = {} })).leave_seed, false)
+    t.eq((run({ main = { leave_seed = "1" } })).leave_seed, true)
+    local cfg, errors = run({ main = { leave_seed = "yes" } })
+    t.eq(cfg.leave_seed, false)
+    t.eq(errors, { "main.leave_seed: 'yes' is not 0 or 1; using 0" })
+  end,
+
   ["valid main options are used"] = function(t)
     local cfg, errors = run({ main = {
       enabled = "0", ifname = "wwan0", slot = "2", tick_s = "60", margin_pct = "7.5", location = "roaming",
       outage_minutes = "0", cooldown_minutes = "30", switch_timeout_s = "240", max_switches_per_hour = "3",
       flush_minutes = "5", flush_mb = "100", bus = "0002:01:00.0", stock_section = "modem_0002_traffic_limit",
-      clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim", run_dir = "/var/run/esim", probe = "0",
+      clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim", run_dir = "/var/run/esim", probe = "0", leave_seed = "1",
       probe_hosts = "1.1.1.1 10.0.0.1 192.168.255.254",
     } })
     t.eq(errors, {})
@@ -36,7 +44,7 @@ return {
       outage_minutes = 0, cooldown_minutes = 30, switch_timeout_s = 240, max_switches_per_hour = 3,
       flush_minutes = 5, flush_mb = 100, profiles = {}, bus = "0002:01:00.0",
       stock_section = "modem_0002_traffic_limit", clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim",
-      run_dir = "/var/run/esim", probe = false, probe_hosts = { "1.1.1.1", "10.0.0.1", "192.168.255.254" },
+      run_dir = "/var/run/esim", probe = false, leave_seed = true, probe_hosts = { "1.1.1.1", "10.0.0.1", "192.168.255.254" },
     })
   end,
 

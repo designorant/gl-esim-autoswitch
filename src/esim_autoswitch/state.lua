@@ -21,6 +21,26 @@ function M.is_bytes(n)
 end
 local is_bytes = M.is_bytes
 
+-- The setup-profile rule's state (seed.lua): {iccid, dead_since, target, episode, recovery_used = {seed, target,
+-- at}}. A timer without its ICCID is dropped, and the target goes with it. A recovery_used that is anything but nil
+-- or false stays set (fails closed: no second automatic attempt); its odd fields are dropped.
+local function seed_state(v)
+  v = type(v) == "table" and v or {}
+  local out = {}
+  if util.valid_iccid(v.iccid) and type(v.dead_since) == "number" then
+    out.iccid, out.dead_since = v.iccid, v.dead_since
+    out.target = util.valid_iccid(v.target) and v.target or nil
+  end
+  out.episode = util.valid_iccid(v.episode) and v.episode or nil
+  local used = v.recovery_used
+  if used ~= nil and used ~= false then
+    used = type(used) == "table" and used or {}
+    out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
+      target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil }
+  end
+  return out
+end
+
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
 -- entries that are not tables dropped. A learned_mcc (the home MCC learned while the profile was active) that is
 -- not 3 digits is dropped.
@@ -62,6 +82,7 @@ function M.normalize(state)
     sw.unsampled = sw.unsampled == true or nil
     sw.resumed = sw.resumed == true or nil
   end
+  s.seed = seed_state(s.seed)
   return s
 end
 

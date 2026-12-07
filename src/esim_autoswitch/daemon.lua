@@ -50,10 +50,15 @@ end
 
 -- A loaded state ready for a restart (a copy; the argument is not changed). The counter baseline is dropped, so the
 -- first tick only sets a new one: the time the daemon was down is not booked to anyone. A pending switch is marked
--- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept.
+-- resumed: the engine resolves it on the first valid eSIM reading. Bytes pending in it are kept. The setup-profile
+-- timer starts again from zero (its latch stays).
 function M.restarted(state)
   local s = card.strip(state)
   s.last = nil
+  if type(s.seed) == "table" then
+    s.seed = shallow(s.seed)
+    s.seed.dead_since = nil
+  end
   if type(s.switch) == "table" then
     s.switch = shallow(s.switch)
     s.switch.resumed = true

@@ -56,7 +56,7 @@ end
 
 function F.obs(over)
   return F.merge({ now = F.T0, today = F.TODAY, clock_ok = true, bytes = { rx = 0, tx = 0 }, esim = F.esim(F.A),
-    reg = "home", has_ip = true, data_ok = true }, over)
+    reg = "home", has_ip = true, has_ip4 = true, has_ip6 = false, data_ok = true }, over)
 end
 
 -- A running state: A active at home, counter baseline 0, saved at T0.

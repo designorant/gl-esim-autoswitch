@@ -11,6 +11,9 @@ local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 local switching = require("esim_autoswitch.switching")
 local state = require("esim_autoswitch.state")
+local adjust = require("esim_autoswitch.adjust").apply
+local card = require("esim_autoswitch.card")
+local seed = require("esim_autoswitch.seed")
 
 local M = {}
 
@@ -18,8 +21,6 @@ local MB = 1e6
 local HOUR = 3600
 
 M.new_state = state.new
-
-local is_bytes = state.is_bytes
 
 local function clear_cooldown(s, iccid)
   local e = s.profiles[iccid]
@@ -76,37 +77,6 @@ local function book(ctx)
   end
   s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming,
     s.active_iccid and s.profiles[s.active_iccid])
-end
-
--- A correction sets total_bytes, roaming_bytes or both; a counter it leaves out keeps its value at apply time.
-local function valid_adjust(a)
-  return type(a) == "table" and (type(a.id) == "string" or type(a.id) == "number") and util.valid_iccid(a.iccid)
-    and (a.total_bytes == nil or is_bytes(a.total_bytes)) and (a.roaming_bytes == nil or is_bytes(a.roaming_bytes))
-    and (a.total_bytes ~= nil or a.roaming_bytes ~= nil)
-end
-
--- Rule 11: apply a usage correction once per id. A new one: log, the tick's one save, adjust_done (delete only after
--- the save); a save already emitted this tick (switch end, reset) comes before the log. Seen or invalid: adjust_done.
-local function adjust(ctx)
-  local a = ctx.obs.adjust
-  if a == nil then
-    return
-  end
-  if not valid_adjust(a) then
-    tick.log(ctx, "adjust", { error = "invalid" })
-  elseif a.id ~= ctx.s.last_adjust_id then
-    local e = tick.profile(ctx, a.iccid)
-    local total = a.total_bytes ~= nil and math.floor(a.total_bytes) or (e.total or 0)
-    local roaming = a.roaming_bytes ~= nil and math.floor(a.roaming_bytes) or (e.roaming or 0)
-    if roaming > total then
-      roaming = total
-    end
-    e.total, e.roaming = total, roaming
-    ctx.s.last_adjust_id = a.id
-    tick.log(ctx, "adjust", { id = a.id, iccid = a.iccid, total = total, roaming = roaming })
-    tick.save(ctx)
-  end
-  tick.emit(ctx, { type = "adjust_done" })
 end
 
 -- Rule 7. A config next_reset that differs from the one last seen (cfg_next_reset) replaces the stored date and its
@@ -208,11 +178,13 @@ function M.tick(cfg, prev, obs)
   local s = state.normalize(prev)
   local ctx = tick.new(cfg, s, obs, util.esim_active(obs.esim))
   local switching_at_start = s.switch ~= nil
+  ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
   -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), resets, adjust (so a
   -- correction is final), signal, alerts, decide (never in a tick that began mid-switch, unless progress abandoned a
   -- resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
-  -- not exist) are set before decide, which pauses outage failover while either is on.
+  -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
+  -- (seed.track) runs on every tick, after those alerts, and reads ctx.kind (card.kind of this tick's reading).
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
@@ -227,6 +199,7 @@ function M.tick(cfg, prev, obs)
     tick.alert(ctx, "stock_cap", obs.stock_cap == true)
   end
   tick.alert(ctx, "no_interface", obs.bytes == nil)
+  seed.track(ctx)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
   end

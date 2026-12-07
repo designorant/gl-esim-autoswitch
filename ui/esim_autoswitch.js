@@ -267,6 +267,48 @@ module.exports = (function () {
     return out;
   };
 
+  // ---- Auto-save requests: one per action, the smallest partial set_config (null: it would change nothing) ----
+  // The fields the Edit dialog sends (Use is a switch in the row, never in the dialog).
+  var EDIT_FIELDS = ["total_gb", "roaming_gb", "next_reset", "repeat"];
+  function partial(extra) { return Object.assign({ partial: true }, extra); }
+
+  // Two lists hold the same ICCIDs (in any order).
+  H.sameSet = function (a, b) { return a.length === b.length && a.every(function (k) { return b.indexOf(k) >= 0; }); };
+
+  H.reqMaster = function (s, v) { return v === s.enabled ? null : partial({ enabled: v }); };
+
+  // leave_seed only when the status reports it (a setting the router does not report is never sent).
+  H.reqRecovery = function (s, v) {
+    var cur = LEAVE.read(s);
+    return cur === null || v === cur ? null : partial({ leave_seed: v });
+  };
+
+  H.reqUse = function (p, v) { return (p.enabled !== false) === v ? null : partial({ profiles: [{ iccid: p.iccid, enabled: v }] }); };
+
+  // The Edit dialog's Save. opened: the form as the dialog showed it. Only the fields the owner changed in the dialog
+  // count (a blank field left alone never sends ""), and only where they differ from the router's value now.
+  H.reqEdit = function (p, opened, form) {
+    var now = H.baseForm(p), row = { iccid: p.iccid };
+    EDIT_FIELDS.forEach(function (k) {
+      if (!own(form, k)) return;
+      var v = norm(k, form[k]);
+      if (same(k, v, norm(k, opened[k])) || same(k, v, norm(k, now[k]))) return;
+      row[k] = param(k, v);
+    });
+    return Object.keys(row).length > 1 ? partial({ profiles: [row] }) : null;
+  };
+
+  // A card profile added to the list: on for switching, as before; never a name (names come from the card).
+  H.reqAdd = function (u) { return partial({ profiles: [{ iccid: u.iccid, enabled: true }] }); };
+
+  H.reqRemove = function (iccid) { return partial({ remove: [iccid] }); };
+
+  // The whole stored order, rearranged; null when it is the stored order or not a permutation of the stored ICCIDs.
+  H.reqOrder = function (s, order) {
+    var stored = H.order(s);
+    return !H.sameSet(stored, order) || sameList(stored, order) ? null : partial({ order: order.slice() });
+  };
+
   // A pending removal put back into an order: after the nearest of the rows before it that is still in the order, else
   // first. The rows before it are r.after (nearest first) when it was removed from an edited order, else the rows
   // before it in the router's order now (base).

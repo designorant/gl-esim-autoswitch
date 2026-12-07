@@ -2230,3 +2230,57 @@ test("Q6: the Last signal cell shows the network type in its text and its name, 
   }
   assert.strictEqual(cell(undefined).shown, hm(1799999960));
 });
+
+// ---- Auto-save (owner decision): every action sends the smallest partial set_config at once ----
+const live = (iccid, s) => (s || status()).profiles.filter((p) => p.iccid === iccid)[0];
+
+test("A1: the master and recovery switches send only their own global, and nothing when unchanged", () => {
+  const s = status({ seed: { leave_seed: false, recovery_used: false, outage_minutes: 10 } });
+  assert.deepStrictEqual(H.reqMaster(s, false), { partial: true, enabled: false });
+  assert.strictEqual(H.reqMaster(s, true), null);
+  assert.deepStrictEqual(H.reqRecovery(s, true), { partial: true, leave_seed: true });
+  assert.strictEqual(H.reqRecovery(s, false), null);
+  assert.strictEqual(H.reqRecovery(status(), true), null, "no leave_seed in the status: never sent");
+});
+
+test("A1: Use sends one profile with only enabled; nothing when it already has that value", () => {
+  assert.deepStrictEqual(H.reqUse(live(C), true), { partial: true, profiles: [{ iccid: C, enabled: true }] });
+  assert.strictEqual(H.reqUse(live(C), false), null);
+  assert.deepStrictEqual(H.reqUse(live(A), false), { partial: true, profiles: [{ iccid: A, enabled: false }] });
+});
+
+test("A1: Edit sends only the fields changed in the dialog; a blank field left alone never sends \"\"; never name or enabled", () => {
+  const p = Object.assign({}, live(C), { total_limit_bytes: undefined });
+  const opened = H.baseForm(p);
+  assert.strictEqual(opened.total_gb, "");
+  assert.deepStrictEqual(H.reqEdit(p, opened, Object.assign({}, opened, { roaming_gb: "2.5" })),
+    { partial: true, profiles: [{ iccid: C, roaming_gb: 2.5 }] });
+  assert.deepStrictEqual(H.reqEdit(p, opened, Object.assign({}, opened, { repeat: "monthly", next_reset: "2027-03-01" })),
+    { partial: true, profiles: [{ iccid: C, next_reset: "2027-03-01", repeat: "monthly" }] });
+  assert.strictEqual(H.reqEdit(p, opened, Object.assign({}, opened)), null, "nothing changed: nothing sent");
+  // A cap set elsewhere after the dialog opened: the blank field the owner left alone is not sent.
+  const later = Object.assign({}, p, { total_limit_bytes: 20000000000 });
+  assert.strictEqual(H.reqEdit(later, opened, Object.assign({}, opened)), null);
+  // Clearing a cap sends "" (delete the option); a rounded display value is never re-sent.
+  const a = Object.assign({}, live(A), { total_limit_bytes: 50000400000 }), oa = H.baseForm(a);
+  assert.deepStrictEqual(H.reqEdit(a, oa, Object.assign({}, oa, { total_gb: "" })), { partial: true, profiles: [{ iccid: A, total_gb: "" }] });
+  assert.strictEqual(H.reqEdit(a, oa, Object.assign({}, oa, { total_gb: " 50 " })), null);
+  // A field typed back to the router's current value is no change.
+  assert.strictEqual(H.reqEdit(later, opened, Object.assign({}, opened, { total_gb: "20" })), null);
+  const r = H.reqEdit(p, opened, Object.assign({}, opened, { enabled: true, name: "x", roaming_gb: "1" }));
+  assert.deepStrictEqual(r, { partial: true, profiles: [{ iccid: C, roaming_gb: 1 }] });
+});
+
+test("A1: Add, Remove and order send the smallest partial request; never a name", () => {
+  assert.deepStrictEqual(H.reqAdd({ iccid: D, name: "New plan" }), { partial: true, profiles: [{ iccid: D, enabled: true }] });
+  assert.deepStrictEqual(H.reqRemove(B), { partial: true, remove: [B] });
+  const s = status();
+  assert.deepStrictEqual(H.reqOrder(s, [C, A, B]), { partial: true, order: [C, A, B] });
+  assert.strictEqual(H.reqOrder(s, [A, B, C]), null, "the stored order: nothing sent");
+  assert.strictEqual(H.reqOrder(s, [A, B]), null, "not a permutation of the stored set: never sent");
+  assert.strictEqual(H.reqOrder(s, [A, B, D]), null);
+  assert.strictEqual(H.sameSet([A, B, C], [C, A, B]), true);
+  assert.strictEqual(H.sameSet([A, B, C], [A, B, D]), false);
+  for (const r of [H.reqAdd({ iccid: D, name: "n" }), H.reqRemove(B), H.reqOrder(s, [C, B, A])])
+    assert.ok(!/name|null/.test(JSON.stringify(r)), JSON.stringify(r));
+});

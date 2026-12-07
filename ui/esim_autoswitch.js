@@ -171,6 +171,48 @@ module.exports = (function () {
     return ov;
   };
 
+  // The status after the router took req (pure): the page builds its next request from it until the next reply comes,
+  // so a write whose follow-up get_status failed is reversed by the reverse request. Fields map as get_status reports
+  // them: GB to bytes ("" deletes), next_reset to config_next_reset. An added card profile becomes a row (its name and
+  // Seed Profile tag from unconfigured, usage unknown until the next reply); a removed one on a known card goes back
+  // to unconfigured.
+  var BYTES = { total_gb: "total_limit_bytes", roaming_gb: "roaming_limit_bytes" };
+  H.afterWrite = function (s, req) {
+    var out = copy(s), rm = req.remove || [], unc = out.unconfigured || [];
+    if (own(req, "enabled")) out.enabled = req.enabled;
+    if (own(req, "leave_seed") && out.seed) out.seed.leave_seed = req.leave_seed;
+    out.profiles = out.profiles.filter(function (p) {
+      if (rm.indexOf(p.iccid) < 0) return true;
+      if (out.card_known !== false && p.on_card === true) {
+        unc.push(p.is_seed === true ? { iccid: p.iccid, name: p.name, is_seed: true } : { iccid: p.iccid, name: p.name });
+      }
+      return false;
+    });
+    (req.profiles || []).forEach(function (r) {
+      var p = out.profiles.filter(function (x) { return x.iccid === r.iccid; })[0];
+      if (!p) {
+        var u = unc.filter(function (x) { return x.iccid === r.iccid; })[0] || {};
+        p = { iccid: r.iccid, name: u.name || "", enabled: true, repeat: "none", on_card: true, total_bytes: 0,
+          roaming_bytes: 0, signal_level: 0 };
+        if (u.is_seed === true) p.is_seed = true;
+        out.profiles.push(p);
+        unc = unc.filter(function (x) { return x.iccid !== r.iccid; });
+      }
+      Object.keys(r).forEach(function (k) {
+        var v = r[k];
+        if (BYTES[k]) { if (v === "") delete p[BYTES[k]]; else p[BYTES[k]] = Number(v) * 1e9; }
+        else if (k === "next_reset") { if (v === "") { delete p.config_next_reset; delete p.next_reset; } else p.config_next_reset = p.next_reset = v; }
+        else if (k !== "iccid") p[k] = v;
+      });
+    });
+    out.unconfigured = unc;
+    if (req.order) {
+      out.profiles = req.order.map(function (k) { return out.profiles.filter(function (p) { return p.iccid === k; })[0]; })
+        .filter(Boolean);
+    }
+    return out;
+  };
+
   // What the page shows (pure): the router's status under an overlay (ov) and the order mode's working order (work),
   // as { enabled, leaveSeed, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
   // names, then any it lacks in the router's order; a removal in flight is left out.
@@ -1471,7 +1513,9 @@ module.exports = (function () {
       // One action, one set_config (a null request changes nothing and sends nothing). The control shows the new value
       // at once (the overlay) and keeps it until the follow-up get_status is accepted; every control stays locked
       // until that reply lands, because the requests are built from the router's last status. A refusal or an error
-      // takes the overlay back, so the control shows the router's value, and is shown once (report).
+      // takes the overlay back, so the control shows the router's value, and is shown once (report). A write the router
+      // took goes into the local status at once (H.afterWrite), so the next request is right even when the follow-up
+      // fails; the next reply replaces it.
       // opts: { focus: the ref that keeps focus on failure, done(reply): after a success and its re-poll,
       // refused(reply): true when it handled the refusal itself }.
       apply: function (req, what, opts) {
@@ -1486,7 +1530,11 @@ module.exports = (function () {
         return Promise.resolve().then(function () { return vm.rpc("set_config", req); })
           .then(function (r) { reply = r; }, function () { reply = null; })
           .then(function () {
-            if (reply && reply.ok) { vm.overlayUntil = vm.fetchSeq + 1; return vm.fetch(); }
+            if (reply && reply.ok) {
+              vm.status = H.afterWrite(vm.status, req);
+              vm.overlayUntil = vm.fetchSeq + 1;
+              return vm.fetch();
+            }
             vm.overlay = null;
           })
           .then(function () {

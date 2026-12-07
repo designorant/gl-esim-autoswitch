@@ -2035,3 +2035,62 @@ test("B4: focus never jumps after a re-poll or a switch that applies; it moves o
     delete global.document;
   }
 });
+
+// ---- Fix round 1 (review-page-astra) ----
+const failedFollowUp = () => okReplies({ get_status: () => Promise.reject(new Error("net")) });
+const clickRef = (v, ref) => find(render(v), (n) => n.data.ref === ref)[0].data.on.click();
+
+test("V1: after a write whose follow-up get_status fails, reversing it at once sends the reverse request (every action)", async () => {
+  const m = ready({ replies: failedFollowUp() });
+  find(render(m), (n) => n.data.ref === "esa-master")[0].data.on.change(false);
+  await settle();
+  assert.deepStrictEqual([m.loadError, m.saving], [true, false]);
+  find(render(m), (n) => n.data.ref === "esa-master")[0].data.on.change(true);
+  await settle();
+  assert.deepStrictEqual(sets(m), [{ partial: true, enabled: false }, { partial: true, enabled: true }], "master");
+  const r = readyWith(seedStatus({ leave_seed: false }), { replies: failedFollowUp() });
+  await r.setRecovery(true);
+  await r.setRecovery(false);
+  assert.deepStrictEqual(sets(r), [{ partial: true, leave_seed: true }, { partial: true, leave_seed: false }], "recovery");
+  const u = ready({ replies: failedFollowUp() });
+  await u.setEnabled(C, true);
+  await u.setEnabled(C, false);
+  assert.deepStrictEqual(sets(u), [H.reqUse(live(C), true), H.reqUse(Object.assign({}, live(C), { enabled: true }), false)], "Use");
+  const e = ready({ replies: failedFollowUp() });
+  e.openEdit(A);
+  e.form.total_gb = "60";
+  e.form.next_reset = "2027-03-01";
+  await e.saveEdit();
+  e.openEdit(A);
+  assert.deepStrictEqual([e.form.total_gb, e.form.next_reset], ["60", "2027-03-01"], "the dialog opens on the acknowledged values");
+  e.form.total_gb = "50";
+  await e.saveEdit();
+  assert.deepStrictEqual(sets(e), [{ partial: true, profiles: [{ iccid: A, total_gb: 60, next_reset: "2027-03-01" }] },
+    { partial: true, profiles: [{ iccid: A, total_gb: 50 }] }], "Edit");
+  const a = ready({ replies: failedFollowUp() });
+  clickRef(a, "esa-add-" + D);
+  await settle();
+  assert.strictEqual(find(render(a), (n) => n.data.ref === "esa-add-" + D).length, 0, "the added row left the not-managed list");
+  assert.strictEqual(find(render(a), (n) => n.tag === "tr" && n.data.key === D).length, 1, "and is a row");
+  a.openRemove(D);
+  await a.confirmRemove();
+  assert.deepStrictEqual(sets(a), [H.reqAdd({ iccid: D }), H.reqRemove(D)], "Add, then Remove");
+  const x = ready({ replies: failedFollowUp() });
+  x.openRemove(B);
+  await x.confirmRemove();
+  clickRef(x, "esa-add-" + B);
+  await settle();
+  assert.deepStrictEqual(sets(x), [H.reqRemove(B), H.reqAdd({ iccid: B })], "Remove, then Add");
+  const o = ready({ replies: failedFollowUp() });
+  o.startOrder();
+  o.moveRow(C, "up");
+  await o.doneOrder();
+  o.startOrder();
+  assert.deepStrictEqual(o.work, [A, C, B], "Change order starts from the acknowledged order");
+  o.moveRow(C, "down");
+  await o.doneOrder();
+  assert.deepStrictEqual(sets(o), [{ partial: true, order: [A, C, B] }, { partial: true, order: [A, B, C] }], "order");
+  // The next router reply reconciles: it replaces the local status.
+  o.land(o.fetchSeq + 1, status(), false);
+  assert.deepStrictEqual([o.view().order, o.loadError], [[A, B, C], false]);
+});

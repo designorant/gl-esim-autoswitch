@@ -252,25 +252,28 @@ The daemon runs one tick every `tick_s` seconds.
 Applications > eSIM Auto Switch, in the router's admin panel (firmware 4.8.5). After an install, reload the
 browser tab once to see the menu entry. The page shows:
 
-- An **Automatic switching** switch (`main.enabled`), what the router uses now, and **Save**.
+- An **Automatic switching** switch (`main.enabled`), what the router uses now, how fresh the figures are
+  ("Updated 12 s ago"; a warning once they are older than three ticks), and **Save** / **Discard** with an
+  "Unsaved changes" note.
 - Warnings while an alert is on (stock data cap, all profiles used up, switch limit reached, interface not
   found) and any config error.
-- One row per profile in switching order, under the name the card has now (a rename in the stock eSIM
-  Management page shows within one tick; the config `name` is only the fallback): usage bars for the total and for roaming, badges (Active, Cooling
-  down, Disabled, Not on card, Used up), the next reset, the last signal seen, and buttons to move it up or
-  down, **Edit** its name, limits, reset date, repeat, home country code and on/off, and **Set usage**.
+- One row per profile in switching order, under the name the card has now (rename it in the stock eSIM
+  Management page; the page has no name field and never sends a name): a state badge, usage bars for the total
+  and for roaming, the next reset in words, the last signal in words (the dBm figure in a tooltip), an on/off
+  switch, **Edit** (limits, reset date, repeat, home country code) and **Set usage**. Reorder a row by dragging
+  its handle, by focusing the handle and pressing Arrow Up / Arrow Down, or with Move up / Move down in the
+  row's menu.
 - The profiles on the card that the config does not list yet, each with **Add**.
 - The last 20 events in plain words, newest first.
 
-Edits, moves and adds change nothing until **Save**. Save changes only what the page sent: the options it
-edited in each `profile` section, the profile order, new profiles and `main.enabled` of
-`/etc/config/esim_autoswitch`. Every other option keeps its stored text exactly. The page never removes a
-profile: a save that leaves out a configured profile is refused (edit the file to remove one). It saves
-nothing if the result would have any config error, including an error already in a `main` option. A reset date of today or earlier
-asks first, because the daemon then resets that counter at once. **Set usage** writes `adjust.json`, which the
-daemon applies on its next tick; one correction waits at a time. It sets the used total, the roaming part or
-both: a counter it leaves out keeps the daemon's exact byte count. Names take letters, digits, spaces, dots,
-dashes and underscores, up to 32: the router's RPC layer refuses other characters.
+Edits, moves and adds change nothing until **Save**. Save sends the order, `main.enabled`, and for each
+profile its ICCID plus only the options changed in this session; every other option keeps its stored text
+exactly. The page never removes a profile: a save that leaves out a configured profile is refused (edit the
+file to remove one). It saves nothing if the result would have any config error, including an error already
+in a `main` option. A reset date of today or earlier asks first, because the daemon then resets that counter at
+once. **Set usage** starts empty, shows the exact counts, and sends only the fields typed; it writes
+`adjust.json`, which the daemon applies on its next tick (one correction waits at a time) and does not wait for
+Save. When the status cannot be read, the page shows the error and no controls.
 
 The page refreshes every 10 seconds while it is visible and never overwrites unsaved edits. Its backend reads
 files only, so a slow eSIM service never holds up the admin panel: each tick the daemon writes the card's

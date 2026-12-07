@@ -22,7 +22,8 @@ end
 local is_bytes = M.is_bytes
 
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
--- entries that are not tables dropped.
+-- entries that are not tables dropped. A learned_mcc (the home MCC learned while the profile was active) that is
+-- not 3 digits is dropped.
 function M.normalize(state)
   local s = util.deep_copy(type(state) == "table" and state or {})
   s.version = s.version or 1
@@ -32,6 +33,9 @@ function M.normalize(state)
   local profiles = {}
   for iccid, e in pairs(type(s.profiles) == "table" and s.profiles or {}) do
     profiles[iccid] = type(e) == "table" and e or nil
+    if type(e) == "table" and not util.valid_mcc(e.learned_mcc) then
+      e.learned_mcc = nil
+    end
   end
   s.profiles = profiles
   local alerts = type(s.alerts) == "table" and s.alerts or {}

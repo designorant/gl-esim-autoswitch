@@ -28,6 +28,15 @@ local function clear_cooldown(s, iccid)
   end
 end
 
+-- Records the active profile's home MCC from the card reading (io/esim home_mcc) as its learned_mcc. No save of
+-- its own: it goes to flash with the next one.
+local function learn_home(ctx)
+  local mcc = ctx.obs.esim.home_mcc
+  if util.valid_mcc(mcc) then
+    tick.profile(ctx, ctx.card).learned_mcc = mcc
+  end
+end
+
 -- Books the tick's bytes, with the roaming flag from the start of the tick, to the profile active at the previous
 -- tick; during a switch they wait in switch.bytes until it ends (switching.progress books them, before resets and
 -- corrections, so both apply to the settled totals). A baseline taken
@@ -63,6 +72,7 @@ local function book(ctx)
       clear_cooldown(s, ctx.card) -- the owner chose it
     end
     s.active_iccid = ctx.card
+    learn_home(ctx)
   end
   s.roaming = policy.is_roaming(ctx.cfg, util.find_profile(ctx.cfg, s.active_iccid), obs, s.roaming)
 end

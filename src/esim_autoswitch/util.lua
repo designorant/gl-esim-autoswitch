@@ -24,6 +24,11 @@ function M.mask(s)
   end))
 end
 
+-- A mobile country code: exactly 3 decimal digits, as a string ("234").
+function M.valid_mcc(s)
+  return type(s) == "string" and s:match("^%d%d%d$") ~= nil
+end
+
 -- 18-22 decimal digits, compared as a string.
 function M.valid_iccid(s)
   return type(s) == "string" and s:match("^%d+$") ~= nil and #s >= 18 and #s <= 22

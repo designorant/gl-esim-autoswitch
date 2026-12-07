@@ -171,7 +171,7 @@ local function validate_profile(rp, where, errors)
 
   local mcc = get(rp, "home_mcc")
   if mcc ~= nil then
-    if type(mcc) == "string" and mcc:match("^%d%d%d$") then
+    if util.valid_mcc(mcc) then
       p.home_mcc = mcc
     else
       err("home_mcc", mcc, "is not a 3-digit MCC; ignored")

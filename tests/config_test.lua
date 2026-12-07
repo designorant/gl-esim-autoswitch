@@ -90,6 +90,28 @@ return {
     t.ok(joined:find("main.margin_pct", 1, true))
   end,
 
+  ["switch_timeout_s must be 30-900"] = function(t)
+    t.eq((main_with("switch_timeout_s", "30")).switch_timeout_s, 30, "lower bound")
+    t.eq((main_with("switch_timeout_s", "900")).switch_timeout_s, 900, "upper bound")
+    for _, v in ipairs({ "0", "29", "901" }) do
+      local cfg, errors, joined = main_with("switch_timeout_s", v)
+      t.eq(cfg.switch_timeout_s, 180, "value " .. v .. ": default")
+      t.eq(#errors, 1, "one error for " .. v)
+      t.ok(joined:find("main.switch_timeout_s", 1, true), "error names the option")
+    end
+  end,
+
+  ["max_switches_per_hour must be 1-60"] = function(t)
+    t.eq((main_with("max_switches_per_hour", "1")).max_switches_per_hour, 1, "lower bound")
+    t.eq((main_with("max_switches_per_hour", "60")).max_switches_per_hour, 60, "upper bound")
+    for _, v in ipairs({ "0", "61" }) do
+      local cfg, errors, joined = main_with("max_switches_per_hour", v)
+      t.eq(cfg.max_switches_per_hour, 6, "value " .. v .. ": default")
+      t.eq(#errors, 1, "one error for " .. v)
+      t.ok(joined:find("main.max_switches_per_hour", 1, true), "error names the option")
+    end
+  end,
+
   ["garbage numbers fall back to the default with an error"] = function(t)
     local garbage = { "abc", "-1", "inf", "nan", "0x10", "1e3", " 5", "5 ", "1.", "1,5", string.rep("9", 400) }
     for _, g in ipairs(garbage) do

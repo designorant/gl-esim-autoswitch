@@ -14,8 +14,8 @@ local MAIN_NUMBERS = {
   { "margin_pct", 5, 0, 50 },
   { "outage_minutes", 10, 0 },
   { "cooldown_minutes", 60, 0 },
-  { "switch_timeout_s", 180, 0 },
-  { "max_switches_per_hour", 6, 0 },
+  { "switch_timeout_s", 180, 30, 900 }, -- 0 would fail every switch at once
+  { "max_switches_per_hour", 6, 1, 60 }, -- 0 would block all switching
   { "flush_minutes", 10, 0 },
   { "flush_mb", 50, 0 },
 }

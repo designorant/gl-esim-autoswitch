@@ -171,6 +171,24 @@ local function track_outage(ctx)
   end
 end
 
+-- A profile not in the config (never added, or removed by set_config) keeps its usage in state, so adding it again
+-- shows that usage; what is tied to its config goes: its cooldown, and the outage timer while it is active. No save
+-- of its own. Skipped while the config is unreadable (config.unreadable: its empty profile list says nothing).
+local function forget(ctx)
+  if ctx.cfg.unreadable then
+    return
+  end
+  local s = ctx.s
+  for iccid, e in pairs(s.profiles) do
+    if e.cooldown_until ~= nil and not util.find_profile(ctx.cfg, iccid) then
+      e.cooldown_until = nil
+    end
+  end
+  if s.active_iccid ~= nil and not util.find_profile(ctx.cfg, s.active_iccid) then
+    s.outage_since, ctx.outage_fired = nil, false
+  end
+end
+
 function M.tick(cfg, prev, obs)
   if type(obs) ~= "table" or not finite(obs.now) then
     return prev, {}
@@ -180,7 +198,7 @@ function M.tick(cfg, prev, obs)
   local switching_at_start = s.switch ~= nil
   ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
-  -- Order: clock step, book bytes, outage timer, switch progress (settles pending bytes), resets, adjust (so a
+  -- Order: clock step, book bytes, outage timer, forget (profiles not in the config), switch progress (settles pending bytes), resets, adjust (so a
   -- correction is final), signal, alerts, decide (never in a tick that began mid-switch, unless progress abandoned a
   -- resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
   -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
@@ -188,6 +206,7 @@ function M.tick(cfg, prev, obs)
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
+  forget(ctx)
   if ctx.card and switching_at_start then
     switching.progress(ctx)
   end

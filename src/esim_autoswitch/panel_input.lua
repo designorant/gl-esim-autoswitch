@@ -1,8 +1,9 @@
 -- Checks the admin page's input before anything is written. Pure: reads only its arguments.
--- config(params) -> {enabled = bool|nil, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...}} | nil,
---   errors. params: {enabled = bool, leave_seed = bool or 1/0, profiles = {{iccid, name, enabled, total_gb,
---   roaming_gb, next_reset, repeat,
---   home_mcc}...}} in priority order; profiles must be a JSON array. The globals (enabled, leave_seed) are optional:
+-- config(params) -> {enabled = bool|nil, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...},
+--   remove = {iccid...} | nil} | nil, errors. params: {enabled = bool, leave_seed = bool or 1/0, profiles = {{iccid, name,
+--   enabled, total_gb, roaming_gb, next_reset, repeat, home_mcc}...}, remove = {iccid...}} with profiles in
+--   priority order; profiles must be a JSON array. remove (optional, default empty) is a JSON array of ICCIDs to
+--   take off the managed list: valid, not repeated and not also in profiles. The globals (enabled, leave_seed) are optional:
 --   an absent one is left out, and the writer keeps its stored value. Only iccid is required in a profile. A sent option comes
 --   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
 --   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
@@ -147,10 +148,36 @@ function M.config(params)
     end
     profiles[i] = out
   end
+  local remove = M.removals(params.remove, seen, errors)
   if #errors > 0 then
     return nil, errors
   end
-  return { enabled = params.enabled, leave_seed = leave, profiles = profiles }
+  return { enabled = params.enabled, leave_seed = leave, profiles = profiles, remove = remove }
+end
+
+-- The checked remove list (an array of ICCIDs), or nil when none was sent. kept: iccid -> position in profiles.
+function M.removals(list, kept, errors)
+  if list == nil then
+    return nil
+  end
+  if not M.is_list(list) or #list > M.MAX_PROFILES then
+    errors[#errors + 1] = "remove must be a list of ICCIDs"
+    return {}
+  end
+  local out, seen = {}, {}
+  for i, iccid in ipairs(list) do
+    if not util.valid_iccid(iccid) then
+      errors[#errors + 1] = "remove " .. i .. ": not a valid ICCID"
+    elseif seen[iccid] then
+      errors[#errors + 1] = "remove " .. i .. ": the same ICCID as remove " .. seen[iccid]
+    elseif kept[iccid] then
+      errors[#errors + 1] = "profile ..." .. iccid:sub(-4) .. " is both in profiles and in remove"
+    else
+      seen[iccid] = i
+      out[#out + 1] = iccid
+    end
+  end
+  return out
 end
 
 function M.usage(params)

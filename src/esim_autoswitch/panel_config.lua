@@ -5,8 +5,10 @@
 -- section is edited in place: only the options the request sent are set ("" deletes one), an ICCID new to the
 -- config gets a new section, then the sections are reordered. An option the request left out keeps its stored
 -- string byte for byte. Nothing is written on any refusal; a failed write is reverted, never committed.
--- The page never deletes a profile: a list that leaves out a configured ICCID, or is empty while the config has
--- profiles, is refused.
+-- A profile section is deleted only when the request names its ICCID in `remove` (each must be a stored profile);
+-- those sections go in the same commit. A list that leaves out any other configured ICCID, or is empty while the
+-- config has profiles not removed, is refused. The daemon keeps a removed profile's usage in its state, so adding
+-- it again shows that usage.
 
 local util = require("esim_autoswitch.util")
 local config = require("esim_autoswitch.config")
@@ -22,13 +24,17 @@ local function fail(errors)
   return { ok = false, errors = errors }
 end
 
--- Refusals for a request that would drop a configured profile. current: the stored option tables in file order.
-function M.dropped(current, new)
+-- Refusals for a request that would drop a configured profile it does not remove. current: the stored option
+-- tables in file order. remove: the ICCIDs the request removes (optional).
+function M.dropped(current, new, remove)
   local sent, errors = {}, {}
   for _, rp in ipairs(new) do
     sent[rp.iccid] = true
   end
-  if #new == 0 and #current > 0 then
+  for _, iccid in ipairs(remove or {}) do
+    sent[iccid] = true
+  end
+  if #new == 0 and #current > #(remove or {}) then
     errors[1] = "the profile list is empty, but the config has " .. #current .. " profiles"
   end
   for _, rp in ipairs(current) do
@@ -42,7 +48,7 @@ end
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
 -- plan: {main = <section name>, enabled, leave_seed (each "1" | "0", or nil: not sent, and not written),
 -- raw = {main, profiles} (the result, for config.validate), first (the position of the first profile section),
--- rows = {{section | nil, stored = options, sent}}}.
+-- rows = {{section | nil, stored = options, sent}}, removed = {section...}}.
 function M.plan(all, req)
   local mains = uciconf.of_type(all, "main")
   if not mains[1] then
@@ -58,7 +64,14 @@ function M.plan(all, req)
     by[o.iccid] = { section = s.name, options = o }
     current[i] = o
   end
-  local gone = M.dropped(current, req.profiles)
+  local removed = {}
+  for _, iccid in ipairs(req.remove or {}) do
+    if not by[iccid] then
+      return nil, { "cannot remove profile ..." .. iccid:sub(-4) .. ": it is not in the config" }
+    end
+    removed[#removed + 1] = by[iccid].section
+  end
+  local gone = M.dropped(current, req.profiles, req.remove)
   if #gone > 0 then
     return nil, gone
   end
@@ -86,7 +99,8 @@ function M.plan(all, req)
   end
   return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = enabled,
     stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
-    raw = { main = main, profiles = merged }, rows = rows, first = secs[1] and secs[1].index or count }
+    raw = { main = main, profiles = merged }, rows = rows, removed = removed,
+    first = secs[1] and secs[1].index or count }
 end
 
 -- Applies a plan through the cursor and commits. -> true | false (the caller reverts).
@@ -98,6 +112,11 @@ local function write(cursor, plan)
   if plan.leave_seed and plan.leave_seed ~= plan.stored_leave_seed
     and not cursor:set(PKG, plan.main, "leave_seed", plan.leave_seed) then
     return false
+  end
+  for _, sec in ipairs(plan.removed) do
+    if not cursor:delete(PKG, sec) then
+      return false
+    end
   end
   local order = {}
   for i, row in ipairs(plan.rows) do

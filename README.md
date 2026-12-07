@@ -266,6 +266,11 @@ The daemon runs one tick every `tick_s` seconds.
   counted under its ICCID, never switched away from, and raises the `unmanaged`
   alert. The one exception is the card's setup profile with `leave_seed 1`
   (below).
+- **Removing a profile.** Deleting a profile's section (or removing it on the
+  admin page) takes it off the managed list. The daemon keeps its usage, so
+  adding it again shows what it used; its cooldown goes, and so does a running
+  outage timer if it is active. An active profile removed becomes unmanaged on
+  the next check (a setup profile becomes the setup profile).
 - **Odd readings.** On a tick whose eSIM reading is missing or inconsistent the
   daemon only counts bytes. It switches on a later tick.
 
@@ -413,6 +418,7 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
   stop, is not counted.
 - After a backward clock correction, a clean stop can keep the older flash copy; the loss is at most one flush interval.
 - `state_dir` and `run_dir` are also set in the init script; change both together.
+- Two admins saving the admin page at once: the last save wins.
 - Setup-profile recovery (`leave_seed 1`) makes one attempt per rearm. It cannot
   check that the card is idle at the moment of the switch: the eSIM service's
   enable names only the target, so a profile download that starts between the

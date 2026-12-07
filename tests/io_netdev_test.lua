@@ -57,8 +57,8 @@ return {
     t.eq(with_reply({ rc = 0, out = "5: rmnet_mhi0    inet6 fe80::1/64 scope link\n" }).has_ip("rmnet_mhi0"), false)
   end,
 
-  ["has_ip is false when the device does not exist"] = function(t)
-    t.eq(with_reply({ rc = 1, out = "" }).has_ip("nosuch0"), false)
+  ["has_ip is nil (unknown, not an outage) when the device does not exist"] = function(t)
+    t.eq(with_reply({ rc = 1, out = "" }).has_ip("nosuch0"), nil)
   end,
 
   ["has_ip is nil when the command did not run or was killed"] = function(t)

@@ -187,6 +187,11 @@ The daemon runs one tick every `tick_s` seconds.
   means both the LTE and the 5G query answered "not registered". A reading it
   cannot make sense of, including one query unanswered or a probe that could
   not run, neither starts nor stops the outage timer.
+- **Missing interface.** When `ifname` has no byte counters (the interface
+  does not exist), the daemon raises the `no_interface` alert and treats the
+  address as unknown, not as an outage. While `no_interface` or `stock_cap` is
+  on, an outage does not fail over: the timer runs, and the daemon fails over
+  once the alert clears if the profile is still out.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
   connected: it stays registered and keeps its address, but no reply comes
   back. So each tick, while the interface has an address, the daemon sends one

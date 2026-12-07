@@ -1,8 +1,9 @@
 -- The cellular interface: byte counters from sysfs (spec rule 2) and whether it holds an IPv4 address (rule 5).
 -- M.new({read_file, run}) -> {bytes, has_ip}
 --   bytes(ifname) -> {rx = <n>, tx = <n>} | nil   nil when either counter is missing or not a decimal string.
---   has_ip(ifname) -> true | false | nil          nil when the answer is unknown (command did not run, was killed,
---                                                  or the name is invalid); false feeds the outage timer.
+--   has_ip(ifname) -> true | false | nil          false: the device exists without an IPv4 address (feeds the
+--                                                  outage timer). nil: unknown (no such device, command did not
+--                                                  run or was killed, or the name is invalid).
 -- ifname must pass util.valid_ifname: it goes into a path and a command line.
 
 local exec = require("esim_autoswitch.io.exec")
@@ -38,17 +39,15 @@ function M.new(deps)
   end
 
   -- rc 0: the device exists; an " inet " line means it has an address. rc 1-125: ip ran and failed, which for
-  -- `show dev` means the device does not exist. rc nil or >= 126: not run, not found, or killed by the timeout.
+  -- `show dev` means the device does not exist: unknown, so a missing interface never reads as an outage (the
+  -- engine raises no_interface instead). rc nil or >= 126: not run, not found, or killed by the timeout.
   function obj.has_ip(ifname)
     if not util.valid_ifname(ifname) then
       return nil
     end
     local r = run("ip -4 -o addr show dev " .. exec.shquote(ifname), IP_TIMEOUT_S)
-    if type(r) ~= "table" or type(r.rc) ~= "number" or r.rc >= 126 then
+    if type(r) ~= "table" or r.rc ~= 0 then
       return nil
-    end
-    if r.rc ~= 0 then
-      return false
     end
     return type(r.out) == "string" and r.out:find(" inet ", 1, true) ~= nil
   end

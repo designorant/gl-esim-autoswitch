@@ -82,7 +82,8 @@ function M.decide(ctx)
     return
   end
 
-  local outage = ctx.outage_fired
+  -- The stock cap cuts every profile alike, and with no interface nothing can be judged: no failover then.
+  local outage = ctx.outage_fired and not (s.alerts.stock_cap or s.alerts.no_interface)
   if outage then
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })

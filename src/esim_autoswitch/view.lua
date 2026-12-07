@@ -6,7 +6,7 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
-local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged" }
+local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface" }
 local TIME = "%Y-%m-%d %H:%M:%S"
 
 -- s with every run of 12 or more digits cut to "..." and its last 4 digits (util.mask).

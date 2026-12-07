@@ -34,8 +34,11 @@ return {
     t.eq(since(x), T0 + 60)
     t.eq(x.state.seed.iccid, S)
     t.eq(x.state.seed.target, A, "the first eligible profile")
+    F.step(x, { card = S, obs = { reg = "none", has_ip = false, has_ip4 = false, has_ip6 = false } })
+    t.eq(since(x), T0 + 60, "not registered with no address counts as dead")
+    -- Ruling F1 flips the earlier "not registered (with an IPv4 address) counts as dead": an address vetoes.
     F.step(x, { card = S, obs = { reg = "none", has_ip = true, has_ip4 = true } })
-    t.eq(since(x), T0 + 60, "not registered counts as dead")
+    t.eq(since(x), nil, "not registered with an address is a bearer")
   end,
 
   ["a failed ping alone never starts it"] = function(t)

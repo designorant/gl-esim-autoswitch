@@ -280,8 +280,9 @@ call it "Data used up"). It is not managed unless you add it to the config.
   happens next is up to `leave_seed`:
   - `leave_seed 0` (the default): the daemon leaves it alone and raises
     `unmanaged`, as for any profile not in the config.
-  - `leave_seed 1`: the daemon times a dead connection on it: not registered,
-    or registered with neither an IPv4 nor a global IPv6 address. A failed
+  - `leave_seed 1`: the daemon times a dead connection on it: neither an IPv4
+    nor a global IPv6 address, with a known registration status. Any address
+    keeps the profile, even when the modem reports "not registered". A failed
     ping does not count: a setup connection may block pings while a download
     runs. Only consecutive ticks count. An unreadable reading, a missed tick, a
     clock jump, a restart, a pending switch, the `stock_cap` or `no_interface`

@@ -1,8 +1,8 @@
 -- The setup-profile (seed) recovery rule. Pure: reads its arguments, changes only the tick context.
--- dead(obs) -> true | false | nil: whether the active profile has no bearer at all. true: registration is a known
---   "not registered" value (modem.parse_reg "none"), or it is registered and the interface has neither an IPv4 nor
---   a global IPv6 address. false: registered with an address. nil: unknown. A failed data probe (data_ok) never
---   counts: a provisioning APN may drop pings while a download runs.
+-- dead(obs) -> true | false | nil: whether the active profile has no bearer at all. false: the interface holds an
+--   IPv4 or a global IPv6 address, whatever registration says (an address vetoes). true: both families are known
+--   absent and registration is a known value (home, roaming or none). nil: anything else is unknown. A failed data
+--   probe (data_ok) never counts: a provisioning APN may drop pings while a download runs.
 -- track(ctx): the rule's own timer, state.seed.dead_since, bound to the seed's ICCID (state.seed.iccid). It runs
 --   only across consecutive ticks whose reading is dead, on an unconfigured setup profile (card.kind "seed"), with
 --   switching enabled, leave_seed on and the latch (recovery_used) clear. Any other tick drops it: an unknown or
@@ -34,20 +34,16 @@ function M.minutes(cfg)
   return (type(m) == "number" and m > 0) and m or 10
 end
 
+local KNOWN_REG = { home = true, roaming = true, none = true }
+
 function M.dead(obs)
   if type(obs) ~= "table" then
     return nil
   end
-  if obs.reg == "none" then
-    return true
-  end
-  if obs.reg ~= "home" and obs.reg ~= "roaming" then
-    return nil
-  end
   if obs.has_ip4 == true or obs.has_ip6 == true then
-    return false
+    return false -- any address is a bearer, whatever registration says
   end
-  if obs.has_ip4 == false and obs.has_ip6 == false then
+  if obs.has_ip4 == false and obs.has_ip6 == false and KNOWN_REG[obs.reg] then
     return true
   end
   return nil

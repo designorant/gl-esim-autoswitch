@@ -6,9 +6,21 @@ local function dead(o)
 end
 
 return {
-  ["not registered is dead, whatever the addresses"] = function(t)
-    t.eq(dead({ reg = "none" }), true)
-    t.eq(dead({ reg = "none", has_ip4 = true }), true)
+  -- Ruling F1 flips the earlier "not registered is dead, whatever the addresses": an address now vetoes.
+  ["not registered with no address of either family is dead"] = function(t)
+    t.eq(dead({ reg = "none", has_ip4 = false, has_ip6 = false }), true)
+  end,
+
+  ["any address vetoes, even when registration says not registered"] = function(t)
+    t.eq(dead({ reg = "none", has_ip4 = true }), false, "IPv4")
+    t.eq(dead({ reg = "none", has_ip4 = false, has_ip6 = true }), false, "global IPv6")
+    t.eq(dead({ reg = nil, has_ip6 = true }), false, "IPv6 with registration unknown")
+  end,
+
+  ["not registered with an address family unknown is unknown"] = function(t)
+    t.eq(dead({ reg = "none" }), nil)
+    t.eq(dead({ reg = "none", has_ip4 = false }), nil)
+    t.eq(dead({ reg = "none", has_ip6 = false }), nil)
   end,
 
   ["registered with no IPv4 and no global IPv6 is dead"] = function(t)

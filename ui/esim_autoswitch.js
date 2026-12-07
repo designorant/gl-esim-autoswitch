@@ -372,6 +372,12 @@ module.exports = (function () {
   H.rowRefs = function (iccid) { return { edit: "esa-edit-" + iccid, usage: "esa-usage-" + iccid, actions: "esa-more-" + iccid }; };
 
   // aria-describedby and aria-invalid of a field: its error text first (if any), then its help texts.
+  // A reply from set_config or set_usage as a refusal to keep on the page: null when it was accepted.
+  H.refusal = function (r, where) {
+    if (r && r.ok) return null;
+    return { where: where, errors: ((r && r.errors) || []).map(String) };
+  };
+
   H.fieldAria = function (id, errKey, hintIds) {
     var ids = (errKey ? [id + "-err"] : []).concat(hintIds || []);
     var out = { "aria-invalid": errKey ? "true" : "false" };
@@ -462,6 +468,7 @@ module.exports = (function () {
     W + ".esa-form>li>div{width:55%;max-width:240px;min-width:150px}",
     W + ".esa-form .el-form-item{margin-bottom:0}",
     W + ".esa-form .el-input__inner{height:40px;line-height:40px}",
+    W + ".esa-field-err{color:var(--error-hover);font-size:13px;line-height:1.4;margin:4px 0 0}",
     W + ".esa-note{color:var(--text-weak);font-size:13px;line-height:1.5;padding:6px 10px}",
     W + ".esa-note+.gl-tips,.esa-dialog-tips{margin:10px}",
     W + ".esa-btns{display:flex;justify-content:center;gap:12px;width:100%}",
@@ -667,12 +674,19 @@ module.exports = (function () {
 
   render.formRow = function (h, vm, id, label, prop, control) {
     return h("li", [h("label", { attrs: { for: id } }, label),
-      h("div", [h("el-form-item", { attrs: { prop: prop } }, [control])])]);
+      h("div", [h("el-form-item", { attrs: { prop: prop } }, [control]), render.fieldError(h, vm, id, prop)])]);
   };
 
-  render.input = function (h, vm, id, key, extra) {
+  // Hand-made: an error as text under its field (the stock form item shows it only in a tooltip on focus).
+  render.fieldError = function (h, vm, id, key) {
+    var e = (vm.formErrors || {})[key];
+    return e ? h("p", { staticClass: "esa-field-err", attrs: { id: id + "-err" } }, vm.tr(e)) : null;
+  };
+
+  render.input = function (h, vm, id, key, extra, hints) {
     var f = vm.form;
-    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving }, extra || {}),
+    return h("el-input", { attrs: Object.assign({ id: id, value: f[key], disabled: vm.saving }, extra || {},
+      H.fieldAria(id, (vm.formErrors || {})[key], hints)),
       on: { input: function (v) { vm.$set(f, key, v); } } });
   };
 
@@ -687,6 +701,17 @@ module.exports = (function () {
     return { total_gb: rule("total_gb"), roaming_gb: rule("roaming_gb"), next_reset: rule("next_reset"),
       repeat: rule("repeat"), home_mcc: rule("home_mcc") };
   }
+
+  // A refusal from the router stays on the page as a list until the next attempt, Discard or closing the dialog.
+  render.refused = function (h, vm, where) {
+    var r = vm.refused;
+    if (!r || r.where !== where) return null;
+    var lines = r.errors.length ? r.errors : [""];
+    return h("div", { staticClass: where === "usage" ? "esa-dialog-tips" : "esa-tips esa-block", attrs: { role: "alert" } },
+      lines.map(function (e, i) {
+        return h("gl-tips", { key: "r" + i, attrs: { state: "error", tips: vm.tr("not_saved") + (e ? " " + e : "") } });
+      }));
+  };
 
   render.formErrors = function (h, vm) {
     var keys = Object.keys(vm.formErrors || {});
@@ -713,12 +738,13 @@ module.exports = (function () {
         render.formRow(h, vm, "esa-reset", t("f_reset"), "next_reset",
           render.input(h, vm, "esa-reset", "next_reset", { type: "date" })),
         render.formRow(h, vm, "esa-repeat", t("f_repeat"), "repeat",
-          h("el-select", { attrs: { id: "esa-repeat", value: f.repeat, placeholder: t("choose"), disabled: vm.saving },
+          h("el-select", { attrs: Object.assign({ id: "esa-repeat", value: f.repeat, placeholder: t("choose"),
+            disabled: vm.saving }, H.fieldAria("esa-repeat", vm.formErrors.repeat)),
             on: { input: function (v) { vm.$set(f, "repeat", v); }, change: function (v) { vm.$set(f, "repeat", v); } } },
             REPEATS.map(function (r) { return h("el-option", { key: r, attrs: { value: r, label: t("repeat_" + r) } }); }))),
         render.formRow(h, vm, "esa-mcc", t("f_mcc"), "home_mcc",
           h("gl-number-input", { attrs: Object.assign({ id: "esa-mcc", value: f.home_mcc, max: 999, outputType: "string",
-            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving }, H.fieldAria("esa-mcc", null, ["esa-mcc-hint"])),
+            inputmode: "numeric", placeholder: t("mcc_placeholder"), disabled: vm.saving }, H.fieldAria("esa-mcc", vm.formErrors.home_mcc, ["esa-mcc-hint"])),
             on: { input: function (v) { vm.$set(f, "home_mcc", v == null ? "" : String(v)); } } }))
       ])]),
       h("p", { staticClass: "esa-note", attrs: { id: "esa-mcc-hint" } }, t("mcc_hint")),
@@ -741,14 +767,14 @@ module.exports = (function () {
         t("usage_now", { total: H.gb3(p.total_bytes), roaming: H.gb3(p.roaming_bytes) })),
       h("ul", { staticClass: "esa-form" }, [
         h("li", [h("label", { attrs: { for: "esa-used-total" } }, t("f_used_total")),
-          h("div", [render.input(h, vm, "esa-used-total", "total_gb", Object.assign({ inputmode: "decimal", placeholder: t("keep") },
-            H.fieldAria("esa-used-total", null, USAGE_HINTS)))])]),
+          h("div", [render.input(h, vm, "esa-used-total", "total_gb", { inputmode: "decimal", placeholder: t("keep") },
+            USAGE_HINTS), render.fieldError(h, vm, "esa-used-total", "total_gb")])]),
         h("li", [h("label", { attrs: { for: "esa-used-roaming" } }, t("f_used_roaming")),
-          h("div", [render.input(h, vm, "esa-used-roaming", "roaming_gb", Object.assign({ inputmode: "decimal",
-            placeholder: t("keep") }, H.fieldAria("esa-used-roaming", null, USAGE_HINTS)))])])
+          h("div", [render.input(h, vm, "esa-used-roaming", "roaming_gb", { inputmode: "decimal", placeholder: t("keep") },
+            USAGE_HINTS), render.fieldError(h, vm, "esa-used-roaming", "roaming_gb")])])
       ]),
       h("p", { staticClass: "esa-note", attrs: { id: "esa-usage-note" } }, t("usage_note")),
-      render.formErrors(h, vm)
+      render.formErrors(h, vm), render.refused(h, vm, "usage")
     ];
     return render.dialog(h, vm, "usage", open ? t("usage_title", { name: vm.dialog.name }) : t("set_usage"), body, [
       render.button(h, t("cancel"), vm.closeDialog),
@@ -780,7 +806,7 @@ module.exports = (function () {
     data: function () {
       return { status: null, draft: null, loading: true, loadError: false, saving: false, sendingUsage: false,
         busy: false, dialog: null, form: {}, formErrors: {}, timer: null, ticker: null, receivedAt: 0, nowMs: 0,
-        announce: "", opener: null };
+        announce: "", opener: null, refused: null };
     },
     watch: {
       dialog: function (next, prev) { this.onDialog(next, prev); }
@@ -851,7 +877,7 @@ module.exports = (function () {
         var i = this.draft.order.indexOf(iccid);
         return i < 0 ? H.last4(iccid) : H.rowView(iccid, i, this.draft, this.status).name;
       },
-      discard: function () { this.draft = H.makeDraft(this.status); this.closeDialog(); },
+      discard: function () { this.draft = H.makeDraft(this.status); this.refused = null; this.closeDialog(); },
       move: function (iccid, by) {
         if (this.saving) return;
         var next = H.moveBy(this.draft.order, iccid, by);
@@ -873,7 +899,11 @@ module.exports = (function () {
         this.$set(this.draft.added, u.iccid, { cardName: u.name || "" });
         this.draft.order = this.draft.order.concat([u.iccid]);
       },
-      closeDialog: function () { this.dialog = null; this.formErrors = {}; },
+      closeDialog: function () {
+        this.dialog = null;
+        this.formErrors = {};
+        if (this.refused && this.refused.where === "usage") this.refused = null;
+      },
       // Focus: into a dialog when it opens, back to its opener (looked up by ref, so by ICCID) when it closes.
       onDialog: function (next, prev) {
         var vm = this;
@@ -944,11 +974,12 @@ module.exports = (function () {
         vm.formErrors = H.checkUsage(vm.form, p);
         if (Object.keys(vm.formErrors).length) return;
         vm.sendingUsage = true;
+        vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("set_usage", H.usageParams(vm.form, dl.iccid)); })
           .then(function (r) {
-            vm.report(r, "usage_saved");
+            vm.report(r, "usage_saved", "usage");
             if (r && r.ok) { vm.closeDialog(); return vm.fetch(); }
-          }, function () { vm.report(null, "usage_saved"); })
+          }, function () { vm.report(null, "usage_saved", "usage"); })
           .then(function () { vm.sendingUsage = false; });
       },
       save: function () {
@@ -966,13 +997,15 @@ module.exports = (function () {
         if (vm.saving || !vm.canSave) return;
         var params = H.toParams(vm.draft);
         vm.saving = true;
+        vm.refused = null;
         return Promise.resolve().then(function () { return vm.rpc("set_config", params); }).then(function (r) {
-          vm.report(r, "saved");
+          vm.report(r, "saved", "save");
           if (r && r.ok) vm.draft = H.afterSave(vm.draft, params);
-        }, function () { vm.report(null, "saved"); })
+        }, function () { vm.report(null, "saved", "save"); })
           .then(function () { vm.saving = false; return vm.fetch(); });
       },
-      report: function (r, okKey) {
+      report: function (r, okKey, where) {
+        this.refused = H.refusal(r, where);
         if (r && r.ok) { this.$message.success(this.tr(okKey)); return; }
         var errs = (r && r.errors) || [];
         this.$message.error(this.tr("not_saved") + (errs.length ? " " + errs.join("; ") : ""));
@@ -986,7 +1019,7 @@ module.exports = (function () {
       } else if (!vm.canEdit) {
         kids.push(render.errorCard(h, vm));
       } else {
-        kids.push(render.alerts(h, vm), render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm),
+        kids.push(render.alerts(h, vm), render.refused(h, vm, "save"), render.header(h, vm, H.headerView(vm.status, vm.draft, vm.ageS())), render.profiles(h, vm),
           render.unmanaged(h, vm), render.log(h, vm), render.editDialog(h, vm), render.usageDialog(h, vm),
           render.confirmDialog(h, vm));
       }

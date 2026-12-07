@@ -616,6 +616,63 @@ test("T3: help texts are tied to their fields; units are in the labels", () => {
   }
 });
 
+test("T4: a field error is text under its field, tied by aria-describedby and aria-invalid", () => {
+  assert.deepStrictEqual(H.fieldAria("x", null), { "aria-invalid": "false" });
+  assert.deepStrictEqual(H.fieldAria("x", "err_gb", ["h"]), { "aria-invalid": "true", "aria-describedby": "x-err h" });
+  const v = ready();
+  v.openEdit(A);
+  v.form.roaming_gb = "60";
+  v.form.home_mcc = "23";
+  v.applyEdit();
+  const tree = render(v);
+  const roam = find(tree, (n) => n.tag === "el-input" && n.data.attrs.id === "esa-roaming")[0];
+  assert.strictEqual(roam.data.attrs["aria-invalid"], "true");
+  assert.strictEqual(roam.data.attrs["aria-describedby"], "esa-roaming-err");
+  assert.strictEqual(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-roaming-err")),
+    "The roaming part cannot be more than the total.");
+  const mcc = find(tree, (n) => n.tag === "gl-number-input")[0];
+  assert.strictEqual(mcc.data.attrs["aria-describedby"], "esa-mcc-err esa-mcc-hint");
+  assert.strictEqual(find(tree, (n) => n.data.attrs && n.data.attrs.id === "esa-total")[0].data.attrs["aria-invalid"], "false");
+  const summary = find(tree, (n) => n.data.attrs && n.data.attrs.role === "alert" && n.data.staticClass === "esa-dialog-tips");
+  assert.strictEqual(summary.length, 1);
+  assert.match(text(summary), /roaming part.*3 digits/);
+  v.closeDialog();
+  v.openUsage(A);
+  v.applyUsage();
+  const u = render(v);
+  assert.strictEqual(find(u, (n) => n.data.attrs && n.data.attrs.id === "esa-used-total")[0].data.attrs["aria-describedby"],
+    "esa-used-total-err esa-usage-now esa-usage-note");
+  assert.match(text(find(u, (n) => n.data.attrs && n.data.attrs.id === "esa-used-total-err")), /Type the used total/);
+});
+
+test("T4: a refused save or usage stays listed in a role=alert region until the next attempt, Discard or close", async () => {
+  assert.strictEqual(H.refusal({ ok: true }, "save"), null);
+  assert.deepStrictEqual(H.refusal({ ok: false, errors: ["a", "b"] }, "save"), { where: "save", errors: ["a", "b"] });
+  assert.deepStrictEqual(H.refusal(null, "usage"), { where: "usage", errors: [] });
+  let reply = { ok: false, errors: ["profile 1: x", "profile 2: y"] };
+  const v = ready({ replies: { set_config: () => Promise.resolve(reply), get_status: () => Promise.resolve(status()),
+    set_usage: () => Promise.resolve({ ok: false }) } });
+  v.setEnabled(C, true);
+  await v.save();
+  const alerts = () => find(render(v), (n) => n.data.attrs && n.data.attrs.role === "alert");
+  const lines = find(alerts(), (n) => n.tag === "gl-tips").map((n) => n.data.attrs.tips);
+  assert.ok(lines.includes("Not saved. profile 1: x") && lines.includes("Not saved. profile 2: y"));
+  v.discard();
+  assert.strictEqual(v.refused, null);
+  v.openUsage(A);
+  v.form.total_gb = "3";
+  await v.applyUsage();
+  assert.ok(v.dialog);
+  assert.match(text(find(render(v), (n) => n.tag === "el-dialog" && n.data.attrs.visible)), /Not saved\./);
+  v.closeDialog();
+  assert.strictEqual(v.refused, null);
+  reply = { ok: true };
+  v.setEnabled(C, true);
+  v.refused = { where: "save", errors: ["old"] };
+  await v.save();
+  assert.strictEqual(v.refused, null);
+});
+
 test("reorder: pure moves, ends, drags; the handle moves rows by keyboard and announces the new position", () => {
   assert.deepStrictEqual(H.moveTo([A, B, C], 0, 2), [B, C, A]);
   assert.deepStrictEqual(H.moveTo([A, B, C], 2, 0), [C, A, B]);

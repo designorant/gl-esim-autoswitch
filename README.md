@@ -7,9 +7,9 @@ does not switch between eSIM profiles on one physical eSIM card. This project
 adds that: a total limit per profile, a roaming cap inside it, a reset date per
 profile, and a page in the admin UI.
 
-**Status: the daemon is built; the admin page is not built yet.** The daemon
-has been tested on a GL-X3000 only. This is a community project and is not
-affiliated with GL.iNet.
+**Status: the daemon is built; the admin page is not built yet.** Developed
+against a GL-X3000 on firmware 4.8.5. The unit tests pass on that router's Lua
+5.1.5. This is a community project and is not affiliated with GL.iNet.
 
 ## Design mockup
 
@@ -36,10 +36,9 @@ Not built yet:
 
 ## Requirements
 
-- A GL.iNet router with an eSIM card and the stock eSIM service. Tested on a
-  GL-X3000, firmware 4.8.5.
-- The firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox `flock`
-  and `timeout`, and `curl`. Firmware 4.8.5 has all of them.
+- A GL.iNet router with an eSIM card and the stock eSIM service.
+- The firmware's own Lua 5.1 with `cjson`, `uci` and `nixio`, BusyBox
+  `timeout`, and `curl`. Firmware 4.8.5 has all of them.
 - On your computer: `sh`, `tar` and `ssh` with key access to the router as root.
 
 ## Install
@@ -49,7 +48,10 @@ scripts/install.sh root@<router>
 ```
 
 The script copies the files over one SSH session, enables and starts the
-service, and prints `esim-autoswitchd status`. `scripts/install.sh --dry-run
+service, and prints `esim-autoswitchd status`. On an upgrade it unpacks the new
+modules beside the old ones (`/usr/lib/lua/esim_autoswitch.new`) and checks
+them before it stops the service and swaps them in. If anything fails before
+the swap, the old installation keeps running untouched. `scripts/install.sh --dry-run
 root@<router>` prints what it would install and connects to nothing.
 
 It installs:
@@ -72,13 +74,17 @@ switches. To set it up:
    fill in the limits and reset dates.
 3. Set `option enabled '1'` in the `main` section.
 
-The daemon rereads the config within one tick of a change. No restart is needed.
+The daemon rereads the config within one tick of a change, and every 10 ticks
+in any case. No restart is needed. If the config cannot be read (a syntax
+error, no `main` section), the daemon keeps the config it has and logs one
+`error` event; with no config at all it runs on the defaults with switching off.
 
 ## Configuration
 
 `/etc/config/esim_autoswitch` has one `main` section and one `profile` section
 per eSIM profile. A bad value falls back to its default, and the daemon logs
-the error once per config load (see `esim-autoswitchd log`).
+the error when the file changes (see `esim-autoswitchd log`). UCI does not
+store an empty option, so an option set to `''` reads as its default.
 
 `main` options:
 
@@ -140,8 +146,9 @@ The daemon runs one tick every `tick_s` seconds.
   profile, or in cooldown.
 - **No service.** No registration or no IPv4 address for `outage_minutes`
   puts the active profile in cooldown for `cooldown_minutes`, and the daemon
-  switches to the next usable profile. A reading it cannot make sense of
-  neither starts nor stops the outage timer.
+  switches to the next usable profile. No registration means both the LTE and
+  the 5G query answered "not registered". A reading it cannot make sense of,
+  including one query unanswered, neither starts nor stops the outage timer.
 - **Switching.** The daemon saves its state to flash, then asks the eSIM
   service to enable the target. If the target is not active within
   `switch_timeout_s`, the switch has failed and the target goes into cooldown.
@@ -167,8 +174,11 @@ The daemon runs one tick every `tick_s` seconds.
 - The router's count differs from the carrier's. The router counts the bytes
   on its cellular interface; the carrier bills by its own rules. Keep a margin.
 - A power cut can lose up to `flush_minutes` (10 minutes) or `flush_mb` (50 MB)
-  of counting, whichever comes first. A clean stop or reboot loses nothing: the
-  service copies the live state to flash on stop.
+  of counting, whichever comes first. A clean stop or reboot loses nothing: on
+  stop the service runs `esim-autoswitchd flush`, which copies the live state to
+  flash when it is newer. If the daemon has not exited after 30 s, the copy is
+  skipped and logged to the system log (`logread -e esim_autoswitch`). Flash
+  writes are synced before they replace the old file.
 - A switch made outside the daemon can book up to one tick of traffic (30 s by
   default) to the wrong profile.
 - Turn the stock per-SIM data cap off in the router's cellular settings. The
@@ -181,13 +191,21 @@ The daemon runs one tick every `tick_s` seconds.
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset per profile; alerts; a pending switch. ICCIDs show as their last 4 digits. |
-| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line. |
+| `esim-autoswitchd status` | Use, limit, roaming use, cap and next reset (`-` when none is scheduled) per profile; alerts; a pending switch; config errors. Every run of 12 or more digits, such as an ICCID, shows as its last 4 digits. |
+| `esim-autoswitchd log [n]` | The last `n` events (default 20), one per line, masked like `status`. |
 | `esim-autoswitchd discover` | A config section for each profile on the card, with full ICCIDs. |
-| `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines. Sends no switch and saves no state, but its events, such as a `switch_start` it did not carry out, go to the event log with a `dry_run` event. |
+| `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing: no switch, no state, no event log line, `adjust.json` left in place. Safe beside the running service. |
+| `esim-autoswitchd flush` | Copies the live state (RAM) to flash if it is newer. The init script runs it on stop. |
 
-`esim-autoswitchd once` without `--dry-run` runs a real tick. Stop the service
-first (`/etc/init.d/esim_autoswitch stop`), or two copies write the same state.
+`esim-autoswitchd run` (the default with no command), `once` without
+`--dry-run` and `flush` take the lock `/var/lock/esim_autoswitch.lock`, so
+only one of them runs at a time. `once` runs a real tick: stop the service
+first (`/etc/init.d/esim_autoswitch stop`).
+
+Exit codes: `0` done; `1` an error (`discover` got no answer, `flush` could not
+write, the lock file would not open); `2` a bad command or argument; `3`
+another copy holds the lock (the message is `esim-autoswitchd: already
+running`).
 
 ## Uninstall
 

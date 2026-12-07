@@ -42,6 +42,35 @@ return {
     t.eq(rule.want({ [B] = { signal = NR } }, B, A), true, "NR5G-SA, switched from A")
   end,
 
+  ["want: a due activation asks even when the stored reading shows service"] = function(t)
+    t.eq(rule.want({ [A] = { signal = LTE } }, A, A, true), true, "due")
+    t.eq(rule.want({ [A] = { signal = LTE } }, A, A, false), false, "not due")
+    t.eq(rule.want({ [A] = { signal = LTE } }, nil, A, true), false, "no active profile")
+  end,
+
+  ["track: the first tick on a profile makes the activation due; a reading that shows service clears it"] = function(t)
+    local esim = { active = B, profiles = { { iccid = B } } }
+    local prev, due = rule.track(A, false, esim, NOSERVICE)
+    t.eq({ prev, due }, { B, true }, "switched to B, no service yet")
+    prev, due = rule.track(prev, due, esim, nil)
+    t.eq({ prev, due }, { B, true }, "an unreadable signal keeps it due")
+    prev, due = rule.track(prev, due, esim, LTE)
+    t.eq({ prev, due }, { B, false }, "service clears it")
+    prev, due = rule.track(prev, due, esim, nil)
+    t.eq({ prev, due }, { B, false }, "and it stays clear")
+  end,
+
+  ["track: a reading that shows service on the activation's first tick leaves nothing due"] = function(t)
+    local esim = { active = B, profiles = { { iccid = B } } }
+    local prev, due = rule.track(A, false, esim, NR)
+    t.eq({ prev, due }, { B, false })
+  end,
+
+  ["track: an unreadable card keeps both"] = function(t)
+    local prev, due = rule.track(A, true, nil, LTE)
+    t.eq({ prev, due }, { A, true }, "no card reading")
+  end,
+
   ["keep: an NR5G-SA reading (rsrp nil) replaces a stored LTE reading"] = function(t)
     t.eq(rule.keep(LTE, NR), true)
   end,

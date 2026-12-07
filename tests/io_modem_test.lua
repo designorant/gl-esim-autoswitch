@@ -65,6 +65,27 @@ return {
     t.eq(reg('+CEREG: 2,5,"1A2B","01234567",7', nil), "roaming")
   end,
 
+  ["registration: only a complete stat token, ended by a comma or the line's end, counts"] = function(t)
+    t.eq(modem.parse_reg("2,3garbage"), nil)
+    t.eq(modem.parse_reg("2,0garbage"), nil)
+    t.eq(modem.parse_reg("2,0.5"), nil)
+    t.eq(modem.parse_reg("2,1x,\"1A2B\""), nil)
+    t.eq(modem.parse_reg("2x,0"), nil)
+    t.eq(modem.parse_reg("2,0 "), "none", "trailing space")
+    t.eq(modem.parse_reg("2,1,\"1A2B\""), "home")
+    t.eq(modem.parse_reg("2 , 5"), "roaming")
+    t.eq(reg("+CEREG: 2,0garbage", "+C5GREG: 2,0"), nil, "a malformed reply beside a valid one is unknown")
+  end,
+
+  ["registration: a command killed by its timeout is discarded, whatever it printed"] = function(t)
+    local m = with({ cereg = { rc = 137, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil)
+    m = with({ cereg = { rc = nil, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), nil, "no exit code: the shell did not finish")
+    m = with({ cereg = { rc = 1, out = "\n+CEREG: 2,0\n" }, c5greg = reply("+C5GREG: 2,0") })
+    t.eq(m.registration(BUS), "none", "an ordinary exit code is not evidence either way")
+  end,
+
   ["registration is nil when neither answers"] = function(t)
     t.eq(reg(nil, nil), nil, "empty replies")
     t.eq(reg("ERROR", "+CME ERROR: 10"), nil, "error replies")

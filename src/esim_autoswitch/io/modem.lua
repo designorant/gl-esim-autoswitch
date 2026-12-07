@@ -1,7 +1,8 @@
 -- Modem readings over AT: registration (spec rule 5, 8), serving MCC (rule 8) and signal (Decisions: signal).
 -- Every command goes through `gl_modem -B <bus> AT '<command>'`. The reply is lines; the payload line starts with
--- the command's "+XXX:" prefix. A reply without that line yields nil. The exit code is not used: the payload line
--- is the evidence (gl_modem's exit codes are unverified).
+-- the command's "+XXX:" prefix. A reply without that line yields nil. The payload line is the evidence (gl_modem's
+-- own exit codes are unverified), except that a run with no exit code (the shell did not finish) or one killed by a
+-- signal (128 and up: the timeout's SIGKILL) is discarded: its output may be cut short.
 -- M.new({run}) -> {registration, mcc, signal}; each takes the modem bus (cfg.bus), which must match ^[%x:.]+$.
 --   registration(bus) -> "home" | "roaming" | "none" | nil   none needs both CEREG and C5GREG answered
 --   mcc(bus)          -> "234" | nil
@@ -33,11 +34,23 @@ end
 
 -- "+CEREG: <n>,<stat>[,...]": stat 1 home, 5 roaming; 0 (not searching), 2 (searching) and 3 (denied) none. Any
 -- other stat (4 unknown, SMS-only, emergency-only or a value this list does not know) and a reply without a numeric
--- stat are nil: unknown, never none.
+-- stat are nil: unknown, never none. Both fields must be whole numeric tokens, the stat ended by a comma or the
+-- line's end ("2,3garbage" is nil).
 local NOT_REGISTERED = { [0] = true, [2] = true, [3] = true }
 
+local function stat_of(payload)
+  if type(payload) ~= "string" then
+    return nil
+  end
+  local stat, rest = payload:match("^%d+%s*,%s*(%d+)(.*)$")
+  if stat == nil or not (rest:match("^%s*$") or rest:match("^%s*,")) then
+    return nil
+  end
+  return tonumber(stat)
+end
+
 function M.parse_reg(payload)
-  local stat = payload and tonumber(payload:match("^%d+%s*,%s*(%d+)"))
+  local stat = stat_of(payload)
   if stat == 1 then
     return "home"
   elseif stat == 5 then
@@ -107,7 +120,10 @@ function M.new(deps)
       return nil
     end
     local r = run("gl_modem -B " .. exec.shquote(bus) .. " AT " .. exec.shquote(command), AT_TIMEOUT_S)
-    return type(r) == "table" and M.payload(r.out, prefix) or nil
+    if type(r) ~= "table" or type(r.rc) ~= "number" or r.rc >= 128 then
+      return nil
+    end
+    return M.payload(r.out, prefix)
   end
 
   function obj.registration(bus)

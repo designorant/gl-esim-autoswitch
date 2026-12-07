@@ -153,7 +153,7 @@ function M.new(deps)
         if dry then
           emit(c, { at = now(), kind = "dry_run", iccid = a.iccid })
         end
-        c.state = seed.unsent(c.state)
+        c.state = seed.unsent(c.state, a.seed_attempt)
       end
     elseif DONE[a.type] and not dry then
       persisted = persisted or persist(c)

@@ -27,7 +27,9 @@ return {
     t.eq(F.types(actions), { "log:switch_start", "save", "enable" })
     local e = F.events(actions, "switch_start")[1]
     t.eq({ e.from, e.to, e.reason, e.minutes }, { S, A, "seed", 10 })
-    t.eq(x.state.seed.recovery_used, { seed = S, target = A, at = x.now }, "latched in the switch's own save")
+    t.eq(x.state.seed.recovery_used, { seed = S, target = A, at = x.now, attempt_id = string.format("%.0f.1", x.now) },
+      "latched in the switch's own save")
+    t.eq(actions[3].seed_attempt, x.state.seed.recovery_used.attempt_id, "the enable names the attempt it latched")
     t.eq(x.state.switch.from, S)
     t.eq(x.state.profiles[S] and x.state.profiles[S].cooldown_until, nil, "no cooldown on the seed")
   end,
@@ -127,7 +129,7 @@ return {
   end,
 
   ["a rearm is refused while a switch is pending, when stale, or with nothing to rearm"] = function(t)
-    local used = { seed = S, target = A, at = T0 }
+    local used = { seed = S, target = A, at = T0, attempt_id = "a1" }
     local x = sim(nil, { seed = { recovery_used = used } })
     x.state.switch = { from = A, to = B, started_at = x.now, bytes = 0, roaming_bytes = 0 }
     local actions = F.step(x, { card = S, obs = { rearm = { at = x.now } } })
@@ -170,5 +172,26 @@ return {
     t.eq(#F.events(F.step(x, { card = S }), "seed_active"), 0, "same episode")
     F.step(x, { card = A })
     t.eq(#F.events(F.step(x, { card = S }), "seed_active"), 1, "a new episode")
+  end,
+
+  ["unsent clears only the latch its own enable created, never one matched on time and target"] = function(t)
+    local seed = require("esim_autoswitch.seed")
+    local old = { seed = S, target = A, at = T0, attempt_id = "1800000000.1" }
+    -- After a clock rollback a managed switch has the old attempt's target and start time.
+    local st = { switch = { from = B, to = A, started_at = T0 }, seed = { recovery_used = old } }
+    local out = seed.unsent(st, nil)
+    t.eq(out.switch, nil)
+    t.eq(out.seed.recovery_used, old, "a managed switch's failed save keeps an earlier latch")
+    t.eq(seed.unsent(st, "1800000000.2").seed.recovery_used, old, "another attempt's id keeps it too")
+    t.eq(seed.unsent(st, "1800000000.1").seed.recovery_used, nil, "its own attempt is undone")
+    t.eq(st.seed.recovery_used, old, "the argument is not changed")
+  end,
+
+  ["the attempt id and the attempt count survive normalize; an id-less latch reads as legacy"] = function(t)
+    local state = require("esim_autoswitch.state")
+    local s = state.normalize({ seed = { attempts = 3, recovery_used = { seed = S, attempt_id = "1800000000.3" } } })
+    t.eq({ s.seed.attempts, s.seed.recovery_used.attempt_id }, { 3, "1800000000.3" })
+    t.eq(state.normalize({ seed = { recovery_used = { seed = S } } }).seed.recovery_used.attempt_id, "legacy")
+    t.eq(state.normalize({ seed = { recovery_used = { attempt_id = "x y" } } }).seed.recovery_used.attempt_id, "legacy")
   end,
 }

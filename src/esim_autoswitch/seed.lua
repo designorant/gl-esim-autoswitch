@@ -14,13 +14,16 @@
 --   Raises seed_stuck while the card is on a setup profile, no
 --   switch is pending and the latch is set.
 -- wants(ctx) -> "seed" | nil: whether switching.decide should leave the setup profile now (the rule is on, the
---   timer is due, the latch is clear). latch(ctx, seed, target): one attempt per rearm, set before the switch
---   starts, so it goes to flash in the switch's own save, before the enable. Only the owner clears it (rearm).
+--   timer is due, the latch is clear). latch(ctx, seed, target) -> attempt_id: one attempt per rearm, set before
+--   the switch starts, so it goes to flash in the switch's own save, before the enable. attempt_id names this latch
+--   alone ("<now>.<n>", n counting attempts in state.seed.attempts); the enable action carries it as seed_attempt.
+--   Only the owner clears the latch (rearm).
 -- rearm(ctx): applies a rearm request (obs.rearm = {at}, rearm.json): clears the latch and the timer, logs `rearm`
 --   and saves. Refused (logged with the reason) when the request is stale (more than 3 ticks from now either way),
 --   a switch is pending, or the latch is clear. Always emits rearm_done: the daemon deletes the file after a save.
--- unsent(state) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no pending switch,
---   and no latch set by that switch, so the attempt is not used up.
+-- unsent(state, attempt_id) -> state': the daemon's copy for an enable it did not send (failed save, dry run): no
+--   pending switch, and the latch cleared only when this enable created it (its seed_attempt equals the latch's
+--   attempt_id), so the attempt is not used up. Any other latch stays: never matched on times or targets.
 
 local policy = require("esim_autoswitch.policy")
 local tick = require("esim_autoswitch.tick")
@@ -103,8 +106,11 @@ end
 
 function M.latch(ctx, from, to)
   local sd = ctx.s.seed
-  sd.recovery_used = { seed = from, target = to, at = ctx.obs.now }
+  sd.attempts = (sd.attempts or 0) + 1
+  local id = string.format("%.0f.%.0f", ctx.obs.now, sd.attempts)
+  sd.recovery_used = { seed = from, target = to, at = ctx.obs.now, attempt_id = id }
   sd.iccid, sd.dead_since, sd.target = nil, nil, nil
+  return id
 end
 
 function M.rearm(ctx)
@@ -131,11 +137,11 @@ function M.rearm(ctx)
   tick.emit(ctx, { type = "rearm_done" })
 end
 
-function M.unsent(state)
+function M.unsent(state, attempt_id)
   local s = util.deep_copy(state)
-  local sw, used = s.switch, type(s.seed) == "table" and s.seed.recovery_used or nil
+  local used = type(s.seed) == "table" and s.seed.recovery_used or nil
   s.switch = nil
-  if type(sw) == "table" and type(used) == "table" and used.at == sw.started_at and used.target == sw.to then
+  if attempt_id ~= nil and type(used) == "table" and used.attempt_id == attempt_id then
     s.seed.recovery_used = nil
   end
   return s

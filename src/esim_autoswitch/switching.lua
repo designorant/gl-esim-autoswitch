@@ -55,7 +55,8 @@ end
 
 -- reason "outage" also logs the outage's cause (policy.service): no_registration | no_address | no_data; reason
 -- "seed" the minutes the setup profile had no connection (seed.minutes).
-local function start(ctx, from, to, reason)
+-- attempt: the setup-profile latch's attempt_id when this switch set it (seed.latch); the enable carries it.
+local function start(ctx, from, to, reason, attempt)
   local s, now = ctx.s, ctx.obs.now
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil }
@@ -65,7 +66,7 @@ local function start(ctx, from, to, reason)
     cause = reason == "outage" and ctx.outage_cause or nil,
     minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil })
   tick.save(ctx)
-  tick.emit(ctx, { type = "enable", iccid = to })
+  tick.emit(ctx, { type = "enable", iccid = to, seed_attempt = attempt })
 end
 
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
@@ -116,10 +117,11 @@ function M.decide(ctx)
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause })
   end
+  local attempt = nil
   if reason == "seed" then
-    seed.latch(ctx, active, target)
+    attempt = seed.latch(ctx, active, target)
   end
-  start(ctx, active, target, reason)
+  start(ctx, active, target, reason, attempt)
 end
 
 return M

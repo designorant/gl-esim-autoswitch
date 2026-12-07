@@ -22,9 +22,10 @@ function M.is_bytes(n)
 end
 local is_bytes = M.is_bytes
 
--- The setup-profile rule's state (seed.lua): {iccid, dead_since, target, episode, recovery_used = {seed, target,
--- at}}. A timer without its ICCID is dropped, and the target goes with it. A recovery_used that is anything but nil
--- or false stays set (fails closed: no second automatic attempt); its odd fields are dropped.
+-- The setup-profile rule's state (seed.lua): {iccid, dead_since, target, episode, attempts, recovery_used = {seed,
+-- target, at, attempt_id}}. A timer without its ICCID is dropped, and the target goes with it. A recovery_used that
+-- is anything but nil or false stays set (fails closed: no second automatic attempt); its odd fields are dropped,
+-- and a latch without a valid attempt_id (one saved before ids existed) gets "legacy".
 local function seed_state(v)
   v = type(v) == "table" and v or {}
   local out = {}
@@ -33,11 +34,14 @@ local function seed_state(v)
     out.target = util.valid_iccid(v.target) and v.target or nil
   end
   out.episode = util.valid_iccid(v.episode) and v.episode or nil
+  out.attempts = (type(v.attempts) == "number" and v.attempts >= 0 and v.attempts < 1e15) and v.attempts or nil
   local used = v.recovery_used
   if used ~= nil and used ~= false then
     used = type(used) == "table" and used or {}
     out.recovery_used = { seed = util.valid_iccid(used.seed) and used.seed or nil,
-      target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil }
+      target = util.valid_iccid(used.target) and used.target or nil, at = type(used.at) == "number" and used.at or nil,
+      attempt_id = (type(used.attempt_id) == "string" and used.attempt_id:match("^[%w.%-]+$") and #used.attempt_id <= 40)
+        and used.attempt_id or "legacy" }
   end
   return out
 end

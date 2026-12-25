@@ -50,6 +50,8 @@ Other supported models may differ in modem and interface names.
 - A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
   (firmware 4.8.5 only; see [Admin page](#admin-page)).
 - The last signal seen on each profile.
+- Optional: the status in Home Assistant, over MQTT. View only, off by default and not yet tried on a router
+  (see [Home Assistant](#home-assistant)).
 - The card's Seed Profile is recognised. The daemon leaves it only if you turn that on, or manages it like any
   profile once you add it to the list (see [The Seed Profile](#the-seed-profile)).
 
@@ -78,8 +80,9 @@ The script copies the files over one SSH session, enables and starts the
 service, and prints `esim-autoswitchd status`. On an upgrade it checks the new
 files before it stops the service and swaps them in, and keeps the old copies
 until the new service runs and answers `status`. If a step up to then fails,
-the script puts the old files and service back and exits non-zero. The router
-side is `scripts/install-remote.sh`. `scripts/install.sh --dry-run root@<router>`
+the script puts the old files and services back and exits non-zero. The Home
+Assistant publisher starts last. If it fails, the script prints a warning and
+leaves the rest installed. The router side is `scripts/install-remote.sh`. `scripts/install.sh --dry-run root@<router>`
 prints what it would install and connects to nothing. `--no-ui` installs the
 daemon without the admin page; admin page files already on the router stay as
 they are.
@@ -92,7 +95,9 @@ It installs:
 | `/usr/sbin/esim-autoswitchd` | The daemon and its commands |
 | `/etc/init.d/esim_autoswitch` | The procd service |
 | `/etc/config/esim_autoswitch` | The config, only when it does not exist |
-| `/lib/upgrade/keep.d/esim_autoswitch` | The firmware upgrade keep list: every path below, the state directory and the enable link |
+| `/etc/init.d/esim_autoswitch_mqtt` | The Home Assistant publisher's procd service |
+| `/etc/config/esim_autoswitch_mqtt` | The publisher's config, readable by root only. Installed only when it does not exist, with the publisher off |
+| `/lib/upgrade/keep.d/esim_autoswitch` | The firmware upgrade keep list: every path in this table, the state directory and the enable links |
 | `/usr/lib/oui-httpd/rpc/esim_autoswitch` | The admin page's backend (skipped with `--no-ui`) |
 | `/www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz` | The admin page (skipped with `--no-ui`) |
 | `/usr/share/oui/menu.d/esim_autoswitch.json` | Its menu entry (skipped with `--no-ui`) |
@@ -309,6 +314,91 @@ follows the firmware's own access rule: a logged-in admin session, or a process 
 every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
 `scripts/test-ui.sh` (needs `node`).
 
+## Home Assistant
+
+The router can send its status to an MQTT broker every minute. Home Assistant then creates the device "eSIM Auto
+Switch" and its sensors by itself. This is view only: nothing in Home Assistant can switch a profile or change a
+setting.
+
+**This part is untested on real hardware.** The unit tests pass, but nobody has run it on a router, against a real
+broker or with Home Assistant yet.
+
+It runs as its own service, `esim_autoswitch_mqtt`. It only reads what the daemon saves, so a broker that is down
+never holds up a switch.
+
+### Set it up
+
+1. In Home Assistant, set up the MQTT integration with your broker.
+2. On the broker, make a login used only for this. Allow it to write these two topics and nothing else:
+   `homeassistant/device/esim_autoswitch/config` and `esim_autoswitch/esim_autoswitch/state`. If the broker
+   refuses a topic, `mosquitto_pub` may still report success. So when nothing appears, check these rights first.
+3. On the router, install `mosquitto_pub`: `opkg update && opkg install mosquitto-client-nossl`. The package
+   `mosquitto-client-ssl` works the same here. Neither has been tried on a router yet.
+4. Open `/etc/config/esim_autoswitch_mqtt` with `vi`. Set `host`, `username` and `password`, and `enabled` to `1`.
+   Do not use `uci set` for this: it leaves the password in the shell history.
+5. Run `esim-autoswitchd mqtt --print`. It shows exactly what would be sent and sends nothing.
+6. Run `/etc/init.d/esim_autoswitch_mqtt restart`. Errors go to the system log: `logread -e esim-autoswitchd`.
+
+The connection is **not encrypted**. The login and the status cross the network as plain text, so use a broker on
+the same LAN or reach it through a VPN. Never send this over the open internet.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `0` | `1` publishes. `0` sends nothing. |
+| `host` | empty | The broker's host name or address. Required. |
+| `port` | `1883` | The broker's port. |
+| `username`, `password` | empty | The broker login, at most 512 bytes each. Empty means no login. |
+| `interval_s` | `60` | Seconds between messages, 10-3600. |
+| `discovery_prefix` | `homeassistant` | Home Assistant's MQTT discovery prefix. |
+| `device_id` | `esim_autoswitch` | This router's name in the topics and entity ids: letters, digits, `_` and `-`, at most 64. |
+
+With any invalid option the publisher sends nothing and logs which option is wrong, never its value.
+
+### What appears
+
+- **For the router**: the active eSIM, network, signal in dBm and as a level from 0 to 4, country, roaming, whether
+  the service runs, whether there is a problem and what it is, whether a switch is in progress, the last event and
+  its time, and the last switch.
+- **For each profile in the config**: its state, data used and roaming data used. The limits, percentages and next
+  reset appear only for a profile that has them.
+
+Entity ids look like `sensor.esim_autoswitch_signal` and `sensor.esim_autoswitch_p_1234_used`, where `1234` is the
+end of the profile's ICCID.
+
+### What is sent
+
+The values above, the profile names, the last 4 digits of each ICCID, your `device_id` and the version of this
+project. Event and problem texts are the ones on the admin page and can name a profile or a setting. Home Assistant
+and anyone else who can read the broker sees them. The country and the roaming state say roughly where the
+router is.
+
+A full ICCID is never sent: any run of 12 or more digits, in a profile name too, is cut to its last 4. The broker
+login goes to the broker only when connecting. It is never in a message, a log line or a command line.
+
+### When a value reads unknown
+
+The publisher leaves out a value it does not know. It never sends 0 in its place.
+
+- **The service is stopped**: the active eSIM, network, signal, country, roaming, switching and the state of the
+  profile last in use are unknown. Usage stays.
+- **Nothing is counted yet**: usage and percentages are unknown.
+- **The last signal reading is too old** (13 ticks, 6.5 minutes by default): network and signal are unknown.
+- **The serving network is not known**: roaming is unknown.
+
+When messages stop, every entity becomes unavailable after 3 minutes, or after three intervals if that is longer.
+
+### Change the broker or remove the device
+
+Before you change `host`, `discovery_prefix` or `device_id`, and before you turn this off for good, remove the
+device. The broker keeps its description otherwise, and the old device stays in Home Assistant.
+
+```sh
+/etc/init.d/esim_autoswitch_mqtt stop
+esim-autoswitchd mqtt --remove
+```
+
+Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
+
 ## Accuracy and limits
 
 - The router's count differs from the carrier's. The router counts the bytes
@@ -341,14 +431,21 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing. Safe beside the running service. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash when it is newer. The init script runs it on stop. |
+| `esim-autoswitchd mqtt` | Publishes the status for [Home Assistant](#home-assistant) until it is stopped. Its own service runs this. |
+| `esim-autoswitchd mqtt --print` | Prints each message as its topic and JSON. Sends nothing. Works while `enabled` is `0`. |
+| `esim-autoswitchd mqtt --remove` | Deletes the device from Home Assistant. Works while `enabled` is `0`. Stop the publisher first. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take a lock, so only one of them runs at a time. They
 and `rearm` need `nixio`. `once` runs a real tick: stop the service first
 (`/etc/init.d/esim_autoswitch stop`).
 
-Exit codes: `0` done; `1` an error; `2` a bad command or argument; `3` another
-copy holds the lock.
+`mqtt` and `mqtt --remove` need `nixio` too and share a lock of their own, so
+the publisher and the daemon never wait for each other.
+
+Exit codes: `0` done; `1` an error, invalid `mqtt` settings included; `2` a bad
+command or argument; `3` another copy holds the lock (for `mqtt --remove`: the
+publisher still runs).
 
 ## Uninstall
 
@@ -356,8 +453,13 @@ copy holds the lock.
 scripts/uninstall.sh root@<router>
 ```
 
-This stops and disables the service and removes its files. It keeps
-`/etc/config/esim_autoswitch` and `/etc/esim_autoswitch` (usage state and event
+This stops and disables the services and removes their files. If the Home
+Assistant publisher has a broker, the script first removes the device from Home
+Assistant. If that fails, for example because the broker is down, it says so and
+goes on.
+
+It keeps `/etc/config/esim_autoswitch`, `/etc/config/esim_autoswitch_mqtt` (it
+can hold the broker password) and `/etc/esim_autoswitch` (usage state and event
 log). Add `--purge` to remove those too.
 
 ## What the firmware provides

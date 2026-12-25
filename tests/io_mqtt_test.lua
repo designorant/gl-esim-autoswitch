@@ -25,7 +25,7 @@ local function adapter(o)
   local function lstat(path)
     return path == mqtt.DIR and not o.no_dir and (o.dir or Q.DIR) or nil
   end
-  return mqtt.new({ run = run, write_private = write, lstat = lstat, read_file = fs.read_file, list = function()
+  return mqtt.new({ run = run, write_private = write, lstat = lstat, read_strict = fs.read_file, list = function()
     return o.pids, "cannot list /proc"
   end }), fs, calls
 end

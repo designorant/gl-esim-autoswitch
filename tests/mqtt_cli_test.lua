@@ -130,6 +130,36 @@ return {
     t.eq({ cli.main({ "mqtt", "--remove" }, p), #h.sent }, { 1, 0 })
   end,
 
+  ["--remove refuses while a running process's command line cannot be read"] = function(t)
+    local p, h = Q.router(nil, { procs = { ["1"] = "/sbin/procd\0", ["77"] = false } })
+    local waited = 0
+    p.sleep = function(s) waited = waited + s end
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
+    t.eq({ waited, #h.sent }, { 12, 0 })
+    t.ok(h.err[1]:find("/proc/77/cmdline", 1, true) and h.err[1]:find("try again", 1, true), h.err[1])
+    p.lstat = (function(lstat)
+      return function(path)
+        if path == "/proc/77" then
+          return nil, 12 -- ENOMEM: it says nothing about the process
+        end
+        return lstat(path)
+      end
+    end)(p.lstat)
+    t.eq({ cli.main({ "mqtt", "--remove" }, p), #h.sent }, { 1, 0 })
+  end,
+
+  ["--remove is not held up by a process that exits during the scan"] = function(t)
+    local p, h = Q.router(nil, { procs = { ["1"] = "/sbin/procd\0" }, gone = { "77" } })
+    p.sleep = function() error("it waited") end
+    t.eq({ cli.main({ "mqtt", "--remove" }, p), #h.sent }, { 0, 1 })
+  end,
+
+  ["--remove is not held up by an empty command line: a kernel thread or a zombie"] = function(t)
+    local p, h = Q.router(nil, { procs = { ["2"] = "", ["9"] = "" } })
+    p.sleep = function() error("it waited") end
+    t.eq({ cli.main({ "mqtt", "--remove" }, p), #h.sent }, { 0, 1 })
+  end,
+
   ["--print prints valid JSON whatever number a damaged state file holds"] = function(t)
     for _, rsrp in ipairs({ -123456789012, -0.12345678901234, 1e300 }) do
       local p, h = Q.router({ [C.LIVE] = Q.live({ profiles = { [F.A] = { total = 123456789012345678, roaming = 1e300,

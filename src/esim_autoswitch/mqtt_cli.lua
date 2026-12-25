@@ -1,6 +1,6 @@
 -- The CLI's `mqtt` commands. mode(args) -> fn(p) -> exit code | nil for arguments it does not know. p: cli.lua's
--- primitives plus acquire_mqtt_lock() -> true | false[, err], the publisher's own instance lock, and write_private and
--- lstat (io/nixfile.lua).
+-- primitives plus acquire_mqtt_lock() -> true | false[, err], the publisher's own instance lock, and write_private,
+-- read_strict and lstat (io/nixfile.lua).
 --   mqtt            publishes until it is stopped (mqtt_loop.lua).
 --   mqtt --print    prints each message as "<topic> <JSON>"; sends nothing, writes nothing, takes no lock.
 --                   Works while `enabled` is 0, to look before turning it on.
@@ -92,8 +92,10 @@ end
 
 -- Waits until no sender of ours is left. true | false, err.
 local function settled(p, adapter)
+  local unsure
   for waited = 0, M.WAIT_S do
     local sending, err = adapter.sending()
+    unsure = err
     if sending == nil then
       return false, "cannot tell whether a message is still being sent: " .. tostring(err)
     elseif not sending then
@@ -102,7 +104,8 @@ local function settled(p, adapter)
       p.sleep(1)
     end
   end
-  return false, "an earlier message is still being sent: try again"
+  return false, (unsure and unsure .. ": an earlier message may still be on its way"
+    or "an earlier message is still being sent") .. ": try again"
 end
 
 local function remove(p)

@@ -133,7 +133,23 @@ return {
     t.eq(log, { "unlink:/x/a", "open:/x/a:wronly|creat|excl:rw-------" })
   end,
 
-  ["lstat: the path's own type, owner and mode, nil on an error"] = function(t)
+  ["read_strict: the whole file, an empty one as \"\", and a failed open or read as an error"] = function(t)
+    local function read(parts, code)
+      local closed = 0
+      local f = { read = function() return table.remove(parts, 1) or nil, code, "No such process" end,
+        close = function() closed = closed + 1 end }
+      local text, err = nixfile.new({ nixio = { open = function() return f end } }).read_strict("/proc/7/cmdline")
+      return { text, err, closed = closed }
+    end
+    t.eq(read({ "ab", "c", "" }), { "abc", nil, closed = 1 })
+    t.eq(read({ "" }), { "", nil, closed = 1 })
+    t.eq(read({}, 3), { nil, "No such process", closed = 1 })
+    t.eq(read({ "ab" }, 3), { nil, "No such process", closed = 1 }, "part of it is not enough")
+    t.eq({ nixfile.new({ nixio = fake({ open_fail = true }) }).read_strict("/x") }, { nil, "No such file or directory" })
+  end,
+
+  ["lstat: the path's own type, owner and mode; nil and the errno on an error"] = function(t)
+    t.eq({ nixfile.new({ nixio = { fs = { lstat = function() return nil, 2, "x" end } } }).lstat("/s/a") }, { nil, 2 })
     local st = { type = "lnk", uid = 0, modestr = "rwxrwxrwx" }
     t.eq(nixfile.new({ nixio = { fs = { lstat = function(path) return path == "/s/a" and st or nil end } } })
       .lstat("/s/a"), st)

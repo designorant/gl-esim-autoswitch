@@ -1,5 +1,5 @@
 -- File primitives on nixio for the launcher: the single-instance lock and a synced write.
--- M.new({nixio}) -> {lock, write_file, write_private, sync_dir, link, mtime, lstat, list}
+-- M.new({nixio}) -> {lock, write_file, write_private, read_strict, sync_dir, link, mtime, lstat, list}
 --   lock(path) -> true | false[, err]   an exclusive non-blocking lock (nixio file:lock("tlock"), which is lockf)
 --                                        on path. true: this process holds it until it exits; the object keeps the
 --                                        open file, because closing or collecting it drops the lock. false alone:
@@ -13,13 +13,15 @@
 --                                        first, because it would keep its own mode; then open(2) with O_CREAT|O_EXCL,
 --                                        which also refuses a symlink, and the mode (nixio.open's third argument,
 --                                        luci-lib-nixio src/file.c nixio_open, src/fs.c nixio__check_mode).
+--   read_strict(path) -> text | nil, err   the whole file; a failed open or read is an error, never "" (nixio's read
+--                                        returns "" at the end, or nil, errno, message: src/file.c nixio_file_read).
 --   sync_dir(path) -> true | false, err   opens the directory read-only (nixio.open(path, "r") is O_RDONLY) and
 --                                        fsyncs it (file:sync()), so a rename in it reaches flash. nixio's sync
 --                                        returns true, or nil, errno, message (luci-lib-nixio src/file.c).
 --   link(src, dst) -> true | false, err, exists   a hard link (nixio.fs.link: true, or nil, errno, message);
 --                                        exists: dst was there (errno 17 EEXIST), and it is left as it was.
 --   mtime(path) -> epoch | nil           the file's modification time (nixio.fs.stat(path, "mtime")).
---   lstat(path) -> {type, uid, modestr...} | nil   the path itself, a symlink not followed (nixio.fs.lstat): type
+--   lstat(path) -> {type, uid, modestr...} | nil, errno   the path itself, a symlink not followed (nixio.fs.lstat): type
 --                                        "dir", "reg", "lnk"..., modestr like "rwx------".
 --   list(dir) -> {name...} | nil, err     the names in a directory, without . and .. (nixio.fs.dir's iterator).
 -- lockf locks are POSIX record locks. They do not see BusyBox flock(1) locks, so probe this lock with another
@@ -99,6 +101,25 @@ function M.new(deps)
     return fill(f, data)
   end
 
+  function obj.read_strict(path)
+    local f, _, msg = nixio.open(path, "r")
+    if not f then
+      return nil, tostring(msg)
+    end
+    local parts = {}
+    while true do
+      local part, _, rmsg = f:read(4096)
+      if type(part) ~= "string" then
+        f:close()
+        return nil, tostring(rmsg)
+      elseif part == "" then
+        f:close()
+        return table.concat(parts)
+      end
+      parts[#parts + 1] = part
+    end
+  end
+
   function obj.sync_dir(path)
     local d, _, msg = nixio.open(path, "r")
     if not d then
@@ -129,8 +150,11 @@ function M.new(deps)
   end
 
   function obj.lstat(path)
-    local okcall, st = pcall(nixio.fs.lstat, path)
-    return (okcall and type(st) == "table") and st or nil
+    local okcall, st, code = pcall(nixio.fs.lstat, path)
+    if okcall and type(st) == "table" then
+      return st
+    end
+    return nil, okcall and code or nil
   end
 
   function obj.list(dir)

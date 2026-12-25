@@ -38,7 +38,8 @@ end
 -- A router with the switcher running on A. o: P.router's options, plus mqtt (option overrides; false: no package),
 -- rc (mosquitto_pub's exit code, or fn(message) -> code), busy (the publisher's lock is held), no_dir, dir (the lstat
 -- of the publisher's directory; default Q.DIR), mqtt_package (its whole UCI package instead of the one section),
--- procs (pid -> command line).
+-- procs (pid -> its command line; false: it runs, but the command line cannot be read), gone (pids that exit between
+-- the listing of /proc and the look at them).
 -- Returns prims, {sent (messages: {topic, payload, retain, qos, login, cmd}), out, err, fs, o}. o may be changed
 -- between passes; o.uci_missing makes the switcher's own package unreadable.
 function Q.router(files, o)
@@ -58,7 +59,17 @@ function Q.router(files, o)
   h.fs = fs
   p.write_private = fs.write_private
   p.lstat = function(path)
-    return path == mqtt.DIR and not o.no_dir and (o.dir or Q.DIR) or nil
+    local pid = path:match("^/proc/(%d+)$")
+    if pid and (o.procs or {})[pid] ~= nil then
+      return { type = "dir", uid = 0, modestr = "r-xr-xr-x" }
+    elseif path == mqtt.DIR and not o.no_dir then
+      return o.dir or Q.DIR
+    end
+    return nil, 2
+  end
+  p.read_strict = function(path)
+    local text = fs.files[path]
+    return text, text == nil and "I/O error" or nil
   end
   p.list = function(dir)
     if dir ~= "/proc" then
@@ -66,7 +77,10 @@ function Q.router(files, o)
     end
     local names = { "self", "uptime" }
     for pid, cmdline in pairs(o.procs or {}) do
-      names[#names + 1], fs.files["/proc/" .. pid .. "/cmdline"] = pid, cmdline
+      names[#names + 1], fs.files["/proc/" .. pid .. "/cmdline"] = pid, cmdline or nil
+    end
+    for _, pid in ipairs(o.gone or {}) do
+      names[#names + 1] = pid
     end
     return names
   end

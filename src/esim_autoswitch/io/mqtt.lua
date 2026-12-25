@@ -1,10 +1,12 @@
 -- Sends one MQTT message with mosquitto_pub (packages mosquitto-client-ssl, mosquitto-client-nossl).
--- M.new({run (exec.run), write_private, lstat, read_file, list (io/nixfile.lua)}) -> {send, sending}
+-- M.new({run (exec.run), write_private, lstat, read_strict, list (io/nixfile.lua)}) -> {send, sending}
 --   send(cfg, topic, payload, {retain, qos}) -> true | false, err. payload nil: an empty message (with retain it
 --     deletes the retained one). cfg: a valid mqtt_config result.
---   sending() -> bool | nil, err   whether a sender of ours still runs, also one whose publisher was stopped: a process
---     with PAYLOAD in its command line (/proc/<pid>/cmdline). send's own shell and `timeout` count, so none is missed
---     between two of them. nil: /proc cannot be read.
+--   sending() -> true[, why] | false | nil, err   whether a sender of ours still runs, also one whose publisher was
+--     stopped: a process with PAYLOAD in its command line (/proc/<pid>/cmdline). send's own shell and `timeout` count,
+--     so none is missed between two of them. true, why: none was found, but a process that still runs did not let its
+--     command line be read. One that exited meanwhile, and an empty command line (a kernel thread, a zombie), is no
+--     sender. nil: /proc cannot be listed.
 -- The login reaches mosquitto_pub only through its options file: $XDG_CONFIG_HOME/mosquitto_pub, one "-option value"
 -- per line, the value being the rest of the line after one space (client_shared.c, 2.0.15; `-o <file>` needs 2.1).
 -- The file is rewritten before every send, and emptied without a username, so an old login never reaches another
@@ -20,6 +22,7 @@ M.DIR = "/tmp/esim_autoswitch_mqtt"
 M.LOGIN = M.DIR .. "/mosquitto_pub"
 M.PAYLOAD = M.DIR .. "/payload"
 M.TIMEOUT_S = 10
+local ENOENT = 2
 
 function M.login_text(cfg)
   if cfg.username == nil then
@@ -88,11 +91,23 @@ function M.new(deps)
     if names == nil then
       return nil, err
     end
+    local unread
     for _, name in ipairs(names) do
-      local cmdline = name:match("^%d+$") and deps.read_file("/proc/" .. name .. "/cmdline")
-      if cmdline and cmdline:find(M.PAYLOAD, 1, true) then
-        return true
+      if name:match("^%d+$") then
+        local dir = "/proc/" .. name
+        local cmdline = deps.read_strict(dir .. "/cmdline")
+        if cmdline == nil then
+          local st, code = deps.lstat(dir)
+          if st or code ~= ENOENT then
+            unread = dir .. "/cmdline"
+          end
+        elseif cmdline:find(M.PAYLOAD, 1, true) then
+          return true
+        end
       end
+    end
+    if unread then
+      return true, "cannot read " .. unread
     end
     return false
   end

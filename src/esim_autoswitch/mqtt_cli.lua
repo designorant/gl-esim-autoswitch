@@ -1,10 +1,13 @@
 -- The CLI's `mqtt` commands. mode(args) -> fn(p) -> exit code | nil for arguments it does not know. p: cli.lua's
--- primitives plus acquire_mqtt_lock() -> true | false[, err], the publisher's own instance lock.
+-- primitives plus acquire_mqtt_lock() -> true | false[, err], the publisher's own instance lock, and write_private and
+-- lstat (io/nixfile.lua).
 --   mqtt            publishes until it is stopped (mqtt_loop.lua).
---   mqtt --print    prints each message as "<topic> <JSON>", masked; sends nothing, writes nothing, takes no lock.
+--   mqtt --print    prints each message as "<topic> <JSON>"; sends nothing, writes nothing, takes no lock.
 --                   Works while `enabled` is 0, to look before turning it on.
 --   mqtt --remove   clears the retained discovery message, so Home Assistant deletes the device, and forgets the
---                   components; the entity keys are kept. Works while `enabled` is 0.
+--                   components; the entity keys are kept. Works while `enabled` is 0. A publisher that was stopped can
+--                   leave a mosquitto_pub behind, and its late message would bring the device back: so this waits
+--                   up to WAIT_S until none is left, and fails when one still is.
 -- Exit codes: 0 done, 1 failed (settings not valid, a send or a write failed), 3 the lock is held elsewhere.
 
 local discovery = require("esim_autoswitch.mqtt_discovery")
@@ -16,6 +19,8 @@ local observe = require("esim_autoswitch.io.observe")
 local util = require("esim_autoswitch.util")
 
 local M = {}
+
+M.WAIT_S = mqtt.TIMEOUT_S + 2 -- a send is killed after TIMEOUT_S
 
 local function warn(p, line)
   p.warn("esim-autoswitchd: mqtt: " .. util.mask(line))
@@ -33,7 +38,7 @@ local function lock(p)
 end
 
 local function memory(p)
-  return mqtt_memory.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename, remove = p.remove,
+  return mqtt_memory.new({ read_file = p.read_file, write_file = p.write_private, rename = p.rename, remove = p.remove,
     sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
 end
 
@@ -80,9 +85,24 @@ local function show(p)
       warn(p, "a message could not be encoded")
       return 1
     end
-    p.print(util.mask(m[1] .. " " .. text))
+    p.print(m[1] .. " " .. text)
   end
   return 0
+end
+
+-- Waits until no sender of ours is left. true | false, err.
+local function settled(p, adapter)
+  for waited = 0, M.WAIT_S do
+    local sending, err = adapter.sending()
+    if sending == nil then
+      return false, "cannot tell whether a message is still being sent: " .. tostring(err)
+    elseif not sending then
+      return true
+    elseif waited < M.WAIT_S then
+      p.sleep(1)
+    end
+  end
+  return false, "an earlier message is still being sent: try again"
 end
 
 local function remove(p)
@@ -94,7 +114,11 @@ local function remove(p)
   if cfg == nil then
     return 1
   end
-  local ok, err = mqtt.new(p).send(cfg, discovery.topic(cfg), nil, { retain = true, qos = 1 })
+  local adapter = mqtt.new(p)
+  local ok, err = settled(p, adapter)
+  if ok then
+    ok, err = adapter.send(cfg, discovery.topic(cfg), nil, { retain = true, qos = 1 })
+  end
   local file = memory(p)
   local remembered = file.load()
   if ok and next(remembered.components) ~= nil then

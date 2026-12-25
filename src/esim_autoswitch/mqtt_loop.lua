@@ -10,6 +10,8 @@
 -- A pass sends the discovery message at start, when it changed, when the broker or topic changed, and every
 -- REPEAT_S; one that fails is due again on the next pass, and the state goes out all the same. With the switcher's
 -- settings unreadable the last discovery stays: no component comes or goes and nothing is written.
+-- A new entity key is on flash before Home Assistant hears of it: when it cannot be saved, that pass sends nothing
+-- and the next one tries again. After a restart an unsaved key could go to another profile, with its history.
 -- Off, or with settings that are not valid, it sends nothing and looks again after interval_s.
 -- What is wrong (trouble) is logged when it starts, when it changes and when it ends, not on every pass.
 -- M.plan(cfg, memory, status, last_switch, version) -> {memory (with the keys it assigned), discovery (nil when the
@@ -78,24 +80,24 @@ function M.new(deps)
       or (now ~= nil and sent.at ~= nil and now - sent.at >= M.REPEAT_S)
   end
 
-  -- Writes the memory file when it differs from what the file holds.
+  -- Writes the memory file when it differs from what the file holds. Whether the file now holds c.memory.keys.
   local function persist(c, troubles)
     if discovery.same(c.memory, c.saved) then
-      return
+      return true
     end
     local ok, err = deps.memory.save(c.memory)
     if ok then
       c.saved = c.memory
-      return
+      return true
     end
     local trouble = "cannot save " .. mqtt_memory.PATH .. ": " .. tostring(err)
     if troubles[#troubles] ~= trouble then -- a pass can try twice
       troubles[#troubles + 1] = trouble
     end
+    return discovery.same(c.memory.keys, c.saved.keys)
   end
 
   local function announce(c, cfg, message, troubles)
-    persist(c, troubles) -- a new key is on flash before Home Assistant hears of it
     local now = deps.uptime()
     if not due(c.sent, cfg, message, now) then
       return
@@ -125,7 +127,12 @@ function M.new(deps)
     local plan = M.plan(cfg, c.memory, status, last_switch, deps.version)
     local troubles = {}
     if plan.discovery then
+      local before = c.memory
       c.memory = plan.memory
+      if not persist(c, troubles) then
+        c.memory = before
+        return table.concat(troubles, "; ") .. "; nothing is sent while a new entity key is not saved"
+      end
       announce(c, cfg, plan.discovery, troubles)
     end
     local ok, err = deps.send(cfg, discovery.state_topic(cfg), encoded(plan.state), { qos = 0 })

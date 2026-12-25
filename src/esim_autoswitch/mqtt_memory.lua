@@ -7,7 +7,8 @@
 -- clean(v) -> memory                pure. A decoded file made safe: odd entries dropped, one ICCID per key.
 -- new({read_file, write_file, rename, remove, sync_dir, json, path}) -> {load, save}
 --   load() -> memory (empty when the file is missing or unreadable). save(memory) -> true | false, err (atomic).
--- The file holds full ICCIDs: it lives in root's own directory (/etc/esim_autoswitch, 0700) and is never sent.
+-- The file holds full ICCIDs and is never sent. write_file must create it unreadable to others (nixfile's
+--   write_private): the directory belongs to the switcher, and its mode is not relied on.
 
 local store = require("esim_autoswitch.io.store")
 local util = require("esim_autoswitch.util")

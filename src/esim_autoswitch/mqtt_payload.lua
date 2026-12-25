@@ -7,7 +7,9 @@
 --   service not running: active eSIM, network, signal, country, roaming, switching, and a profile's state "active"
 --   no saved state: usage and percents
 --   signal older than SIGNAL_TICKS ticks: network, dBm and level; a reading without an RSRP: dBm and level
---   no serving network: roaming
+--   no serving network, or no roaming decision by the switcher yet: roaming
+--   a number out of its range (a damaged state file)
+-- Numbers are rounded and bounded (bounded, gb), so the encoded message never holds 12 digits in a row either.
 -- text(s) -> s safe to send: no control characters, no run of 12 or more digits (util.mask), valid UTF-8 (one bad
 --   byte would make Home Assistant drop the whole message), at most MAX_TEXT bytes, cut between characters.
 
@@ -58,6 +60,16 @@ function M.text(s)
   return table.concat(out)
 end
 
+M.RSRP_MIN, M.RSRP_MAX = -200, 0 -- dBm
+
+-- v rounded to 1/step when it is a number from lo to hi, else nil (NaN too).
+local function bounded(v, lo, hi, step)
+  if type(v) ~= "number" or not (v >= lo and v <= hi) then
+    return nil
+  end
+  return math.floor(v * step + 0.5) / step
+end
+
 local function on_off(v)
   return v and "ON" or "OFF"
 end
@@ -102,15 +114,15 @@ local function live(out, st)
   out.switching = on_off(st.switch ~= nil)
   local country = st.network_country
   out.country = M.text(country and country.name or st.network_mcc)
-  if st.network_mcc ~= nil then
+  if st.network_mcc ~= nil and st.roaming_known then
     out.roaming = on_off(st.roaming)
   end
   for _, row in ipairs(st.profiles) do
     local sig = row.active and row.signal or nil
     if sig and math.abs(st.now - sig.at) <= M.SIGNAL_TICKS * st.tick_s then
       out.network = M.text(sig.rat_label)
-      out.signal = sig.rsrp
-      out.signal_level = sig.rsrp and row.signal_level or nil
+      out.signal = bounded(sig.rsrp, M.RSRP_MIN, M.RSRP_MAX, 1)
+      out.signal_level = out.signal and row.signal_level or nil
     end
   end
 end
@@ -127,10 +139,11 @@ local function profile(out, st, row, key)
   set("roaming_limit", gb(row.roaming_limit_bytes))
   set("next_reset", dates.parse(row.next_reset) and row.next_reset or nil)
   if st.has_state then
-    set("used", gb(row.total_bytes))
-    set("roaming_used", gb(row.roaming_bytes))
-    set("used_percent", row.used_percent)
-    set("roaming_percent", row.roaming_percent)
+    local used, roaming_used = gb(row.total_bytes), gb(row.roaming_bytes)
+    set("used", used)
+    set("roaming_used", roaming_used)
+    set("used_percent", used and bounded(row.used_percent, 0, 100, 10))
+    set("roaming_percent", roaming_used and bounded(row.roaming_percent, 0, 100, 10))
   end
 end
 

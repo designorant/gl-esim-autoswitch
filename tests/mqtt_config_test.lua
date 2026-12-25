@@ -62,6 +62,22 @@ return {
     t.eq(load(function() return nil end), { "cannot read /etc/config/esim_autoswitch_mqtt" })
     t.eq(load(function() error("near s3cret") end), { "cannot read /etc/config/esim_autoswitch_mqtt" })
     t.eq(load(function() return {} end), { "/etc/config/esim_autoswitch_mqtt has no mqtt section" })
-    t.eq(load(function() return { x = { [".type"] = "mqtt", host = "h" } } end), {})
+    t.eq(load(function() return { mqtt = { [".type"] = "mqtt", host = "h" } } end), {})
+  end,
+
+  ["load: any section but the one the init script reads is an error"] = function(t)
+    local function section(kind, index, host)
+      return { [".type"] = kind, [".index"] = index, enabled = "1", host = host }
+    end
+    for name, package in pairs({
+      ["a second mqtt section"] = { x = section("mqtt", 0, "s3cret"), mqtt = section("mqtt", 1, "h") },
+      ["a section of another type"] = { mqtt = section("mqtt", 0, "h"), x = section("other", 1, "s3cret") },
+      ["another name"] = { cfg01s3cret = section("mqtt", 0, "h") },
+      ["another type"] = { mqtt = section("s3cret", 0, "h") },
+    }) do
+      local cfg, errors = config.load(function() return { get_all = function() return package end } end)
+      t.eq({ cfg.host, #errors }, { nil, 1 }, name)
+      t.ok(errors[1]:find("only one section: config mqtt 'mqtt'", 1, true) and not errors[1]:find("s3cret", 1, true), name)
+    end
   end,
 }

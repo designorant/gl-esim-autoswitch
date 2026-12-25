@@ -1,6 +1,8 @@
 -- The MQTT publisher's settings: /etc/config/esim_autoswitch_mqtt, one section `config mqtt 'mqtt'`. A package of its
 -- own, so a mistake in it can never make the switcher's settings unreadable.
--- load(new_cursor) -> cfg, errors      reads the package (uciconf.package) and validates it.
+-- load(new_cursor) -> cfg, errors      reads the package (uciconf.package) and validates it. Any other section, or
+--   this one with another name or type, is an error: the init script reads the section by its name, so both always
+--   mean the same one.
 -- validate(raw) -> cfg, errors         pure. raw: the section's options, strings or missing; "" counts as missing.
 --   cfg = {enabled, host, port, username?, password?, interval_s, discovery_prefix, device_id}. With any error
 --   nothing may be sent; interval_s is always usable, so a running loop knows when to look again.
@@ -81,11 +83,14 @@ function M.load(new_cursor)
   if all == nil then -- the parser's own words are left out: they could quote the file
     return M.validate(nil), { "cannot read " .. M.PATH }
   end
-  local section = uciconf.of_type(all, "mqtt")[1]
-  if section == nil then
+  if next(all) == nil then
     return M.validate(nil), { M.PATH .. " has no mqtt section" }
   end
-  return M.validate(uciconf.options(section.section))
+  local section = all.mqtt
+  if type(section) ~= "table" or section[".type"] ~= "mqtt" or next(all, next(all)) ~= nil then
+    return M.validate(nil), { M.PATH .. " may hold only one section: config mqtt 'mqtt'" }
+  end
+  return M.validate(uciconf.options(section))
 end
 
 return M

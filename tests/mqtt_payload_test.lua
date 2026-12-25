@@ -70,6 +70,24 @@ return {
     t.eq(build({ roaming = true }).roaming, "ON")
   end,
 
+  ["roaming is unknown until the switcher has decided, also with a serving network"] = function(t)
+    t.eq(build({ roaming = F.NULL }).roaming, nil)
+    t.eq(build({ roaming = false }).roaming, "OFF")
+  end,
+
+  ["an RSRP outside -200 to 0 dBm is unknown, and so is the level; one inside is a whole number"] = function(t)
+    local function at(rsrp)
+      local st = panel.get_status((Q.router({ [C.LIVE] = Q.live(signal({ rat = "LTE", rsrp = -101, at = C.T0 })) })))
+      st.profiles[1].signal.rsrp = rsrp
+      local out = payload.build(st, KEYS)
+      return { out.network, out.signal, out.signal_level }
+    end
+    for _, bad in ipairs({ -123456789012, -201, 1, 1e300, math.huge, -math.huge, 0 / 0 }) do
+      t.eq(at(bad), { "LTE" }, tostring(bad))
+    end
+    t.eq({ at(-200)[2], at(0)[2], at(-0.12345678901234)[2], at(-100.6)[2] }, { -200, 0, 0, -101 })
+  end,
+
   ["problem: an alert in words, else the settings' errors"] = function(t)
     local out = build({ alerts = { fuse = true } })
     t.eq({ out.problem, out.problem_text }, { "ON", "Too many switches in the last hour: switching waits." })
@@ -96,7 +114,13 @@ return {
   end,
 
   ["an absurd counter from a damaged state file is unknown, not a long number"] = function(t)
-    t.eq(build({ profiles = { [F.A] = { total = 9e20, roaming = 0 } } }).p_0011_used, nil)
+    local out = build({ profiles = { [F.A] = { total = 9e20, roaming = 0 } } })
+    t.eq({ out.p_0011_used, out.p_0011_used_percent }, {})
+    t.eq({ out.p_0011_roaming_used, out.p_0011_roaming_percent }, { 0, 0 })
+    local st = panel.get_status((Q.router()))
+    st.profiles[1].used_percent, st.profiles[1].roaming_percent = 0 / 0, 123456789012
+    out = payload.build(st, KEYS)
+    t.eq({ out.p_0011_used_percent, out.p_0011_roaming_percent }, {}, "percents")
   end,
 
   ["nothing of the status passes through unnamed"] = function(t)

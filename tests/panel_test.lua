@@ -66,6 +66,14 @@ return {
     t.eq(st.events[1].kind, "switch_done")
   end,
 
+  ["get_status: roaming_known tells a decision that the profile does not roam from none at all"] = function(t)
+    for _, c in ipairs({ { true, true, true }, { false, false, true }, { F.NULL, false, false },
+      { nil, false, false } }) do
+      local st = panel.get_status((P.router({ [C.LIVE] = C.state({ roaming = c[1] }) })))
+      t.eq({ st.roaming, st.roaming_known }, { c[2], c[3] })
+    end
+  end,
+
   ["get_status: the card's current name wins over the config name; the config name is the fallback"] = function(t)
     local list = { { iccid = F.A, class = 2, name = "Renamed", active = true }, { iccid = F.B, class = 2, name = "" } }
     local st = panel.get_status(P.router({ [C.LIVE] = C.state({ card = list, card_at = C.T0 }) }))

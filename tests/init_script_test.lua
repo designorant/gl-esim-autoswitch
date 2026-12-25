@@ -32,6 +32,7 @@ STATE_DIR=$root/state
 RUN_DIR=$root/run
 uci() { [ "$*" = "-q get esim_autoswitch_mqtt.mqtt.enabled" ] && echo "]] .. enabled .. [["; }
 chown() { [ "$*" = "root $RUN_DIR" ] && echo chown; }
+logger() { echo "logger $1 $2 ${3%% of *}"; }
 procd_open_instance() { echo open; }
 procd_set_param() { echo "$*"; }
 procd_close_instance() { echo close; }
@@ -79,6 +80,15 @@ return {
   ["publisher: a symlink in the run dir's place is removed and its target left alone"] = function(t)
     t.eq(start_publisher("0", 'mkdir -m 755 "$root/target"; ln -s "$root/target" "$RUN_DIR"',
       'ls -ld "$root/target" | cut -c1-10'), "chown\n" .. PRIVATE .. "drwxr-xr-x\n")
+  end,
+
+  ["publisher: a run dir that cannot be made private is logged and opens no instance"] = function(t)
+    for step, fail in pairs({ mkdir = 'mkdir() { [ "$1" != "$RUN_DIR" ] && command mkdir "$@"; }',
+      chown = "chown() { return 1; }", chmod = 'chmod() { [ "$2" != "$RUN_DIR" ] && command chmod "$@"; }' }) do
+      local out = start_publisher("1", fail)
+      t.ok(out:find("logger -t esim_autoswitch_mqtt " .. step .. "\n", 1, true), step .. ": " .. out)
+      t.ok(not out:find("open\n", 1, true), step .. ": " .. out)
+    end
   end,
 
   ["publisher: only its own package reloads it"] = function(t)

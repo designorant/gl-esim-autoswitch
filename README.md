@@ -352,7 +352,8 @@ the same LAN or reach it through a VPN. Never send this over the open internet.
 | `discovery_prefix` | `homeassistant` | Home Assistant's MQTT discovery prefix. |
 | `device_id` | `esim_autoswitch` | This router's name in the topics and entity ids: letters, digits, `_` and `-`, at most 64. |
 
-With any invalid option the publisher sends nothing and logs which option is wrong, never its value.
+With any invalid option the publisher sends nothing and logs which option is wrong, never its value. The file holds
+one section, `config mqtt 'mqtt'`. With a second section, or another name or type, nothing is sent either.
 
 ### What appears
 
@@ -383,21 +384,23 @@ The publisher leaves out a value it does not know. It never sends 0 in its place
   profile last in use are unknown. Usage stays.
 - **Nothing is counted yet**: usage and percentages are unknown.
 - **The last signal reading is too old** (13 ticks, 6.5 minutes by default): network and signal are unknown.
-- **The serving network is not known**: roaming is unknown.
+- **The serving network is not known, or the service cannot tell yet whether the profile roams**: roaming is unknown.
+- **A saved number makes no sense**, such as a signal outside -200 to 0 dBm: that value is unknown.
 
 When messages stop, every entity becomes unavailable after 3 minutes, or after three intervals if that is longer.
 
 ### Change the broker or remove the device
 
-Before you change `host`, `discovery_prefix` or `device_id`, and before you turn this off for good, remove the
-device. The broker keeps its description otherwise, and the old device stays in Home Assistant.
+Before you change `host`, `port`, `discovery_prefix` or `device_id`, and before you turn this off for good, remove
+the device. The broker keeps its description otherwise, and the old device stays in Home Assistant.
 
 ```sh
 /etc/init.d/esim_autoswitch_mqtt stop
 esim-autoswitchd mqtt --remove
 ```
 
-Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
+`--remove` first waits up to 12 seconds for a message that is still being sent. If it tells you to try again, run it
+again. Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
 
 ## Accuracy and limits
 

@@ -10,7 +10,7 @@ local F, C = Q.F, Q.C
 local function harness(o, files)
   local p, h = Q.router(files, o)
   h.up, h.saves, h.sleeps = 1000, 0, {}
-  local file = mqtt_memory.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename,
+  local file = mqtt_memory.new({ read_file = p.read_file, write_file = p.write_private, rename = p.rename,
     remove = p.remove, sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
   local deps = {
     load_config = function() return mqtt_config.load(p.new_cursor) end,
@@ -149,10 +149,39 @@ return {
     t.eq(h.saves, 2)
   end,
 
-  ["a memory file that cannot be written is logged once and does not stop the messages"] = function(t)
+  ["a new key that cannot be saved holds the pass back, is logged once and is tried again"] = function(t)
     local h = harness({ fail = { rename = true } })
+    t.eq({ h.passes(3) }, { 0, 0 })
+    t.eq({ #h.err, h.saves }, { 1, 3 }, table.concat(h.err, "\n"))
+    t.ok(h.err[1]:find("cannot save " .. Q.MEMORY, 1, true), h.err[1])
+    h.o.fail.rename = nil
+    t.eq({ h.passes(1) }, { 1, 1 })
+    t.eq(memory_of(h).keys[F.A], "p_0011")
+  end,
+
+  ["an unsaved key never passes to another profile with its history"] = function(t)
+    local x, y = "89000000000000010011", "89000000000000020011"
+    local h = harness({ fail = { rename = true }, sections = { main = { [".type"] = "main", [".index"] = 0 },
+      x = { [".type"] = "profile", [".index"] = 1, iccid = x },
+      y = { [".type"] = "profile", [".index"] = 2, iccid = y } } })
+    h.passes(2)
+    for _, m in ipairs(h.sent) do
+      t.ok(not m.payload:find("p_0011", 1, true), "sent: " .. m.payload)
+    end
+  end,
+
+  ["saved keys work on with a file that cannot be written; only a new profile holds the messages back"] = function(t)
+    local h = harness({ fail = {} })
+    h.passes(1)
+    h.o.fail.rename = true
+    h.cursor.work.b.total_gb = "5" -- a new component, no new key
     t.eq({ h.passes(3) }, { 1, 3 })
     t.eq(#h.err, 1, table.concat(h.err, "\n"))
+    h.cursor.work.c = { [".type"] = "profile", [".index"] = 3, iccid = F.C }
+    t.eq({ h.passes(2) }, { 0, 0 })
+    h.cursor.work.c, h.cursor.work.b = nil, nil
+    t.eq({ h.passes(1) }, { 1, 1 })
+    t.eq(cmps(h.sent[1]).p_0022_limit, { p = "sensor" }, "the unsaved component is still known")
   end,
 
   ["profiles whose last 4 digits collide keep their entities: reorder, removal, restart"] = function(t)

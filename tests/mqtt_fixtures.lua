@@ -10,6 +10,9 @@ Q.MEMORY = "/etc/esim_autoswitch/mqtt.json"
 Q.CONFIG_TOPIC = "homeassistant/device/esim_autoswitch/config"
 Q.STATE_TOPIC = "esim_autoswitch/esim_autoswitch/state"
 
+-- The publisher's directory as the init script leaves it.
+Q.DIR = { type = "dir", uid = 0, modestr = "rwx------" }
+
 -- The section's options, with over's on top ("" clears one).
 function Q.options(over)
   local o = { enabled = "1", host = "broker.lan" }
@@ -33,7 +36,9 @@ function Q.parse_login(text)
 end
 
 -- A router with the switcher running on A. o: P.router's options, plus mqtt (option overrides; false: no package),
--- rc (mosquitto_pub's exit code, or fn(message) -> code), busy (the publisher's lock is held), no_dir.
+-- rc (mosquitto_pub's exit code, or fn(message) -> code), busy (the publisher's lock is held), no_dir, dir (the lstat
+-- of the publisher's directory; default Q.DIR), mqtt_package (its whole UCI package instead of the one section),
+-- procs (pid -> command line).
 -- Returns prims, {sent (messages: {topic, payload, retain, qos, login, cmd}), out, err, fs, o}. o may be changed
 -- between passes; o.uci_missing makes the switcher's own package unreadable.
 function Q.router(files, o)
@@ -51,8 +56,19 @@ function Q.router(files, o)
   local p, cur
   p, cur, fs = P.router(files or { [C.LIVE] = Q.live() }, { { "mosquitto_pub", publish } }, o)
   h.fs = fs
-  if not o.no_dir then
-    fs.mtimes[mqtt.DIR] = 1
+  p.write_private = fs.write_private
+  p.lstat = function(path)
+    return path == mqtt.DIR and not o.no_dir and (o.dir or Q.DIR) or nil
+  end
+  p.list = function(dir)
+    if dir ~= "/proc" then
+      return fs.list(dir)
+    end
+    local names = { "self", "uptime" }
+    for pid, cmdline in pairs(o.procs or {}) do
+      names[#names + 1], fs.files["/proc/" .. pid .. "/cmdline"] = pid, cmdline
+    end
+    return names
   end
   p.new_cursor = function()
     return { get = function() end, get_all = function(_, name)
@@ -60,6 +76,9 @@ function Q.router(files, o)
         return not o.uci_missing and cur:get_all(name) or nil
       elseif o.mqtt == false then
         return nil
+      end
+      if o.mqtt_package then
+        return o.mqtt_package
       end
       local s = Q.options(o.mqtt)
       s[".type"], s[".index"] = "mqtt", 0

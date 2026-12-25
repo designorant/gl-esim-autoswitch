@@ -15,17 +15,19 @@ end
 local function adapter(o)
   o = o or {}
   local fs = F.fs({}, {})
-  if not o.no_dir then
-    fs.mtimes[mqtt.DIR] = 1
-  end
   local run, calls = F.runner({ { "mosquitto_pub", { rc = o.rc or 0, out = "" } } })
   local function write(path, data)
     if o.fail == path then
       return false, "No space left on device"
     end
-    return fs.write_file(path, data)
+    return fs.write_private(path, data)
   end
-  return mqtt.new({ run = run, write_file = write, mtime = fs.mtime }), fs, calls
+  local function lstat(path)
+    return path == mqtt.DIR and not o.no_dir and (o.dir or Q.DIR) or nil
+  end
+  return mqtt.new({ run = run, write_private = write, lstat = lstat, read_file = fs.read_file, list = function()
+    return o.pids, "cannot list /proc"
+  end }), fs, calls
 end
 
 return {
@@ -68,6 +70,30 @@ return {
         t.eq(fs.log, {}, "nothing written outside the directory")
       end
     end
+  end,
+
+  ["a directory that is not root's own and private gets no file and no message"] = function(t)
+    for fault, over in pairs({ ["is a symlink"] = { type = "lnk" }, ["is not a directory"] = { type = "reg" },
+      ["is not owned by root"] = { uid = 1000 }, ["is open to group or others"] = { modestr = "rwx--x---" } }) do
+      local dir = { type = over.type or "dir", uid = over.uid or 0, modestr = over.modestr or "rwx------" }
+      local a, fs, calls = adapter({ dir = dir })
+      local ok, err = a.send(cfg({ username = "u", password = "s3cret" }), "x/state", "{}", {})
+      t.eq({ ok, #calls, fs.log }, { false, 0, {} }, fault)
+      t.ok(err:find(fault, 1, true) and err:find("/etc/init.d/esim_autoswitch_mqtt", 1, true), err)
+    end
+    for _, modestr in ipairs({ "rwxr-xr-x", "rwx-----x", "rwx-----T" }) do
+      t.eq(adapter({ dir = { type = "dir", uid = 0, modestr = modestr } }).send(cfg(), "x", "{}", {}), false, modestr)
+    end
+  end,
+
+  ["sending: only a process with our payload path in its command line; nil when /proc cannot be read"] = function(t)
+    local a, fs = adapter({ pids = { "1", "20", "300", "uptime" } })
+    fs.files["/proc/1/cmdline"], fs.files["/proc/20/cmdline"] = "/sbin/procd\0", ""
+    fs.files["/proc/300/cmdline"] = "mosquitto_pub\0-f\0/tmp/other/payload\0"
+    t.eq(a.sending(), false)
+    fs.files["/proc/300/cmdline"] = "mosquitto_pub\0-f\0" .. mqtt.PAYLOAD .. "\0"
+    t.eq(a.sending(), true)
+    t.eq({ adapter().sending() }, { nil, "cannot list /proc" })
   end,
 
   ["a missing mosquitto_pub names the package; a timeout says so"] = function(t)

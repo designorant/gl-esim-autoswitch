@@ -3,13 +3,13 @@ local shell = require("shell_fixtures")
 
 local FILES = "etc/config/esim_autoswitch etc/config/esim_autoswitch_mqtt etc/esim_autoswitch/state.json"
 
--- opts: args (uninstall.sh's options), host (the broker in the config), sending (how many checks still find a
--- mosquitto_pub), remove_rc (the exit code of `mqtt --remove`).
+-- opts: args (uninstall.sh's options), host (the broker in the config), stopping (how many checks still find the
+-- publisher running after its stop), remove_rc (the exit code of `mqtt --remove`).
 -- Returns rc, the script's output, the calls in order, and every file left on the router.
 local function uninstall(opts)
-  local raw, rc = shell.sh(shell.ROUTER .. "SENDING=" .. opts.sending .. " REMOVE_RC=" .. (opts.remove_rc or 0) .. [[
+  local raw, rc = shell.sh(shell.ROUTER .. "STOPPING=" .. opts.stopping .. " REMOVE_RC=" .. (opts.remove_rc or 0) .. [[
 
-export SENDING REMOVE_RC
+export STOPPING REMOVE_RC T
 mkdir -p "$R/usr/lib/lua/esim_autoswitch" "$R/etc/esim_autoswitch" "$R/tmp/esim_autoswitch_mqtt" "$R/var/lock"
 for n in esim_autoswitch esim_autoswitch_mqtt; do
   service old $n "$R/etc/init.d/$n"
@@ -25,14 +25,16 @@ stub "$T/bin/ssh" <<'EOF'
 #!/bin/sh
 sed -E "s#(^|[^[:alnum:]_.-])/(etc|usr|lib|var|tmp|www)/#\1$R/\2/#g" | sh -s
 EOF
-stub "$T/bin/pgrep" <<'EOF'
+mv "$R/etc/init.d/esim_autoswitch_mqtt" "$T/service"
+stub "$R/etc/init.d/esim_autoswitch_mqtt" <<'EOF'
 #!/bin/sh
-[ "$*" = "-f $R/tmp/esim_autoswitch_mqtt" ] || exit 1
+[ "$1" = running ] || exec sh "$T/service" "$@"
 echo check >>"$S/log"
-[ "$(grep -c check "$S/log")" -le "$SENDING" ]
+[ "$(grep -c check "$S/log")" -le "$STOPPING" ]
 EOF
 stub "$T/bin/timeout" <<'EOF'
 #!/bin/sh
+[ "$1 $2" = "-s KILL" ] && [ "$3" -gt 22 ] || exit 1 # its wait and its send take up to 22 s
 shift 3
 exec "$@"
 EOF
@@ -58,8 +60,8 @@ local function calls(checks, remove)
 end
 
 return {
-  ["waits for a message being sent, removes the device, then deletes; the configs and the state stay"] = function(t)
-    local rc, out, log, files = uninstall({ host = "broker", sending = 2 })
+  ["waits until the publisher is gone, removes the device, then deletes; the configs and the state stay"] = function(t)
+    local rc, out, log, files = uninstall({ host = "broker", stopping = 2 })
     t.eq(rc, 0, out)
     t.eq(log, calls(3, true))
     t.eq(files, FILES)
@@ -68,14 +70,14 @@ return {
   end,
 
   ["no broker in the config: nothing to remove; --purge deletes the configs and the state too"] = function(t)
-    local rc, out, log, files = uninstall({ host = "", sending = 0, args = "--purge" })
+    local rc, out, log, files = uninstall({ host = "", stopping = 0, args = "--purge" })
     t.eq(rc, 0, out)
     t.eq(log, calls(1, false))
     t.eq(files, "")
   end,
 
-  ["a sender that never ends and a failed removal are reported and do not stop the uninstall"] = function(t)
-    local rc, out, log, files = uninstall({ host = "broker", sending = 99, remove_rc = 1 })
+  ["a publisher that never ends and a failed removal are reported and do not stop the uninstall"] = function(t)
+    local rc, out, log, files = uninstall({ host = "broker", stopping = 99, remove_rc = 1 })
     t.eq(rc, 0, out)
     t.eq(log, calls(10, true))
     t.ok(out:find("Could not remove the device", 1, true), out)

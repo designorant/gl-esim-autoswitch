@@ -2,6 +2,30 @@
 local nixfile = require("esim_autoswitch.io.nixfile")
 local unpack = unpack or table.unpack
 
+-- A fake nixio on real files, for the modes: open and open_flags as luci-lib-nixio's file.c, here through sh, where
+-- `set -C` is O_EXCL and the umask gives the mode.
+local function on_disk()
+  local function quiet(cmd)
+    local rc = os.execute(cmd .. " 2>/dev/null")
+    return rc == 0 or rc == true
+  end
+  return {
+    fs = { unlink = os.remove },
+    open_flags = function(...) return table.concat({ ... }, " ") end,
+    open = function(path, flags, mode)
+      if flags ~= "w" and (flags ~= "wronly creat excl" or mode ~= "rw-------") then
+        error("unexpected open: " .. tostring(flags) .. " " .. tostring(mode))
+      end
+      if not quiet(flags == "w" and "umask 022; : >'" .. path .. "'" or "umask 077; set -C; : >'" .. path .. "'") then
+        return nil, 17, "File exists"
+      end
+      local f = io.open(path, "wb")
+      return { write = function(_, s) f:write(s) return #s end, sync = function() return true end,
+        close = function() return f:close() end }
+    end,
+  }
+end
+
 -- A fake nixio. o: {open_fail, lock (results of f:lock), writes (byte counts returned per write; default all),
 -- no_sync, sync_fail}. n.log lists the calls; n.files[path] holds what was written.
 local function fake(o)
@@ -82,6 +106,40 @@ return {
     t.eq({ ok, err }, { true, nil })
     t.eq(n.files["/etc/x.tmp"], "0123456789")
     t.eq(n.log, { "open:/etc/x.tmp:w", "write:3", "write:2", "write:5", "sync", "close" })
+  end,
+
+  ["write_private: the file is 0600 in an open directory, also over an old open file and a symlink"] = function(t)
+    local shell = require("shell_fixtures")
+    local dir = shell.sh("mktemp -d"):match("%S+")
+    shell.sh("chmod 755 " .. dir .. "; echo old >" .. dir .. "/a; chmod 644 " .. dir .. "/a; echo other >" .. dir
+      .. "/target; chmod 644 " .. dir .. "/target; ln -s " .. dir .. "/target " .. dir .. "/b")
+    local x = nixfile.new({ nixio = on_disk() })
+    for _, name in ipairs({ "a", "b", "c" }) do
+      t.eq({ x.write_private(dir .. "/" .. name, "secret") }, { true }, name)
+    end
+    local out = shell.sh("cd " .. dir .. "; ls -l a b c target | cut -c1-10; cat a b c target; rm -rf " .. dir)
+    t.eq(out, ("-rw-------\n"):rep(3) .. "-rw-r--r--\nsecretsecretsecretother\n")
+  end,
+
+  ["write_private: created exclusively as 0600 from the open on; what is in the way is an error"] = function(t)
+    local log = {}
+    local n = { fs = { unlink = function(path) log[#log + 1] = "unlink:" .. path end },
+      open_flags = function(...) return table.concat({ ... }, "|") end,
+      open = function(...)
+        log[#log + 1] = "open:" .. table.concat({ ... }, ":")
+        return nil, 17, "File exists"
+      end }
+    t.eq({ nixfile.new({ nixio = n }).write_private("/x/a", "s") }, { false, "File exists" })
+    t.eq(log, { "unlink:/x/a", "open:/x/a:wronly|creat|excl:rw-------" })
+  end,
+
+  ["lstat: the path's own type, owner and mode, nil on an error"] = function(t)
+    local st = { type = "lnk", uid = 0, modestr = "rwxrwxrwx" }
+    t.eq(nixfile.new({ nixio = { fs = { lstat = function(path) return path == "/s/a" and st or nil end } } })
+      .lstat("/s/a"), st)
+    for _, f in ipairs({ function() return nil, 2, "No such file or directory" end, function() error("boom") end }) do
+      t.eq(nixfile.new({ nixio = { fs = { lstat = f } } }).lstat("/s/a"), nil)
+    end
   end,
 
   ["write_file: empty data makes an empty file"] = function(t)

@@ -100,18 +100,56 @@ return {
     local before = h.fs.files[Q.MEMORY]
     h.o.rc = 5
     t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
-    h.o.rc, h.fs.mtimes[mqtt.DIR], h.sent = 0, nil, {}
+    h.o.rc, h.o.no_dir, h.sent = 0, true, {}
     t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
     t.eq({ #h.sent, h.fs.files[Q.MEMORY] }, { 0, before })
   end,
 
-  ["the publisher writes its own files only"] = function(t)
+  ["--remove waits until an earlier message is sent, then removes the device"] = function(t)
+    local p, h = Q.router(nil, { procs = { ["77"] = "mosquitto_pub\0-f\0" .. mqtt.PAYLOAD .. "\0" } })
+    local waited = 0
+    p.sleep = function(s)
+      t.eq(#h.sent, 0, "nothing is sent while it waits")
+      waited = waited + s
+      if waited == 3 then
+        h.fs.files["/proc/77/cmdline"], h.o.procs = nil, nil
+      end
+    end
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 0)
+    t.eq({ waited, #h.sent }, { 3, 1 })
+  end,
+
+  ["--remove gives up after 12 s, exits 1, sends nothing and says to try again"] = function(t)
+    local p, h = Q.router(nil, { procs = { ["77"] = "mosquitto_pub\0-f\0" .. mqtt.PAYLOAD .. "\0" } })
+    local waited = 0
+    p.sleep = function(s) waited = waited + s end
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
+    t.eq({ waited, #h.sent }, { 12, 0 })
+    t.ok(h.err[1]:find("try again", 1, true), h.err[1])
+    p.list = function() return nil, "cannot list /proc" end
+    t.eq({ cli.main({ "mqtt", "--remove" }, p), #h.sent }, { 1, 0 })
+  end,
+
+  ["--print prints valid JSON whatever number a damaged state file holds"] = function(t)
+    for _, rsrp in ipairs({ -123456789012, -0.12345678901234, 1e300 }) do
+      local p, h = Q.router({ [C.LIVE] = Q.live({ profiles = { [F.A] = { total = 123456789012345678, roaming = 1e300,
+        signal = { rat = "LTE", rsrp = rsrp, at = C.T0 } } } }) })
+      t.eq(cli.main({ "mqtt", "--print" }, p), 0)
+      for _, line in ipairs(h.out) do
+        t.ok(F.json.decode(line:match("^%S+ (.*)$")), line)
+      end
+      C.no_long_digits(t, h.out)
+    end
+  end,
+
+  ["the publisher writes its own files only, each unreadable to others"] = function(t)
     local p, h = Q.router(nil, { mqtt = LOGIN })
     publish(p, 2)
     for _, line in ipairs(h.fs.log) do
       local path = line:match("^write:(.*)$")
       t.ok(not path or path == Q.MEMORY .. ".tmp" or path == mqtt.LOGIN or path == mqtt.PAYLOAD, line)
     end
+    t.eq({ h.fs.private[Q.MEMORY], h.fs.private[mqtt.LOGIN], h.fs.private[mqtt.PAYLOAD] }, { true, true, true })
     t.eq(F.json.decode(h.fs.files[C.LIVE]).active_iccid, F.A)
   end,
 

@@ -24,6 +24,7 @@ return {
       default_entity_id = "sensor.van_p_0011_used", name = "Alpha used", device_class = "data_size",
       unit_of_measurement = "GB", state_class = "measurement", expire_after = 180,
       value_template = "{{ value_json.p_0011_used | default(none) }}" })
+    t.eq(m.cmps.signal.state_class, "measurement", "Home Assistant keeps the signal's long-term history")
     t.eq(m.cmps.roaming.default_entity_id, "binary_sensor.van_roaming")
     t.eq(m.cmps.p_0011_state.json_attributes_topic, m.state_topic)
     t.ok(m.cmps.p_0011_state.json_attributes_template:find("'profile': value_json.p_0011_profile", 1, true))

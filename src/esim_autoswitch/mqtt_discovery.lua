@@ -20,7 +20,8 @@ M.MIN_EXPIRE_S = 180
 local DEVICE = {
   { "active_esim", "Active eSIM", "mdi:sim" },
   { "network", "Network", "mdi:signal-cellular-outline" },
-  { "signal", "Signal", nil, { device_class = "signal_strength", unit_of_measurement = "dBm" } },
+  { "signal", "Signal", nil,
+    { device_class = "signal_strength", unit_of_measurement = "dBm", state_class = "measurement" } },
   { "signal_level", "Signal level", "mdi:signal" },
   { "country", "Country", "mdi:earth" },
   { "roaming", "Roaming", "mdi:airplane", { p = "binary_sensor" } },

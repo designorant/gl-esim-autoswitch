@@ -1,0 +1,126 @@
+-- cli: `mqtt`, `mqtt --print` and `mqtt --remove`, from the real status to the bytes mosquitto_pub is given.
+local cli = require("esim_autoswitch.cli")
+local mqtt = require("esim_autoswitch.io.mqtt")
+local Q = require("mqtt_fixtures")
+local F, C = Q.F, Q.C
+
+local LOGIN = { username = "ha", password = " s3cret '#$" }
+
+local function copy(files)
+  local out = {}
+  for k, v in pairs(files) do
+    out[k] = v
+  end
+  return out
+end
+
+-- Runs `mqtt` for n passes: the fake sleep ends the process.
+local function publish(p, n)
+  p.sleep = function()
+    n = n - 1
+    if n == 0 then
+      error("stopped", 0)
+    end
+  end
+  local ok, err = pcall(cli.main, { "mqtt" }, p)
+  assert(not ok and err == "stopped", tostring(err))
+end
+
+return {
+  ["end to end: no identifier and no password leaves, whatever the names and events hold"] = function(t)
+    local list = { { iccid = F.A, class = 2, name = F.A, active = true },
+      { iccid = F.B, class = 2, name = "Travel " .. F.B, active = false } }
+    local events = F.json.encode({ at = C.T0 - 60, kind = "switch_done", from = F.B, to = F.A, seconds = 4 }) .. "\n"
+      .. F.json.encode({ at = C.T0 - 30, kind = "error", what = "action", message = "no profile " .. F.D }) .. "\n"
+    local p, h = Q.router({ [C.LIVE] = Q.live({ card = list, alerts = { unmanaged = true },
+      switch = { from = F.A, to = F.B, started_at = C.T0 - 5 } }), [C.EVENTS] = events }, { mqtt = LOGIN })
+    h.cursor.work.a.name, h.cursor.work.a.home_mcc = F.A, F.C -- the second is a settings error that quotes its value
+    publish(p, 2)
+    t.eq(#h.sent, 3, "discovery, state, state")
+    local texts = { table.concat(h.err, "\n") }
+    for _, m in ipairs(h.sent) do
+      texts[#texts + 1], texts[#texts + 2] = m.payload, m.cmd
+      t.eq(Q.parse_login(m.login), { ["-u"] = "ha", ["-P"] = LOGIN.password })
+    end
+    t.eq(cli.main({ "mqtt", "--print" }, p), 0)
+    for _, line in ipairs(h.out) do
+      texts[#texts + 1] = line
+    end
+    C.no_long_digits(t, texts)
+    t.ok(not table.concat(texts):find("s3cret", 1, true), "the password")
+    local state = F.json.decode(h.sent[2].payload)
+    t.eq({ state.p_0011_used, state.active_esim, state.switching }, { 1.235, "\226\128\1660011", "ON" })
+    t.ok(state.last_event:find("...0044", 1, true), state.last_event)
+    t.ok(state.last_switch:find("^Switched from"), state.last_switch)
+  end,
+
+  ["mqtt takes its own lock, never the daemon's; held elsewhere it exits 3 and says what to do"] = function(t)
+    local p, h = Q.router(nil, { busy = true })
+    for _, argv in ipairs({ { "mqtt" }, { "mqtt", "--remove" } }) do
+      h.err = {}
+      t.eq(cli.main(argv, p), 3)
+      t.ok(h.err[1]:find("/etc/init.d/esim_autoswitch_mqtt stop", 1, true), h.err[1])
+    end
+    t.eq({ #h.sent, p.locks }, { 0, 0 })
+    p.acquire_mqtt_lock = function() return false, "nixio is required" end
+    t.eq(cli.main({ "mqtt" }, p), 1)
+  end,
+
+  ["--print: both messages, nothing sent, nothing written, no lock, also while it is off"] = function(t)
+    local p, h = Q.router(nil, { busy = true, no_dir = true, mqtt = { enabled = "0" } })
+    local before = copy(h.fs.files)
+    t.eq(cli.main({ "mqtt", "--print" }, p), 0)
+    t.eq({ #h.out, #h.sent, h.fs.files }, { 2, 0, before })
+    t.eq(F.json.decode(h.out[1]:match("^" .. Q.CONFIG_TOPIC .. " (.*)$")).cmps.p_0011_used.p, "sensor")
+    t.eq(F.json.decode(h.out[2]:match("^" .. Q.STATE_TOPIC .. " (.*)$")).p_0011_used, 1.235)
+  end,
+
+  ["--print and --remove with settings that are not valid exit 1 and send nothing"] = function(t)
+    for _, bad in ipairs({ { host = "" }, { password = "s3cret" } }) do
+      local p, h = Q.router(nil, { mqtt = bad })
+      t.eq({ cli.main({ "mqtt", "--print" }, p), cli.main({ "mqtt", "--remove" }, p) }, { 1, 1 })
+      t.eq({ #h.sent, #h.out, #h.err }, { 0, 0, 2 })
+      t.ok(not table.concat(h.err):find("s3cret", 1, true))
+    end
+  end,
+
+  ["--remove clears the retained message and the components, and keeps the keys"] = function(t)
+    local p, h = Q.router(nil, { mqtt = LOGIN })
+    publish(p, 1)
+    h.sent = {}
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 0)
+    t.eq({ #h.sent, h.sent[1].topic, h.sent[1].payload, h.sent[1].retain }, { 1, Q.CONFIG_TOPIC, "", true })
+    local saved = F.json.decode(h.fs.files[Q.MEMORY])
+    t.eq({ saved.keys[F.A], next(saved.components) }, { "p_0011" })
+  end,
+
+  ["--remove that fails keeps what it remembers and exits 1; so does a missing directory"] = function(t)
+    local p, h = Q.router()
+    publish(p, 1)
+    local before = h.fs.files[Q.MEMORY]
+    h.o.rc = 5
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
+    h.o.rc, h.fs.mtimes[mqtt.DIR], h.sent = 0, nil, {}
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 1)
+    t.eq({ #h.sent, h.fs.files[Q.MEMORY] }, { 0, before })
+  end,
+
+  ["the publisher writes its own files only"] = function(t)
+    local p, h = Q.router(nil, { mqtt = LOGIN })
+    publish(p, 2)
+    for _, line in ipairs(h.fs.log) do
+      local path = line:match("^write:(.*)$")
+      t.ok(not path or path == Q.MEMORY .. ".tmp" or path == mqtt.LOGIN or path == mqtt.PAYLOAD, line)
+    end
+    t.eq(F.json.decode(h.fs.files[C.LIVE]).active_iccid, F.A)
+  end,
+
+  ["unknown arguments print the usage and exit 2"] = function(t)
+    local p, h = Q.router()
+    for _, argv in ipairs({ { "mqtt", "--now" }, { "mqtt", "--print", "x" }, { "mqtt", "" } }) do
+      t.eq(cli.main(argv, p), 2)
+    end
+    t.ok(h.out[1]:find("^Usage"))
+    t.eq(#h.sent, 0)
+  end,
+}

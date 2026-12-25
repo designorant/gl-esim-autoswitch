@@ -16,6 +16,7 @@ local plainfile = require("esim_autoswitch.io.plainfile")
 local cli = require("esim_autoswitch.cli")
 
 local LOCK = "/var/lock/esim_autoswitch.lock"
+local MQTT_LOCK = "/var/lock/esim_autoswitch_mqtt.lock"
 
 local function read_file(path)
   local f = io.open(path, "rb")
@@ -45,13 +46,16 @@ local has_nixio, nixio = pcall(require, "nixio")
 -- Kept for the life of the process: it holds the open lock file.
 local nix = has_nixio and nixfile.new({ nixio = nixio }) or nil
 
--- The single-instance lock. Without nixio there is none, so the locking commands (run, once, flush) refuse to
--- start: cli.lua prints "esim-autoswitchd: nixio is required" and exits 1. Read-only commands never call this.
-local function acquire_lock()
-  if nix == nil then
-    return false, "nixio is required"
+-- A single-instance lock: the daemon's, or the MQTT publisher's own. Without nixio there is none, so the locking
+-- commands (run, once, flush, mqtt, mqtt --remove) refuse to start: they print "nixio is required" and exit 1.
+-- Read-only commands never call this.
+local function locker(path)
+  return function()
+    if nix == nil then
+      return false, "nixio is required"
+    end
+    return nix.lock(path)
   end
-  return nix.lock(LOCK)
 end
 
 local function sleep(seconds)
@@ -85,7 +89,8 @@ local prims = {
     return require("uci").cursor()
   end,
   sleep = sleep,
-  acquire_lock = acquire_lock,
+  acquire_lock = locker(LOCK),
+  acquire_mqtt_lock = locker(MQTT_LOCK),
   warn = function(line)
     io.stderr:write(line, "\n")
   end,

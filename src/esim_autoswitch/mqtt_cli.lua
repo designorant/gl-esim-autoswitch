@@ -1,0 +1,120 @@
+-- The CLI's `mqtt` commands. mode(args) -> fn(p) -> exit code | nil for arguments it does not know. p: cli.lua's
+-- primitives plus acquire_mqtt_lock() -> true | false[, err], the publisher's own instance lock.
+--   mqtt            publishes until it is stopped (mqtt_loop.lua).
+--   mqtt --print    prints each message as "<topic> <JSON>", masked; sends nothing, writes nothing, takes no lock.
+--                   Works while `enabled` is 0, to look before turning it on.
+--   mqtt --remove   clears the retained discovery message, so Home Assistant deletes the device, and forgets the
+--                   components; the entity keys are kept. Works while `enabled` is 0.
+-- Exit codes: 0 done, 1 failed (settings not valid, a send or a write failed), 3 the lock is held elsewhere.
+
+local discovery = require("esim_autoswitch.mqtt_discovery")
+local loop = require("esim_autoswitch.mqtt_loop")
+local mqtt = require("esim_autoswitch.io.mqtt")
+local mqtt_config = require("esim_autoswitch.mqtt_config")
+local mqtt_memory = require("esim_autoswitch.mqtt_memory")
+local observe = require("esim_autoswitch.io.observe")
+local util = require("esim_autoswitch.util")
+
+local M = {}
+
+local function warn(p, line)
+  p.warn("esim-autoswitchd: mqtt: " .. util.mask(line))
+end
+
+-- nil when this process now holds the publisher's lock, else the exit code.
+local function lock(p)
+  local ok, err = p.acquire_mqtt_lock()
+  if ok then
+    return nil
+  end
+  warn(p, err and tostring(err)
+    or "already running; stop it first: /etc/init.d/esim_autoswitch_mqtt stop")
+  return err and 1 or 3
+end
+
+local function memory(p)
+  return mqtt_memory.new({ read_file = p.read_file, write_file = p.write_file, rename = p.rename, remove = p.remove,
+    sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
+end
+
+-- The valid settings, or nil after printing what is wrong with them.
+local function settings(p)
+  local cfg, errors = mqtt_config.load(p.new_cursor)
+  for _, e in ipairs(errors) do
+    warn(p, e)
+  end
+  return #errors == 0 and cfg or nil
+end
+
+local function run(p)
+  local busy = lock(p)
+  if busy then
+    return busy
+  end
+  loop.new({
+    load_config = function() return mqtt_config.load(p.new_cursor) end,
+    snapshot = function() return loop.snapshot(p) end,
+    send = mqtt.new(p).send, memory = memory(p), json = p.json, version = require("esim_autoswitch.version"),
+    uptime = function() return observe.parse_uptime(p.read_file("/proc/uptime")) end,
+    sleep = p.sleep, warn = p.warn,
+  }).run()
+end
+
+local function show(p)
+  local cfg = settings(p)
+  if cfg == nil then
+    return 1
+  end
+  local remembered = memory(p).load()
+  local status, last_switch = loop.snapshot(p)
+  local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"))
+  local messages = { { discovery.state_topic(cfg), plan.state } }
+  if plan.discovery then
+    table.insert(messages, 1, { discovery.topic(cfg), discovery.with_removed(plan.discovery, remembered.components) })
+  else
+    warn(p, "no discovery message while the switcher's settings cannot be read")
+  end
+  for _, m in ipairs(messages) do
+    local text = p.json.encode(m[2])
+    if not text then
+      warn(p, "a message could not be encoded")
+      return 1
+    end
+    p.print(util.mask(m[1] .. " " .. text))
+  end
+  return 0
+end
+
+local function remove(p)
+  local busy = lock(p)
+  if busy then
+    return busy
+  end
+  local cfg = settings(p)
+  if cfg == nil then
+    return 1
+  end
+  local ok, err = mqtt.new(p).send(cfg, discovery.topic(cfg), nil, { retain = true, qos = 1 })
+  local file = memory(p)
+  local remembered = file.load()
+  if ok and next(remembered.components) ~= nil then
+    ok, err = file.save({ keys = remembered.keys, components = {} })
+  end
+  if not ok then
+    warn(p, tostring(err))
+    return 1
+  end
+  p.print("Removed from Home Assistant.")
+  return 0
+end
+
+function M.mode(args)
+  if args[2] ~= nil then
+    return nil
+  elseif args[1] == nil then
+    return run
+  end
+  return ({ ["--print"] = show, ["--remove"] = remove })[args[1]]
+end
+
+return M

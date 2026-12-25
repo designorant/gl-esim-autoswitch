@@ -61,19 +61,27 @@ function M.shape(all)
   return raw, mains[1] ~= nil
 end
 
+-- Every section of a package (name -> section), or nil and the reason. Shared with mqtt_config.
+function M.package(new_cursor, name)
+  local ok, all = pcall(function()
+    return new_cursor():get_all(name)
+  end)
+  if not ok then
+    return nil, tostring(all)
+  elseif type(all) ~= "table" then
+    return nil, "no such package"
+  end
+  return all
+end
+
 function M.new(deps)
   local new_cursor, run = deps.new_cursor, deps.run
   local obj = {}
 
   function obj.load()
-    local ok, all = pcall(function()
-      return new_cursor():get_all(M.PACKAGE)
-    end)
-    if not ok then
-      return M.shape(nil), "cannot read " .. M.PATH .. ": " .. tostring(all)
-    end
-    if type(all) ~= "table" then
-      return M.shape(nil), "cannot read " .. M.PATH .. ": no such package"
+    local all, why = M.package(new_cursor, M.PACKAGE)
+    if all == nil then
+      return M.shape(nil), "cannot read " .. M.PATH .. ": " .. why
     end
     local raw, has_main = M.shape(all)
     if not has_main then

@@ -3,7 +3,8 @@
 # Usage: scripts/install.sh [--dry-run] [--no-ui] <user@host>
 # --dry-run prints the files, the archive listing and the remote commands, and connects to nothing.
 # --no-ui skips the admin page (RPC module, page bundle, menu entry, translation); installed ones stay as they are.
-# The router side touches only this project's files; /etc/config/esim_autoswitch is installed only when missing.
+# The router side touches only this project's files; the two configs (/etc/config/esim_autoswitch and
+# /etc/config/esim_autoswitch_mqtt) are installed only when missing.
 set -eu
 
 usage() {
@@ -34,8 +35,8 @@ ARCHIVE=$STAGE.tar.gz
 trap 'rm -rf "$STAGE" "$ARCHIVE"' EXIT
 trap 'exit 1' INT TERM
 
-# The staged tree: lua/ (the module tree), the launcher, the init script, the default config, the keep file and
-# the script the router runs (scripts/install-remote.sh, which holds the swap and rollback rules).
+# The staged tree: lua/ (the module tree), the launcher, the init scripts and default configs of the daemon and the
+# MQTT publisher, the keep file and the script the router runs (scripts/install-remote.sh, which holds the swap and rollback rules).
 MODULES=$(cd "$ROOT/src/esim_autoswitch" && find . -type f -name '*.lua' | sed 's|^\./||' | LC_ALL=C sort)
 for f in $MODULES; do
 	mkdir -p "$STAGE/lua/$(dirname "$f")"
@@ -44,10 +45,13 @@ done
 cp "$ROOT/bin/esim-autoswitchd" "$STAGE/esim-autoswitchd"
 cp "$ROOT/files/esim_autoswitch.init" "$STAGE/esim_autoswitch.init"
 cp "$ROOT/files/esim_autoswitch.config" "$STAGE/esim_autoswitch.config"
-# The firmware upgrade keep list (/lib/upgrade/keep.d): every installed path, the enable link and the list itself.
+cp "$ROOT/files/esim_autoswitch_mqtt.init" "$STAGE/esim_autoswitch_mqtt.init"
+cp "$ROOT/files/esim_autoswitch_mqtt.config" "$STAGE/esim_autoswitch_mqtt.config"
+# The firmware upgrade keep list (/lib/upgrade/keep.d): every installed path, the enable links and the list itself.
 # sysupgrade passes these to find, which skips a missing one.
 printf '%s\n' /etc/config/esim_autoswitch /etc/esim_autoswitch/ /usr/lib/lua/esim_autoswitch/ \
 	/usr/sbin/esim-autoswitchd /etc/init.d/esim_autoswitch /etc/rc.d/S99esim_autoswitch \
+	/etc/config/esim_autoswitch_mqtt /etc/init.d/esim_autoswitch_mqtt /etc/rc.d/S99esim_autoswitch_mqtt \
 	/lib/upgrade/keep.d/esim_autoswitch >"$STAGE/keep"
 # The admin page: ui/<name> -> <router path>, listed in ui/items. Stock UI packages only drop these files in place
 # (no postinst, no service restart); the panel reads the menu directory on each request.
@@ -83,18 +87,23 @@ if [ "$DRY" -eq 1 ]; then
 	done
 	echo "  /usr/sbin/esim-autoswitchd (0755)"
 	echo "  /etc/init.d/esim_autoswitch (0755)"
+	echo "  /etc/init.d/esim_autoswitch_mqtt (0755)"
 	echo "  /lib/upgrade/keep.d/esim_autoswitch (0644)"
 	echo "  /etc/config/esim_autoswitch (0644, only if it does not exist)"
+	echo "  /etc/config/esim_autoswitch_mqtt (0600, only if it does not exist)"
 	if [ "$UI" -eq 1 ]; then
 		printf '%s\n' "$UI_ITEMS" | sed 's/^[^:]*:/  /; s/$/ (0644)/'
 	else
 		echo "  (--no-ui: the admin page files are skipped)"
 	fi
 	echo "Modules are staged in /usr/lib/lua/esim_autoswitch.new and checked before the service stops. Then every old"
-	echo "item (modules, launcher, init script, page files) moves to *.old and the new ones move into place. The new"
+	echo "item (modules, launcher, init scripts, page files) moves to *.old and the new ones move into place. The new"
 	echo "service must start, stay running for 3 checks in a row within 10 s and answer status; only then is it"
 	echo "enabled and are the *.old copies removed."
-	echo "If any step fails, every old item is put back and the old service is restarted if it ran."
+	echo "If any step up to then fails, every old item is put back and the old services are restarted if they ran."
+	echo "The MQTT publisher (esim_autoswitch_mqtt) stops before the swap. It is enabled and started last. It sends"
+	echo "nothing until its config has enabled 1; then it must stay running too, or the script prints a warning. A"
+	echo "publisher that fails never undoes the install."
 	echo
 	echo "Archive contents:"
 	tar -tzf "$ARCHIVE" | sed 's/^/  /'

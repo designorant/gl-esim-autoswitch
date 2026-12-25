@@ -17,10 +17,11 @@ local function launch(...)
 end
 
 return {
-  ["run, once and flush refuse to start without nixio"] = function(t)
-    for _, argv in ipairs({ { "run" }, { "once" }, { "flush" } }) do
+  ["run, once, flush and mqtt refuse to start without nixio"] = function(t)
+    for _, argv in ipairs({ { "run" }, { "once" }, { "flush" }, { "mqtt" } }) do
       local out, rc = launch(unpack(argv))
-      t.eq(out, "esim-autoswitchd: nixio is required\n", argv[1])
+      local who = argv[1] == "mqtt" and "mqtt: " or ""
+      t.eq(out, "esim-autoswitchd: " .. who .. "nixio is required\n", argv[1])
       t.eq(rc, "1", argv[1])
     end
   end,

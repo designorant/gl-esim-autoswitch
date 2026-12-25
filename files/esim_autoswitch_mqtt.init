@@ -1,0 +1,49 @@
+#!/bin/sh /etc/rc.common
+# esim_autoswitch_mqtt: publishes the status to an MQTT broker for Home Assistant. A service of its own: starting,
+# stopping or breaking it never touches esim_autoswitch, which switches the profiles.
+# procd runs the publisher itself; it holds its own lock (/var/lock/esim_autoswitch_mqtt.lock) for as long as it runs.
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/sbin/esim-autoswitchd
+STATE_DIR=/etc/esim_autoswitch
+RUN_DIR=/tmp/esim_autoswitch_mqtt
+
+# RUN_DIR holds the broker login and /tmp is world-writable. So a symlink (or a file) planted there is removed, and
+# the directory is made root's only on every start, whoever made it. STATE_DIR is the switcher's: created when
+# missing, else left as it is.
+make_dirs() {
+    if [ -L "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
+        rm -f "$RUN_DIR"
+        mkdir "$RUN_DIR"
+    fi
+    chown root "$RUN_DIR"
+    chmod 700 "$RUN_DIR"
+    if [ ! -d "$STATE_DIR" ]; then
+        mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+    fi
+    mkdir -p /var/lock
+}
+
+# The directories come first: `esim-autoswitchd mqtt --remove` needs them with the publisher off too.
+# With enabled 0 no instance is opened. rc.common still sends procd the service, with an empty instance list, and
+# procd then stops an instance that runs (service_update in procd's service/service.c). So a reload after enabled
+# went to 0 stops the publisher.
+start_service() {
+    make_dirs
+    [ "$(uci -q get esim_autoswitch_mqtt.mqtt.enabled)" = 1 ] || return 0
+    procd_open_instance
+    procd_set_param command "$PROG" mqtt
+    procd_set_param respawn 3600 5 5
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+# Reload (with no reload_service) runs start: it starts or stops the publisher when enabled changed, and leaves a
+# running one alone otherwise. The publisher rereads this package on every pass.
+service_triggers() {
+    procd_add_reload_trigger "esim_autoswitch_mqtt"
+}

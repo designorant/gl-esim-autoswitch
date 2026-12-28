@@ -870,7 +870,7 @@ module.exports = (function () {
     W + ".esa-bar.is-roaming .esa-track>span{background:var(--warning)}",
     W + ".esa-bar.is-full .esa-track>span{background:var(--error)}",
     // Where home data ends. Beside the track, which clips; it stands out 3px above and below, so it shows on any fill.
-    W + ".esa-home-mark{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text-regular);pointer-events:none}",
+    W + ".esa-home-mark{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text-regular);box-shadow:0 0 0 1px var(--background-card);pointer-events:none}",
     // Hand-made cellular bars: the stock gl-wireless-signal draws a Wi-Fi fan. Decoration only; the word carries the level.
     W + ".esa-sig{display:inline-flex;align-items:center;gap:8px;color:var(--text-regular)}",
     W + ".esa-bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;flex:none}",
@@ -983,7 +983,7 @@ module.exports = (function () {
     var helpId = o.ref + "-help";
     return h("div", { staticClass: o.staticClass || "esa-head-switch" }, [
       render.toggle(h, o.value, o.label, o.onChange, { disabled: o.disabled, off: o.off, ref: o.ref, describedby: helpId }),
-      h("div", [h("div", { staticClass: "esa-strong-sm" }, o.label),
+      h("div", [h("div", { staticClass: o.staticClass ? "esa-strong-sm" : "esa-strong" }, o.label),
         h("div", { staticClass: "esa-muted", attrs: { id: helpId } }, o.help)])
     ]);
   };

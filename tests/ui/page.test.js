@@ -2440,7 +2440,7 @@ test("save roaming: the switch follows Automatic switching, shows the router's v
     const at = sws[1].data.attrs;
     assert.deepStrictEqual([at.value, at.disabled, at.tabindex], [on, false, 0]);
     assert.strictEqual(text(find(tree, (n) => n.data.attrs && n.data.attrs.id === at["aria-describedby"])),
-      "At home, moves to the next profile before home use eats into the roaming data.");
+      "At home, moves on before home use eats into the roaming data.");
   }
   assert.ok(saveSwitch(readyWith(seedStatus({}, { save_roaming: true }))), "on the Seed Profile too");
 });

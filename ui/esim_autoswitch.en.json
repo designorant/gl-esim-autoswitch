@@ -11,7 +11,7 @@
         "auto_on": "Moves to the next profile when one runs out or loses service.",
         "auto_off": "Off: usage is still counted, but nothing switches.",
         "save_roaming": "Save roaming data",
-        "save_roaming_help": "At home, moves to the next profile before home use eats into the roaming data.",
+        "save_roaming_help": "At home, moves on before home use eats into the roaming data.",
         "leave_seed": "Leave the Seed Profile automatically",
         "leave_seed_help": "After 10 minutes with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.",
         "leave_seed_help_one": "After 1 minute with no mobile connection on the Seed Profile, switch to the first profile in the list. Tries once.",

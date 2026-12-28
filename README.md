@@ -483,7 +483,7 @@ again. Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
 | `esim-autoswitchd discover` | A config section for each usable profile on the card, with full ICCIDs. The card's Seed Profile is listed commented out: uncomment it to use it as a plan. |
 | `esim-autoswitchd rearm` | Allows one more Seed Profile recovery attempt after `seed_stuck`. The running service applies it on its next tick. Refused (exit 1) when the service is not running, a switch is pending, no attempt has been used, or a request already waits. |
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt; prints one JSON line. The admin page's Rearm button runs this. |
-| `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.2.0`). |
+| `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.3.0`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing. Safe beside the running service. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash when it is newer. The init script runs it on stop. |
 | `esim-autoswitchd mqtt` | Publishes the status for [Home Assistant](#home-assistant) until it is stopped. Its own service runs this. |

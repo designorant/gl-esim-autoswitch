@@ -78,7 +78,7 @@ end
 function M.state(cfg, p, e, s, on_card, now)
   if s.active_iccid == p.iccid then
     return "active"
-  elseif type(e.cooldown_until) == "number" and now < e.cooldown_until then
+  elseif policy.cooldown_end(cfg, e, now) then
     return "cooldown"
   elseif policy.over(e.total, p.total_bytes, cfg.margin_pct) then
     return "exhausted"
@@ -95,7 +95,7 @@ function M.state(cfg, p, e, s, on_card, now)
 end
 
 function M.row(cfg, p, e, s, list, now)
-  local cooldown = type(e.cooldown_until) == "number" and now < e.cooldown_until and e.cooldown_until or nil
+  local cooldown = policy.cooldown_end(cfg, e, now)
   local on_card = nil
   if list then
     on_card = card.find(list, p.iccid) ~= nil

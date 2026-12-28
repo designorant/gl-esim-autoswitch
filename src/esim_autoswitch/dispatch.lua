@@ -1,8 +1,9 @@
 -- The dispatch protocol's pure steps, for every enable (daemon_act.lua runs them; switching.lua takes the snapshot).
--- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, save_hold_until,
--- save_hold_seq, attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold), the Seed
--- Profile attempt it latched and its fuse slot (the switch_times entry it added; started_at when slot is missing, as
--- in a state saved before it). The prepared record goes to flash in the switch's own save, so a restart can undo it.
+-- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, cooldown_from,
+-- save_hold_until, save_hold_seq, attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown
+-- and save hold), the Seed Profile attempt it latched and its fuse slot (the switch_times entry it added; started_at when
+-- slot is missing, as in a state saved before it). The prepared record goes to flash in the switch's own save, so a
+-- restart can undo it.
 -- Nothing here does I/O or changes its arguments.
 -- undo_of(s, from) -> undo        the snapshot, taken before the start changes anything.
 -- restore(state) -> state'        as before the attempt: no pending switch (bytes pending in it go to from), its
@@ -44,7 +45,8 @@ M.PREPARED = latch.PREPARED
 
 function M.undo_of(s, from)
   local e = s.profiles[from]
-  local undo = { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil }
+  local undo = { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil,
+    cooldown_from = e and e.cooldown_from or nil }
   state_mod.copy_hold(undo, e)
   return undo
 end
@@ -79,7 +81,7 @@ function M.restore(state)
   s.outage_since = undo.outage_since
   local source = type(s.profiles) == "table" and s.profiles[sw.from] or nil
   if type(source) == "table" then
-    source.cooldown_until = undo.cooldown_until
+    source.cooldown_until, source.cooldown_from = undo.cooldown_until, undo.cooldown_from
     state_mod.copy_hold(source, undo)
   end
   return latch.forget(s, undo.attempt)
@@ -115,7 +117,7 @@ function M.check(raw, err, a, state, obs)
   end
   if a.reason == "save_roaming" then
     local wanted = policy.save_target(cfg, state, obs, util.esim_active(obs.esim)) == a.iccid
-    return not (wanted and policy.fuse_allows(cfg, state, 1, obs.now)) and "saving" or nil
+    return not (wanted and policy.fuse_allows(cfg, state, 1)) and "saving" or nil
   end
   if not policy.target_ok(cfg, state, obs, state.roaming, a.iccid) then
     return "target"

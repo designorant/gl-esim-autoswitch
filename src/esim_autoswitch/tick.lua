@@ -54,7 +54,9 @@ end
 
 -- Puts a profile in cooldown for cooldown_minutes from now.
 function M.cooldown(ctx, iccid)
-  M.profile(ctx, iccid).cooldown_until = ctx.obs.now + (ctx.cfg.cooldown_minutes or 60) * 60
+  local e, now = M.profile(ctx, iccid), ctx.obs.now
+  e.cooldown_until = now + (ctx.cfg.cooldown_minutes or 60) * 60
+  e.cooldown_from = ctx.cfg.save_roaming and now or nil -- policy.cooldown_end
 end
 
 -- Marks a profile as rejected for policy.save_hold_s from now: it had no service, roamed over its cap or could not be

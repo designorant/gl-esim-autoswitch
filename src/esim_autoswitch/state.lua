@@ -67,13 +67,14 @@ function M.copy_hold(to, from)
 end
 
 -- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
--- cooldown_until, save_hold_until, save_hold_seq, attempt, slot} with odd fields dropped. A prepared record keeps an
--- undo table, even an empty one.
+-- cooldown_until, cooldown_from, save_hold_until, save_hold_seq, attempt, slot} with odd fields dropped. A prepared
+-- record keeps an undo table, even an empty one.
 local function undo_state(sw)
   local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
   sw.state = u and "prepared" or nil
   sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
     cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
+    cooldown_from = type(u.cooldown_from) == "number" and u.cooldown_from or nil,
     attempt = util.valid_token(u.attempt) and u.attempt or nil,
     slot = type(u.slot) == "number" and u.slot or nil } or nil
   if u then

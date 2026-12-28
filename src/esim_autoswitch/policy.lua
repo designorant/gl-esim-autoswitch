@@ -121,16 +121,21 @@ function M.usable(cfg, profile_cfg, pstate, present, roaming)
 end
 
 -- A router without a clock of its own can start with an old time and correct it a tick later. While save_roaming is on, a
--- saved time further ahead than it could have been set, by more than this, does not count: the clock is wrong, and waiting
--- for it could take days. The time itself stays, so it counts again once the clock is right.
+-- cooldown or a switch recorded further ahead than this does not keep the daemon off a working profile: the clock is wrong,
+-- and waiting for it could take days. The record itself stays, so it counts again once the clock is right.
 local CLOCK_SLACK_S = 300
 
-local function in_cooldown(cfg, pstate, now)
-  local ends = pstate.cooldown_until
+-- cooldown_end(cfg, pstate, now) -> epoch|nil: the end of the cooldown a state entry is in, or nil. The one rule for the
+-- daemon, the admin page (panel_rows.lua) and `status` (view.lua). cooldown_from is written only while save_roaming is on.
+function M.cooldown_end(cfg, pstate, now)
+  local from, ends = pstate.cooldown_from, pstate.cooldown_until
   if type(ends) ~= "number" or now >= ends then
-    return false
+    return nil
   end
-  return not cfg.save_roaming or ends - now <= (cfg.cooldown_minutes or 60) * 60 + CLOCK_SLACK_S
+  if cfg.save_roaming and type(from) == "number" and from - now > CLOCK_SLACK_S then
+    return nil
+  end
+  return ends
 end
 
 -- eligibility(cfg, profile_cfg, pstate, present, roaming, now) -> ok, reason: whether a profile may be a switch
@@ -141,7 +146,7 @@ function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
     return false, reason
   end
   pstate = pstate or {}
-  if in_cooldown(cfg, pstate, now) then
+  if M.cooldown_end(cfg, pstate, now) then
     return false, "cooldown"
   end
   return true, nil
@@ -226,13 +231,14 @@ function M.failover_paused(state)
   return alerts.stock_cap == true or alerts.no_interface == true
 end
 
--- fuse_allows(cfg, state, n, now) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds the
--- last hour's, a prepared one included). Each may start while fewer than the limit are recorded, so a limit of 2.5
--- allows a third.
+-- fuse_allows(cfg, state, n, now) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds
+-- the last hour's, a prepared one included). Each may start while fewer than the limit are recorded, so a limit of 2.5
+-- allows a third. now nil: every recorded switch counts, whatever the clock says; a save_roaming switch asks so, as it can
+-- wait and must leave a slot that still counts as free once the clock is right.
 function M.fuse_allows(cfg, state, n, now)
   local used = 0
   for _, at in ipairs(state.switch_times or {}) do
-    if not cfg.save_roaming or at - now <= CLOCK_SLACK_S then
+    if now == nil or not cfg.save_roaming or at - now <= CLOCK_SLACK_S then
       used = used + 1
     end
   end

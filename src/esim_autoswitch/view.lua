@@ -61,12 +61,12 @@ local function country(mcc)
   return c and c.name or mcc or "-"
 end
 
-local function row(p, e, state, now, name)
+local function row(cfg, p, e, state, now, name)
   local flags = {}
   if state.active_iccid == p.iccid then
     flags[#flags + 1] = "active"
   end
-  if type(e.cooldown_until) == "number" and now < e.cooldown_until then
+  if policy.cooldown_end(cfg, e, now) then
     flags[#flags + 1] = "cooldown"
   end
   if not p.enabled then
@@ -138,7 +138,7 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     .. pad("Used / limit GB", 20) .. "  "
     .. pad("Roaming / cap GB", 20) .. "  " .. pad("Next reset", 10) .. "  Flags")
   for _, p in ipairs(cfg.profiles or {}) do
-    add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))
+    add(row(cfg, p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))
   end
   if type(state.active_iccid) == "string" and not util.find_profile(cfg, state.active_iccid) then
     add("Active profile " .. state.active_iccid .. " is not in the config.")

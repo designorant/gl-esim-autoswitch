@@ -52,7 +52,7 @@ Other supported models may differ in modem and interface names.
 - A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
   (firmware 4.8.5 only; see [Admin page](#admin-page)).
 - The last signal seen on each profile.
-- Optional: the status in Home Assistant, over MQTT. View only, off by default and not yet tried on a router
+- Optional: the status in Home Assistant, over MQTT. View only and off by default
   (see [Home Assistant](#home-assistant)).
 - The card's Seed Profile is recognised. The daemon leaves it only if you turn that on, or manages it like any
   profile once you add it to the list (see [The Seed Profile](#the-seed-profile)).
@@ -345,8 +345,8 @@ The router can send its status to an MQTT broker every minute. Home Assistant th
 Switch" and its sensors by itself. This is view only: nothing in Home Assistant can switch a profile or change a
 setting.
 
-**This part is untested on real hardware.** The unit tests pass, but nobody has run it on a router, against a real
-broker or with Home Assistant yet.
+**Tested once:** on a GL-X3000 with firmware 4.8.5, with the Mosquitto broker and Home Assistant 2026.12. The data per
+device has run there only since 28 December 2026, and not yet across a power cut or on another WiFi.
 
 It runs as its own service, `esim_autoswitch_mqtt`. It only reads what the daemon saves and, with `device_usage` on,
 the router's client list. So a broker that is down never holds up a switch.
@@ -358,7 +358,7 @@ the router's client list. So a broker that is down never holds up a switch.
    `homeassistant/device/esim_autoswitch/config` and `esim_autoswitch/esim_autoswitch/state`. If the broker
    refuses a topic, `mosquitto_pub` may still report success. So when nothing appears, check these rights first.
 3. On the router, install `mosquitto_pub`: `opkg update && opkg install mosquitto-client-nossl`. The package
-   `mosquitto-client-ssl` works the same here. Neither has been tried on a router yet.
+   `mosquitto-client-ssl` works the same here; that is the one tested.
 4. Open `/etc/config/esim_autoswitch_mqtt` with `vi`. Set `host`, `username` and `password`, and `enabled` to `1`.
    Do not use `uci set` for this: it leaves the password in the shell history.
 5. Run `esim-autoswitchd mqtt --print`. It shows exactly what would be sent and sends nothing.

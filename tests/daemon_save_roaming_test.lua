@@ -97,6 +97,46 @@ return {
     end
   end,
 
+  ["the hourly limit lowered during the save: sent only when a switch is left for a failover"] = function(t)
+    for limit, sent in pairs({ ["2"] = {}, ["3"] = { B } }) do
+      local st = spent({ switch_times = { T0 - 600 } })
+      local h = edited(raw({ max_switches_per_hour = limit }), { state = st,
+        raw = raw({ max_switches_per_hour = limit == "2" and "3" or "6" }) })
+      local c = h.d.step(h.d.start())
+      t.eq(enables(h), sent, "limit " .. limit)
+      if limit == "2" then
+        local s = h.saved[D.FLASH]
+        t.eq(D.kinds(h, "switch_cancel")[1].reason, "saving")
+        t.eq({ s.switch, s.switch_times, s.save_switch }, { nil, { T0 - 600 }, nil })
+        t.eq(s.profiles, st.profiles)
+        h.d.step(h.d.step(c))
+        t.eq(enables(h), {}, "nor later")
+      end
+    end
+  end,
+
+  ["a switch that is not sent leaves the way back of the one before it"] = function(t)
+    local before = { from = B, to = A, settled = true }
+    local h = edited(raw({ save_roaming = "0" }), { state = spent({ save_switch = before }) })
+    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "a saving switch, vetoed")
+    t.eq(h.saved[D.FLASH].save_switch, before)
+
+    local r = raw() -- an outage failover from A, back to B, which is disabled during the save
+    r.profiles[2].enabled = "0"
+    h = edited(r, { state = spent({ save_switch = before, outage_since = T0 - 3600 }),
+      build = function(x) return EF.obs(EF.merge({ now = x.clock }, OUT)) end })
+    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "a failover, vetoed")
+
+    local flash
+    h = D.harness({ raw = raw(), state = spent({ save_switch = before }), on_save = function(_, path, st)
+      flash = path == D.FLASH and st.switch ~= nil and st.switch.state == "prepared" and EF.merge(st, { saved_at = T0 })
+        or flash
+    end })
+    t.eq(h.d.step(h.d.start()).state.save_switch, { from = A, to = B }, "sent")
+    h = D.harness({ raw = raw({ save_roaming = "0" }), state = flash }) -- a restart, the card still on A
+    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "found unsent after a restart")
+  end,
+
   ["a restart with a prepared saving switch: done when B is active, decided again when A still is"] = function(t)
     local flash
     local first = D.harness({ raw = raw(), state = spent(), on_save = function(_, path, st)

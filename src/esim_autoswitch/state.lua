@@ -2,6 +2,7 @@
 -- new() -> state. normalize(state) -> a deep copy with missing or odd fields replaced by their defaults.
 
 local util = require("esim_autoswitch.util")
+local way_back = require("esim_autoswitch.way_back")
 
 local M = {}
 
@@ -58,21 +59,22 @@ local function seed_state(v)
 end
 
 -- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
--- cooldown_until, save_hold_until, attempt, slot} with odd fields dropped. A prepared record keeps an undo table,
--- even an empty one.
+-- cooldown_until, save_hold_until, save_switch, attempt, slot} with odd fields dropped. A prepared record keeps an
+-- undo table, even an empty one.
 local function undo_state(sw)
   local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
   sw.state = u and "prepared" or nil
   sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
     cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
     save_hold_until = type(u.save_hold_until) == "number" and u.save_hold_until or nil,
+    save_switch = way_back.normalize(u.save_switch),
     attempt = util.valid_token(u.attempt) and u.attempt or nil,
     slot = type(u.slot) == "number" and u.slot or nil } or nil
 end
 
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
 -- entries that are not tables dropped. A learned_mcc (the home MCC learned while the profile was active) that is
--- not 3 digits is dropped.
+-- not 3 digits is dropped, and so is a save_switch with anything odd in it (way_back.lua).
 function M.normalize(state)
   local s = util.deep_copy(type(state) == "table" and state or {})
   s.version = s.version or 1
@@ -115,6 +117,7 @@ function M.normalize(state)
     sw.resumed = sw.resumed == true or nil
     undo_state(sw)
   end
+  s.save_switch = way_back.normalize(s.save_switch)
   s.seed = seed_state(s.seed)
   return s
 end

@@ -177,6 +177,12 @@ function M.failover_paused(state)
   return alerts.stock_cap == true or alerts.no_interface == true
 end
 
+-- fuse_allows(cfg, state, n) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds the
+-- last hour's, a prepared one included).
+function M.fuse_allows(cfg, state, n)
+  return #(state.switch_times or {}) + n <= (cfg.max_switches_per_hour or 6)
+end
+
 local function save_candidate(cfg, p, e, obs, active_roaming)
   local roaming = candidate_roaming(cfg, p, e, obs, active_roaming)
   local held = e ~= nil and type(e.save_hold_until) == "number" and obs.now < e.save_hold_until

@@ -19,6 +19,7 @@ local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
 local signal_rule = require("esim_autoswitch.signal_rule")
 local dispatch = require("esim_autoswitch.dispatch")
+local way_back = require("esim_autoswitch.way_back")
 
 local M = {}
 
@@ -81,7 +82,7 @@ local function book(ctx)
     end
     if s.active_iccid and ctx.card ~= s.active_iccid and not s.switch then
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
-      s.outage_since = nil
+      s.outage_since, s.save_switch = nil, nil
       clear_cooldown(s, ctx.card) -- the owner chose it
       clear_hold(s, ctx.card)
     end
@@ -237,7 +238,9 @@ function M.tick(cfg, prev, obs)
   -- began mid-switch, unless progress abandoned a resumed switch), the roaming_spent alert, flush. The stock_cap and
   -- no_interface alerts (no byte counters: the configured interface does not exist) are set before decide, which
   -- pauses outage failover while either is on. The setup-profile timer (seed.track) runs on every tick, after those
-  -- alerts, and reads ctx.kind (card.kind of this tick's reading).
+  -- alerts, and reads ctx.kind (card.kind of this tick's reading). The way back (way_back.track) follows only on a
+  -- tick that decides: one that began mid-switch may still read the network of the profile left. And only after the
+  -- decision: a target whose first roaming reading is also the reason to leave it still goes back.
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
@@ -258,6 +261,7 @@ function M.tick(cfg, prev, obs)
   seed.track(ctx)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
+    s.save_switch = way_back.track(s.save_switch, ctx.card, policy.service(cfg, obs), s.roaming)
   end
   roaming_spent(ctx)
   flush(ctx)

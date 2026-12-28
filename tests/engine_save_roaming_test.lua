@@ -2,61 +2,12 @@
 -- margin) is used, so the roaming data stays for a trip. Profiles: 50 GB with 30 GB of it for roaming; at a margin of
 -- 5% the 20 GB for home use is spent at 19 GB.
 local F = require("engine_fixtures")
+local W = require("save_roaming_fixtures")
 local tick = require("esim_autoswitch.tick")
 local A, B, C, D, S, GB, T0 = F.A, F.B, F.C, F.D, F.S, F.GB, F.T0
 
-local OUT = { reg = "none", has_ip = false, has_ip4 = false }
-local HOUR = 3600
-
--- The tables joined, later ones winning; unlike F.merge it keeps F.NONE for the fixture it is passed to.
-local function join(...)
-  local out = {}
-  for _, t in ipairs({ ... }) do
-    for k, v in pairs(t) do
-      out[k] = v
-    end
-  end
-  return out
-end
-
-local function plan(iccid, over)
-  return F.prof(iccid, join({ total_bytes = 50 * GB, roaming_bytes = 30 * GB }, over or {}))
-end
-
-local function used(total, roaming, over)
-  return F.merge({ total = total * GB, roaming = (roaming or 0) * GB }, over)
-end
-
--- A simulator whose card follows the enables. usage: iccid -> state entry; o: {profiles, cfg, state}.
-local function world(usage, o)
-  o = o or {}
-  local cfg = F.cfg(join({ save_roaming = true, profiles = o.profiles or { plan(A), plan(B), plan(C), plan(D) } },
-    o.cfg or {}))
-  local w = F.sim(cfg, F.state(join({ profiles = usage }, o.state or {})))
-  w.card = o.card or A
-  return w
-end
-
--- One tick. o as F.step's; w.at (iccid -> obs overrides) applies while that profile is active.
-local function step(w, o)
-  o = o or {}
-  local rows = { F.row(S, 1), F.row(A), F.row(B), F.row(C), F.row(D) }
-  local obs = join({ esim = F.esim(w.card, rows) }, (w.at or {})[w.card] or {}, o.obs or {})
-  local actions = F.step(w, join(o, { obs = obs }))
-  w.card = F.enables(actions)[1] or w.card
-  return actions
-end
-
--- Ticks for `seconds`; returns the profiles enabled, in order.
-local function run(w, seconds, o)
-  local out = {}
-  for _ = 1, math.ceil(seconds / 30) do
-    for _, iccid in ipairs(F.enables(step(w, o))) do
-      out[#out + 1] = iccid
-    end
-  end
-  return out
-end
+local OUT, HOUR, join, plan, used = W.OUT, W.HOUR, W.join, W.plan, W.used
+local world, step, run = W.world, W.step, W.run
 
 local function alerts(w)
   local n = 0

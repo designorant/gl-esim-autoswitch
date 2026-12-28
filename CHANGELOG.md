@@ -4,8 +4,6 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new fea
 
 ## 0.2.0 - 2026-12-28
 
-### Added
-
 - **Save roaming data** (`save_roaming`, off by default). At home, the daemon moves to the next profile before home use
   eats into a profile's roaming data. When no profile has home data left it stays online and shows a warning. The admin
   page has a switch for it, a "Kept for roaming" state and a line on the Total bar where home data ends.
@@ -16,8 +14,6 @@ Upgrading keeps your settings and usage. Run `scripts/install.sh root@<router>` 
 ## 0.1.0 - 2026-12-07
 
 First release, for the SIMPoYo eSIM Physical Card in a GL.iNet cellular router. Tested on a GL-X3000 with firmware 4.8.5.
-
-### Added
 
 - **Usage per eSIM profile**, in total and while roaming. You can correct either figure by hand.
 - **Limits and resets**: a total limit, a roaming cap inside it and a reset date for each profile. Resets repeat monthly

@@ -65,18 +65,27 @@ local function bytes(n)
   return state_mod.is_bytes(n) and n or 0
 end
 
+-- Whether save_roaming keeps the rest of p's data for a trip: policy.home_spent, with the roaming flag the daemon
+-- predicts for a candidate, from its last readings in s (as countdown.lua).
+local function roaming_saved(cfg, p, e, s)
+  local network = { mcc = s.network_mcc, reg = s.network_reg }
+  return policy.home_spent(cfg, p, e, policy.candidate_roaming(cfg, p, e, network, s.roaming))
+end
+
 -- The first that holds, in this order: active, cooldown, exhausted (total limit less the margin reached),
--- roaming_capped (roaming cap less the margin reached), disabled, not_on_card (only when the card list is known),
--- ready.
+-- roaming_capped (roaming cap less the margin reached), roaming_saved, disabled, not_on_card (only when the card
+-- list is known), ready.
 function M.state(cfg, p, e, s, on_card, now)
   if s.active_iccid == p.iccid then
     return "active"
-  elseif type(e.cooldown_until) == "number" and now < e.cooldown_until then
+  elseif policy.cooldown_end(cfg, e, now) then
     return "cooldown"
   elseif policy.over(e.total, p.total_bytes, cfg.margin_pct) then
     return "exhausted"
   elseif policy.over(e.roaming, p.roaming_bytes, cfg.margin_pct) then
     return "roaming_capped"
+  elseif roaming_saved(cfg, p, e, s) then
+    return "roaming_saved"
   elseif not p.enabled then
     return "disabled"
   elseif on_card == false then
@@ -86,7 +95,7 @@ function M.state(cfg, p, e, s, on_card, now)
 end
 
 function M.row(cfg, p, e, s, list, now)
-  local cooldown = type(e.cooldown_until) == "number" and now < e.cooldown_until and e.cooldown_until or nil
+  local cooldown = policy.cooldown_end(cfg, e, now)
   local on_card = nil
   if list then
     on_card = card.find(list, p.iccid) ~= nil

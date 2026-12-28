@@ -172,6 +172,43 @@ return {
     t.eq(policy.pick_target(three(), state, at(ESIM, NOW + 60), false), A, "expired")
   end,
 
+  ["pick_fresh: the first eligible with no hold running; all held, the one rejected first"] = function(t)
+    local function pick(a, b, c, exclude)
+      local state = { profiles = { [A] = a, [B] = b, [C] = c } }
+      return policy.pick_fresh(three(), state, at(ESIM), false, exclude)
+    end
+    local function held(s, seq)
+      return { save_hold_until = type(s) == "number" and NOW + s or s, save_hold_seq = seq }
+    end
+    t.eq({ pick(), pick(held(60)), pick(held(0)), pick(held("x")) }, { A, B, A, A }, "a hold that ended or is odd is none")
+    t.eq({ pick(held(90, 9), held(60, 7), held(70, 8)), pick(held(90, 9), held(60, 7), held(70, 8), B) }, { B, C })
+    t.eq(pick(held(60, 9), held(90, 7), held(70, 8)), B, "the order of rejection, not when a hold ends")
+    t.eq(pick(held(60, 1), held(60), held(60)), B, "a hold saved without a number is the oldest; a tie: list order")
+    t.eq(pick(held(0, 1), held(60, 2), held(60, 3)), A, "a hold that ended is none, whatever its number")
+    t.eq(pick(held(90, 2), { save_hold_until = NOW + 60, save_hold_seq = 1, cooldown_until = NOW + 1 },
+      { total = 10 * GB }), A, "eligible only")
+    t.eq(pick({ total = 10 * GB }, { total = 10 * GB }, { cooldown_until = NOW + 1 }), nil)
+  end,
+
+  ["fuse_allows: a fractional limit lets a switch start while fewer than that are recorded"] = function(t)
+    local function allows(limit, recorded, n)
+      local times = {}
+      for i = 1, recorded do
+        times[i] = NOW - i
+      end
+      return policy.fuse_allows({ max_switches_per_hour = limit }, { switch_times = times }, n, NOW)
+    end
+    t.eq({ allows(2, 1, 1), allows(2, 2, 1), allows(2.5, 2, 1), allows(2.5, 3, 1) }, { true, false, true, false })
+    t.eq({ allows(2, 0, 2), allows(2, 1, 2), allows(2.5, 1, 2), allows(2.5, 2, 2) }, { true, false, true, false })
+  end,
+
+  ["save_hold_s: six hours, or a full turn of the list when that is longer"] = function(t)
+    local function hold(minutes, timeout)
+      return policy.save_hold_s(three({ outage_minutes = minutes, switch_timeout_s = timeout }))
+    end
+    t.eq({ hold(10, 180), hold(57, 180), hold(60, 180), hold(240, 900) }, { 21600, 21600, 22140, 56700 })
+  end,
+
   ["outage: no registration or no IPv4 starts the timer"] = function(t)
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "none", has_ip = true })), NOW)
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "home", has_ip = false })), NOW)

@@ -62,6 +62,7 @@ local function validate_main(main, errors)
     { "enabled", true, false, "is not 0 or 1; switching disabled" },
     { "probe", true, true, "is not 0 or 1; using 1" },
     { "leave_seed", false, false, "is not 0 or 1; using 0" }, -- opt-in: leave an unconfigured setup profile
+    { "save_roaming", false, false, "is not 0 or 1; using 0" }, -- opt-in: at home, keep each profile's roaming data
   }) do
     local key, raw = spec[1], get(main, spec[1])
     cfg[key] = spec[2]
@@ -121,6 +122,14 @@ local function validate_main(main, errors)
         err(key, raw, "is not a number " .. range .. "; using " .. default)
       end
     end
+  end
+
+  -- Without outage failover, or with no fuse slot left for it, a saving switch to a profile without service could not
+  -- be undone. Worded for both readers: the event log, and the admin page, which refuses the save.
+  if cfg.save_roaming and (cfg.outage_minutes <= 0 or cfg.max_switches_per_hour < 2) then
+    cfg.save_roaming = false
+    errors[#errors + 1] = "main.save_roaming: needs outage_minutes above 0 and max_switches_per_hour of 2 or more, "
+      .. "to get back from a profile without service; saving roaming data stays off"
   end
 
   return cfg

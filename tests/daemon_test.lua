@@ -129,7 +129,8 @@ return {
     t.eq(c.dry_events[#c.dry_events], { at = T0, kind = "dry_run", iccid = B }, "returned, not logged")
     t.eq(h.events, {})
     t.eq(c.state.switch, nil)
-    t.eq(c.actions[#c.actions], { type = "enable", iccid = B }, "the engine's actions are kept for printing")
+    t.eq(c.actions[#c.actions], { type = "enable", iccid = B, reason = "total" },
+      "the engine's actions are kept for printing")
   end,
 
   ["adjust_done removes adjust.json after the save"] = function(t)

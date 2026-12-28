@@ -45,6 +45,12 @@ module.exports = (function () {
     return n >= 100 ? n.toFixed(0) : n.toFixed(1);
   };
 
+  // Where home data ends, as spoken: gbShort, or the exact format where that says 0.0 (at least its smallest step).
+  function homeGb(bytes) {
+    var short = H.gbShort(bytes);
+    return bytes > 0 && Number(short) === 0 ? H.gb3(Math.max(bytes, 1e6)) : short;
+  }
+
   // A limit as an input shows it: GB, at most 3 decimals, "" for no limit.
   H.limitInput = function (bytes) {
     return bytes == null ? "" : String(Math.round(Number(bytes) / 1e6) / 1000);
@@ -58,9 +64,18 @@ module.exports = (function () {
 
   H.order = function (s) { return s.profiles.map(function (p) { return p.iccid; }); };
 
-  // The recovery setting as the router reports it (seed.leave_seed), or null: a setting the router does not report is
-  // never shown or sent.
-  function leaveOf(s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; }
+  // The switches an older router may not report, by set_config field: the name in the page's view, and the part of the
+  // status that holds the field.
+  var OPTIONAL = {
+    leave_seed: { view: "leaveSeed", holder: function (s) { return s.seed; } },
+    save_roaming: { view: "saveRoaming", holder: function (s) { return s; } }
+  };
+
+  // An optional setting as the router reports it, or null: a setting the router does not report is never shown or sent.
+  function optionOf(s, k) {
+    var at = OPTIONAL[k].holder(s);
+    return at && typeof at[k] === "boolean" ? at[k] : null;
+  }
 
   function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
 
@@ -112,11 +127,13 @@ module.exports = (function () {
 
   H.reqMaster = function (s, v) { return v === s.enabled ? null : partial({ enabled: v }); };
 
-  // leave_seed only when the status reports it (a setting the router does not report is never sent).
-  H.reqRecovery = function (s, v) {
-    var cur = leaveOf(s);
-    return cur === null || v === cur ? null : partial({ leave_seed: v });
-  };
+  function reqOption(s, k, v) {
+    var cur = optionOf(s, k), req = {};
+    req[k] = v;
+    return cur === null || v === cur ? null : partial(req);
+  }
+  H.reqRecovery = function (s, v) { return reqOption(s, "leave_seed", v); };
+  H.reqSaveRoaming = function (s, v) { return reqOption(s, "save_roaming", v); };
 
   H.reqUse = function (p, v) { return (p.enabled !== false) === v ? null : partial({ profiles: [{ iccid: p.iccid, enabled: v }] }); };
 
@@ -156,11 +173,11 @@ module.exports = (function () {
   };
 
   // The optimistic value of a request (pure): what the page shows from the send until a get_status issued after it
-  // is accepted. { enabled?, leaveSeed?, edits: { iccid: sent fields }, removed: { iccid: true }, order? }.
+  // is accepted. { enabled?, leaveSeed?, saveRoaming?, edits: { iccid: sent fields }, removed: { iccid: true }, order? }.
   H.overlayOf = function (req) {
     var ov = { edits: {}, removed: {} };
     if (own(req, "enabled")) ov.enabled = req.enabled;
-    if (own(req, "leave_seed")) ov.leaveSeed = req.leave_seed;
+    Object.keys(OPTIONAL).forEach(function (k) { if (own(req, k)) ov[OPTIONAL[k].view] = req[k]; });
     (req.profiles || []).forEach(function (r) {
       var e = {};
       Object.keys(r).forEach(function (k) { if (k !== "iccid") e[k] = r[k]; });
@@ -180,7 +197,10 @@ module.exports = (function () {
   H.afterWrite = function (s, req) {
     var out = copy(s), rm = req.remove || [], unc = out.unconfigured || [];
     if (own(req, "enabled")) out.enabled = req.enabled;
-    if (own(req, "leave_seed") && out.seed) out.seed.leave_seed = req.leave_seed;
+    Object.keys(OPTIONAL).forEach(function (k) {
+      var at = OPTIONAL[k].holder(out);
+      if (own(req, k) && at) at[k] = req[k];
+    });
     out.profiles = out.profiles.filter(function (p) {
       if (rm.indexOf(p.iccid) < 0) return true;
       if (out.card_known !== false && p.on_card === true) {
@@ -214,7 +234,7 @@ module.exports = (function () {
   };
 
   // What the page shows (pure): the router's status under an overlay (ov) and the order mode's working order (work),
-  // as { enabled, leaveSeed, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
+  // as { enabled, leaveSeed, saveRoaming, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
   // names, then any it lacks in the router's order; a removal in flight is left out.
   H.view = function (s, ov, work) {
     ov = ov || { edits: {}, removed: {} };
@@ -222,8 +242,12 @@ module.exports = (function () {
     var want = (work || ov.order || stored).filter(function (k) { return stored.indexOf(k) >= 0; });
     var order = want.concat(stored.filter(function (k) { return want.indexOf(k) < 0; }))
       .filter(function (k) { return !rm[k]; });
-    return { enabled: own(ov, "enabled") ? ov.enabled : s.enabled, leaveSeed: own(ov, "leaveSeed") ? ov.leaveSeed : leaveOf(s),
-      order: order, edits: ov.edits || {} };
+    var out = { enabled: own(ov, "enabled") ? ov.enabled : s.enabled, order: order, edits: ov.edits || {} };
+    Object.keys(OPTIONAL).forEach(function (k) {
+      var name = OPTIONAL[k].view;
+      out[name] = own(ov, name) ? ov[name] : optionOf(s, k);
+    });
+    return out;
   };
 
   // The Remove dialog's line for the profile in use, as { key, values }, or null for another profile. The daemon never
@@ -334,9 +358,10 @@ module.exports = (function () {
 
   // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin), the visible text
   // and, only with a limit, the progressbar's values (percent) and its spoken text ("12.3 of 50.0 GB used").
-  H.bar = function (used, limit, marginPct) {
+  // homeEnd (optional, H.homeEnd): the bytes at which home data ends; its mark's place (percent), also spoken.
+  H.bar = function (used, limit, marginPct, homeEnd) {
     used = Number(used) || 0;
-    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal",
+    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal", mark: null,
       text: { key: "bar_no_limit", values: { used: H.gbShort(used) } }, progress: null };
     if (b.limit == null) return b;
     b.percent = b.limit > 0 ? Math.max(0, Math.min(100, used / b.limit * 100)) : 100;
@@ -344,7 +369,16 @@ module.exports = (function () {
     var values = { used: H.gbShort(used), limit: H.gbShort(b.limit) };
     b.text = { key: "bar_of", values: values };
     b.progress = { min: 0, max: 100, now: Math.round(b.percent), valueText: { key: "bar_aria", values: values } };
+    if (homeEnd == null) return b;
+    b.mark = homeEnd / b.limit * 100;
+    b.progress.valueText = { key: "bar_aria_home", values: Object.assign({ home: homeGb(homeEnd) }, values) };
     return b;
+  };
+
+  // Where a profile's home data ends (bytes): the total less the roaming cap, while Save roaming data is on (saving).
+  // null: nothing to mark (saving off or not reported, a limit missing, or no home data).
+  H.homeEnd = function (total, cap, saving) {
+    return saving === true && total != null && cap != null && cap >= 0 && cap < total ? total - cap : null;
   };
 
   // The attributes of a bar's track: a named progressbar with a limit; without one, decoration only.
@@ -372,6 +406,7 @@ module.exports = (function () {
       values: { time: H.clock(p.cooldown_until) }, tone: "warning" };
     if (st === "exhausted") return { key: "state_exhausted", tone: "error" };
     if (st === "roaming_capped") return { key: "state_roaming_capped", tone: "warning" };
+    if (st === "roaming_saved") return { key: "state_roaming_saved", tone: "plain" };
     if (st === "disabled") return { key: "state_disabled", tone: "plain" };
     if (st === "not_on_card") return { key: "state_not_on_card", tone: "error" };
     return { key: "state_ready", tone: "plain" };
@@ -393,7 +428,10 @@ module.exports = (function () {
       { iccid: iccid, name: "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
     var e = v.edits[iccid] || {};
     var f = H.formFor(p, e);
-    var limit = function (x) { return x === "" ? null : Number(x) * 1e9; };
+    // A limit in whole bytes: the one being saved, as the router will read it, else the router's exact one (the form's
+    // value is rounded).
+    var limit = function (k) { return !own(e, k) ? p[BYTES[k]] : e[k] === "" ? null : Math.round(Number(e[k]) * 1e9); };
+    var total = limit("total_gb"), cap = limit("roaming_gb");
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
     var name = H.mask(p.name) || H.last4(iccid);
@@ -402,8 +440,8 @@ module.exports = (function () {
       name: name, isSeed: p.is_seed === true,
       labels: H.rowLabels(name), refs: H.rowRefs(iccid),
       enabled: f.enabled, badge: H.badge(p),
-      total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
-      roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
+      total: H.bar(p.total_bytes, total, s.margin_pct, H.homeEnd(total, cap, v.saveRoaming)),
+      roaming: H.bar(p.roaming_bytes, cap, s.margin_pct),
       reset: resetDate ? { date: H.dateText(resetDate, s.today), repeat: f.repeat } : null,
       signal: sig ? H.signalView(p.signal_level, sig, s.now) : null,
       canSetUsage: s.adjust_pending !== true
@@ -495,14 +533,14 @@ module.exports = (function () {
   // The recovery switch is on the page: the card is on its Seed Profile, no switch is pending (the Seed Profile block is
   // hidden then) and the status reports leave_seed.
   H.recoveryShown = function (s) {
-    return !!s && !s.switch && s.active_kind === "seed" && leaveOf(s) !== null;
+    return !!s && !s.switch && s.active_kind === "seed" && optionOf(s, "leave_seed") !== null;
   };
 
   // The header's view model from the page's view (H.view): what runs now (now), the setup-profile part (seed) and the
   // freshness.
   H.headerView = function (s, v, ageS, sinceS) {
     return { enabled: v.enabled, leaveSeed: v.leaveSeed, showLeave: H.recoveryShown(s) && typeof v.leaveSeed === "boolean",
-      leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
+      saveRoaming: v.saveRoaming, showSave: typeof v.saveRoaming === "boolean", leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
       seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS) };
   };
 
@@ -544,7 +582,7 @@ module.exports = (function () {
   H.alertList = function (s) {
     var out = [], a = s.alerts || {}, line = H.nowLine(s).key;
     var inHeader = line === "now_using_unmanaged" || line === "now_seed";
-    ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
+    ["stock_cap", "exhausted", "roaming_spent", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
       if (k === "unmanaged" && inHeader) return;
       if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
     });
@@ -826,10 +864,13 @@ module.exports = (function () {
     W + ".esa-bar+.esa-bar{margin-top:10px}",
     W + ".esa-bar-label{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 8px;font-size:13px;color:var(--text-weak)}",
     W + ".esa-bar-label b{color:var(--text-regular);font-weight:400;white-space:nowrap}",
-    W + ".esa-track{height:6px;border-radius:3px;background:var(--background-badge);overflow:hidden;margin-top:5px}",
+    W + ".esa-rail{position:relative;margin-top:5px}",
+    W + ".esa-track{height:6px;border-radius:3px;background:var(--background-badge);overflow:hidden}",
     W + ".esa-track>span{display:block;height:100%;border-radius:3px;background:var(--primary)}",
     W + ".esa-bar.is-roaming .esa-track>span{background:var(--warning)}",
     W + ".esa-bar.is-full .esa-track>span{background:var(--error)}",
+    // Where home data ends. Beside the track, which clips; it stands out 3px above and below, so it shows on any fill.
+    W + ".esa-home-mark{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text-regular);box-shadow:0 0 0 1px var(--background-card);pointer-events:none}",
     // Hand-made cellular bars: the stock gl-wireless-signal draws a Wi-Fi fan. Decoration only; the word carries the level.
     W + ".esa-sig{display:inline-flex;align-items:center;gap:8px;color:var(--text-regular)}",
     W + ".esa-bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;flex:none}",
@@ -936,10 +977,22 @@ module.exports = (function () {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
+  // A secondary setting: a stock gl-switch beside its title and its help, tied by aria-describedby.
+  // o: { value, label, help, onChange, ref, disabled, off, staticClass }.
+  render.setting = function (h, o) {
+    var helpId = o.ref + "-help";
+    return h("div", { staticClass: o.staticClass || "esa-head-switch" }, [
+      render.toggle(h, o.value, o.label, o.onChange, { disabled: o.disabled, off: o.off, ref: o.ref, describedby: helpId }),
+      h("div", [h("div", { staticClass: o.staticClass ? "esa-strong-sm" : "esa-strong" }, o.label),
+        h("div", { staticClass: "esa-muted", attrs: { id: helpId } }, o.help)])
+    ]);
+  };
+
   // The header card: the master switch on the left, the current profile on the right: a group named by a hidden label
   // (no visible "Now"). Its status line and "Updated" use the line boxes of the switch's title and help, so each sits
-  // level with its counterpart. The recovery switch is a rare-case setting: it shows only on the Seed Profile, in that
-  // block under "Updated" (render.seed). Each switch applies at once.
+  // level with its counterpart. "Save roaming data" is under the master switch when the status reports it, and takes no
+  // input while that is off: the daemon then switches nothing. The recovery switch is a rare-case setting: it shows only
+  // on the Seed Profile, in that block under "Updated" (render.seed). Each switch applies at once.
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true),
@@ -949,7 +1002,8 @@ module.exports = (function () {
             { disabled: locked, ref: "esa-master" }),
           h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
             h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
-        ])]),
+        ]), hv.showSave ? render.setting(h, { value: hv.saveRoaming, label: t("save_roaming"), help: t("save_roaming_help"),
+          onChange: function (v) { vm.setSaveRoaming(v); }, disabled: locked, off: !hv.enabled, ref: "esa-save-roaming" }) : null]),
         h("div", { staticClass: "esa-head-right" }, [
           h("div", { staticClass: "esa-head-now", attrs: { role: "group", "aria-label": t("current_profile") } }, [
             h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
@@ -967,12 +1021,9 @@ module.exports = (function () {
     var t = vm.tr, out = sv.lines.map(function (l) {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
-    if (hv.showLeave) out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
-      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.setRecovery(v); },
-        { disabled: vm.saving, ref: "esa-leave", describedby: "esa-leave-help" }),
-      h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
-        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
-    ]));
+    if (hv.showLeave) out.push(render.setting(h, { value: hv.leaveSeed, label: t("leave_seed"),
+      help: t(hv.leaveHelp.key, hv.leaveHelp.values), onChange: function (v) { vm.setRecovery(v); }, disabled: vm.saving,
+      ref: "esa-leave", staticClass: "esa-head-switch esa-seed-switch" }));
     if (sv.rearm) {
       var id = sv.rearm.attemptId, attrs = { disabled: id === null || vm.rearming || vm.saving, loading: vm.rearming };
       if (id === null) attrs["aria-describedby"] = "esa-rearm-hint";
@@ -1002,7 +1053,10 @@ module.exports = (function () {
     return h("div", { staticClass: "esa-bar", class: ["is-" + kind, b.tone === "full" ? "is-full" : ""] }, [
       h("div", { staticClass: "esa-bar-label", attrs: b.progress ? { "aria-hidden": "true" } : {} },
         [h("span", label), h("b", t(b.text.key, b.text.values))]),
-      h("div", { staticClass: "esa-track", attrs: H.barAttrs(b, label, vt) }, [h("span", { style: { width: b.percent + "%" } })])
+      h("div", { staticClass: "esa-rail" }, [
+        h("div", { staticClass: "esa-track", attrs: H.barAttrs(b, label, vt) }, [h("span", { style: { width: b.percent + "%" } })]),
+        b.mark == null ? null : h("span", { staticClass: "esa-home-mark", style: { left: b.mark + "%" }, attrs: { "aria-hidden": "true" } })
+      ])
     ]);
   };
 
@@ -1579,6 +1633,9 @@ module.exports = (function () {
       },
       setMaster: function (v) { return this.apply(H.reqMaster(this.status, v), "master", { focus: "esa-master" }); },
       setRecovery: function (v) { return this.apply(H.reqRecovery(this.status, v), "recovery", { focus: "esa-leave" }); },
+      setSaveRoaming: function (v) {
+        return this.apply(H.reqSaveRoaming(this.status, v), "save_roaming", { focus: "esa-save-roaming" });
+      },
       // The Use switch of a row.
       setEnabled: function (iccid, v) {
         var p = this.liveOf(iccid);

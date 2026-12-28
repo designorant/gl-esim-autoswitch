@@ -50,6 +50,7 @@ function M.progress(ctx)
   if why then
     tick.log(ctx, "switch_failed", { from = sw.from, to = sw.to, reason = why, seconds = seconds })
     tick.cooldown(ctx, sw.to)
+    tick.hold(ctx, sw.to)
     finish(ctx, sw.from)
   end
 end
@@ -58,7 +59,7 @@ end
 -- "seed" the minutes the setup profile had no connection (seed.minutes).
 -- undo: dispatch.undo_of, taken before anything of the switch was recorded; attempt: the setup-profile latch's
 -- attempt_id when this switch set it (seed.latch). The record is prepared (dispatch.lua) until the daemon sends the
--- enable; the enable carries the attempt.
+-- enable; the enable carries the attempt and the reason (dispatch.check judges a save_roaming switch by its own rule).
 local function start(ctx, from, to, reason, undo, attempt)
   local s, now = ctx.s, ctx.obs.now
   undo.attempt, undo.slot = attempt, now
@@ -70,18 +71,38 @@ local function start(ctx, from, to, reason, undo, attempt)
     cause = reason == "outage" and ctx.outage_cause or nil,
     minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil }).with_enable = true -- logged with the enable
   tick.save(ctx)
-  tick.emit(ctx, { type = "enable", iccid = to, seed_attempt = attempt })
+  tick.emit(ctx, { type = "enable", iccid = to, seed_attempt = attempt, reason = reason })
+end
+
+-- With no other reason to leave and no outage timer running: the save_roaming switch (policy.save_target), which puts
+-- no cooldown on the profile it leaves. It needs two free fuse slots, so one always stays for a failover; without them it
+-- waits, with no alert. No target: stay, not `exhausted` (the profile still works; engine.lua raises roaming_spent).
+local function save_roaming(ctx, active)
+  local s = ctx.s
+  local target = s.outage_since == nil and policy.save_target(ctx.cfg, s, ctx.obs, active) or nil
+  if target and policy.fuse_allows(ctx.cfg, s, 2) and not ctx.obs.switch_veto then
+    start(ctx, active, target, "save_roaming", dispatch.undo_of(s, active))
+  end
+end
+
+-- Where to go from active: the first eligible profile in the list; with save_roaming on, a recently rejected one last.
+-- A Seed Profile recovery always takes the first: it has one attempt, and its countdown names that one (seed.track).
+local function target_for(ctx, active, reason)
+  local pick = ctx.cfg.save_roaming and reason ~= "seed" and policy.pick_fresh or policy.pick_target
+  return pick(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, active)
 end
 
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
 -- from an active profile that may not stay (policy.usable). A cooldown never moves the daemon off the active
 -- profile: it only bars targets. An outage that fails over logs `outage` and puts the profile it leaves in
--- cooldown, so it is not picked again soon. An unconfigured setup profile (card.kind "seed") is left only by the
--- setup-profile rule (seed.wants: reason "seed", latched before the switch starts, no cooldown); no other rule
+-- cooldown, so it is not picked again soon. A profile left after an outage or over its roaming cap also gets a save
+-- hold (tick.hold), and target_for picks where to go. An unconfigured setup profile (card.kind "seed") is left only by
+-- the setup-profile rule (seed.wants: reason "seed", latched before the switch starts, no cooldown); no other rule
 -- applies to it. With switching disabled, an unmanaged active profile or no reason to leave, no selection decision
--- applies, so exhausted and fuse clear. obs.switch_veto (set by the daemon) stops a switch before anything of it is
--- recorded: no outage cooldown or log, no latch, no switch. The outage and switch_start logs belong to the enable
--- (with_enable): the daemon logs them after the modem call, never for an enable it did not send.
+-- applies, so exhausted and fuse clear; the last thing tried then is save_roaming. obs.switch_veto (set by the
+-- daemon) stops a switch before anything of it is recorded: no outage cooldown or log, no latch, no switch. The
+-- outage and switch_start logs belong to the enable (with_enable): the daemon logs them after the modem call, never
+-- for an enable it did not send.
 function M.decide(ctx)
   local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
   local active = ctx.card
@@ -90,13 +111,13 @@ function M.decide(ctx)
   local managed = pcfg ~= nil and ctx.kind == "managed" -- a configured setup profile (class 1) included
   tick.alert(ctx, "unmanaged", not managed and not (ctx.kind == "seed" and seed.on(cfg)))
 
-  -- The stock cap cuts every profile alike, and with no interface nothing can be judged: no failover then.
-  -- A fired outage with no target (or the fuse blown) keeps its timer, so it fails over as soon as one is free.
+  -- No failover while it is paused (policy.failover_paused). A fired outage with no target (or the fuse blown) keeps
+  -- its timer, so it fails over as soon as one is free.
   local outage, reason = false, nil
   if ctx.kind == "seed" then
     reason = seed.wants(ctx)
   elseif cfg.enabled and managed then
-    outage = ctx.outage_fired and not (s.alerts.stock_cap or s.alerts.no_interface)
+    outage = ctx.outage_fired and not policy.failover_paused(s)
     local ok, why = policy.usable(cfg, pcfg, s.profiles[active], row, s.roaming)
     if not ok or outage then
       reason = why or "outage"
@@ -105,16 +126,19 @@ function M.decide(ctx)
   if not reason then
     tick.alert(ctx, "exhausted", false)
     tick.alert(ctx, "fuse", false)
+    if managed then
+      save_roaming(ctx, active)
+    end
     return
   end
-  local target = policy.pick_target(cfg, s, obs, s.roaming, active)
+  local target = target_for(ctx, active, reason)
   if not target then
     tick.alert(ctx, "exhausted", true)
     tick.alert(ctx, "fuse", false)
     return
   end
   tick.alert(ctx, "exhausted", false)
-  if #s.switch_times >= (cfg.max_switches_per_hour or 6) then
+  if not policy.fuse_allows(cfg, s, 1, obs.now) then
     tick.alert(ctx, "fuse", true)
     return
   end
@@ -126,6 +150,9 @@ function M.decide(ctx)
   if outage then
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause }).with_enable = true
+  end
+  if outage or reason == "roaming" then
+    tick.hold(ctx, active)
   end
   local attempt = nil
   if reason == "seed" then

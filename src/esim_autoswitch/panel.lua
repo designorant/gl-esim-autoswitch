@@ -7,6 +7,8 @@
 -- get_status(p, params) -> status. set_config(p, params) / set_usage(p, params) / rearm_seed(p, params) ->
 --   {ok = true} | {ok = false, errors = {...}}. A field that has no value is left out (JSON has no null here: the router's RPC
 --   layer rejects a null in the request, so the page never sends one back).
+-- roaming_known: whether the daemon has a roaming decision for the active profile (engine.lua's flag, the one it books
+--   by). false: none yet, and roaming is then false only because the page needs a value.
 -- The card's profile list and whether the service runs come from the daemon's live state copy (card.lua).
 
 local app = require("esim_autoswitch.app")
@@ -87,9 +89,9 @@ function M.get_status(p)
   local list = card.known(live, now, cfg.tick_s)
   local running = card.running(live, now, cfg.tick_s)
   local network = running and s.network_mcc or nil -- a stopped daemon's last network is stale
-  local enabled = nil -- unknown when the file cannot be read: the running daemon keeps its last good config
+  local enabled, save_roaming = nil, nil -- unknown when the file cannot be read: the daemon keeps its last good config
   if not unreadable then
-    enabled = cfg.enabled
+    enabled, save_roaming = cfg.enabled, cfg.save_roaming
   end
   -- What the active profile is (card.kind), from the fresh card list only: unknown without one.
   local kind, active_row = card.kind(cfg, list and { profiles = list } or nil)
@@ -101,12 +103,12 @@ function M.get_status(p)
     profiles[i].is_seed = r ~= nil and tonumber(r.class) == 1 -- the card's setup profile, used as a plan
   end
   return {
-    enabled = enabled, config_unreadable = unreadable,
+    enabled = enabled, save_roaming = save_roaming, config_unreadable = unreadable,
     service_running = running, network_mcc = network, network_country = countries.by_mcc(network),
     has_state = loaded ~= nil,
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
     config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
-    roaming = s.roaming == true, profiles = profiles, tick_s = cfg.tick_s,
+    roaming = s.roaming == true, roaming_known = type(s.roaming) == "boolean", profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
     active_kind = kind, active_label = active_row and util.display_name(active_row.name) or nil,
     seed = seed_of(cfg, s, list, running and p.read_file(paths.stop) == nil, kind, active_row, now,

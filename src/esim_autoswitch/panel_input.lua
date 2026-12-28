@@ -1,12 +1,15 @@
 -- Checks the admin page's input before anything is written. Pure: reads only its arguments.
--- config(params) -> {enabled = bool|nil, leave_seed = "1"|"0"|nil, profiles = {{iccid, <option> = string}...},
---   remove = {iccid...} | nil} | nil, errors. params: {enabled = bool, leave_seed = bool or 1/0, profiles = {{iccid, name,
---   enabled, total_gb, roaming_gb, next_reset, repeat, home_mcc}...}, remove = {iccid...}} with profiles in
---   priority order; profiles must be a JSON array. remove (optional, default empty) is a JSON array of ICCIDs to
---   take off the managed list: valid, not repeated and not also in profiles. The globals (enabled, leave_seed) are optional:
---   an absent one is left out, and the writer keeps its stored value. Only iccid is required in a profile. A sent option comes
---   back as the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent
---   one is left out, and the writer keeps its stored value. The result still goes through config.validate.
+-- SWITCHES: the global on/off options sent as a boolean or 1/0 and returned as "1"|"0" (switch); panel_config writes
+--   the same list.
+-- config(params) -> {enabled = bool|nil, leave_seed, save_roaming = "1"|"0"|nil,
+--   profiles = {{iccid, <option> = string}...}, remove = {iccid...} | nil} | nil, errors.
+--   params: {enabled = bool, leave_seed, save_roaming = bool or 1/0, profiles = {{iccid, name, enabled, total_gb,
+--   roaming_gb, next_reset, repeat, home_mcc}...}, remove = {iccid...}} with profiles in priority order; profiles
+--   must be a JSON array. remove (optional, default empty) is a JSON array of ICCIDs to take off the managed list:
+--   valid, not repeated and not also in profiles. The globals (enabled and SWITCHES) are optional: an absent one is
+--   left out, and the writer keeps its stored value. Only iccid is required in a profile. A sent option comes back as
+--   the string UCI stores; "" (for every option but iccid and enabled) means delete the option; an absent one is left
+--   out, and the writer keeps its stored value. The result still goes through config.validate.
 --   partial (optional boolean): profiles may be left out and lists only the profiles to change or add (the writer
 --   leaves the rest and the stored order alone). order (optional): a JSON array of distinct ICCIDs, the complete
 --   wanted order (the writer checks it names exactly the stored ICCIDs after the adds and removes). The result
@@ -23,6 +26,7 @@ local M = {}
 
 M.MAX_PROFILES = 32
 M.MAX_NAME = 32
+M.SWITCHES = { "leave_seed", "save_roaming" }
 -- The characters view.discover keeps in a name, and a subset of what the router's RPC layer lets through.
 M.NAME_PATTERN = "^[%w %._%-]+$"
 local REPEATS = { monthly = true, ["30d"] = true, none = true }
@@ -117,6 +121,19 @@ local function profile(rp, where, errors)
   return out
 end
 
+-- params[key], one of SWITCHES, as the string UCI stores; nil when not sent (or refused, with an error).
+local function switch(params, key, errors)
+  local v = params[key]
+  if v == true or v == 1 then
+    return "1"
+  elseif v == false or v == 0 then
+    return "0"
+  elseif v ~= nil then
+    errors[#errors + 1] = key .. " must be true or false (or 1 or 0)"
+  end
+  return nil
+end
+
 function M.config(params)
   local errors = {}
   if type(params) ~= "table" then
@@ -125,13 +142,9 @@ function M.config(params)
   if params.enabled ~= nil and type(params.enabled) ~= "boolean" then
     errors[#errors + 1] = "enabled must be true or false"
   end
-  local leave = params.leave_seed
-  if leave == true or leave == 1 then
-    leave = "1"
-  elseif leave == false or leave == 0 then
-    leave = "0"
-  elseif leave ~= nil then
-    errors[#errors + 1] = "leave_seed must be true or false (or 1 or 0)"
+  local switches = {}
+  for _, key in ipairs(M.SWITCHES) do
+    switches[key] = switch(params, key, errors)
   end
   if params.partial ~= nil and type(params.partial) ~= "boolean" then
     errors[#errors + 1] = "partial must be true or false"
@@ -162,8 +175,12 @@ function M.config(params)
   if #errors > 0 then
     return nil, errors
   end
-  return { enabled = params.enabled, leave_seed = leave, profiles = profiles, remove = remove,
+  local out = { enabled = params.enabled, profiles = profiles, remove = remove,
     partial = params.partial == true or nil, order = order }
+  for key, value in pairs(switches) do
+    out[key] = value
+  end
+  return out
 end
 
 -- The checked order list (distinct valid ICCIDs), or nil when none was sent.

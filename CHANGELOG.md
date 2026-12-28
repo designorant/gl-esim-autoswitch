@@ -1,0 +1,28 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new feature raises the middle number and a fix the last one.
+
+## 0.2.0 - 2026-12-28
+
+- **Save roaming data** (`save_roaming`, off by default). At home, the daemon moves to the next profile before home use
+  eats into a profile's roaming data. When no profile has home data left it stays online and shows a warning. The admin
+  page has a switch for it, a "Kept for roaming" state and a line on the Total bar where home data ends.
+- **Home Assistant sensors** over MQTT, off by default: usage per profile, network, signal and alerts. They run as their own service.
+
+Upgrading keeps your settings and usage. Run `scripts/install.sh root@<router>` again.
+
+## 0.1.0 - 2026-12-07
+
+First release, for the SIMPoYo eSIM Physical Card in a GL.iNet cellular router. Tested on a GL-X3000 with firmware 4.8.5.
+
+- **Usage per eSIM profile**, in total and while roaming. You can correct either figure by hand.
+- **Limits and resets**: a total limit, a roaming cap inside it and a reset date for each profile. Resets repeat monthly
+  or every 30 days.
+- **Automatic switching** to the next profile in your order when a limit or roaming cap is near, or after a set time without
+  service. It also notices a connection that passes no data. A cooldown and an hourly limit stop it switching back and forth.
+- **Roaming detection** from the network and each profile's home country, with a manual override.
+- **Admin page** in the router's own panel, Applications > eSIM Auto Switch: usage bars, signal, order, limits and recent
+  events. Changes save as you make them.
+- **Seed Profile recovery**, off by default: leaves the card's Seed Profile once when it has no mobile connection.
+- **Command line**: `esim-autoswitchd` shows the status and log, and finds the profiles on the card.
+- **Installer** over SSH that puts the old version back if an upgrade fails.

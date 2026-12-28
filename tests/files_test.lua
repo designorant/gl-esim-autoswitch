@@ -1,5 +1,7 @@
 -- files/esim_autoswitch.config: the shipped defaults match config.lua's, and the example profile is valid.
+-- files/esim_autoswitch_mqtt.config: the same for mqtt_config.lua.
 local config = require("esim_autoswitch.config")
+local mqtt_config = require("esim_autoswitch.mqtt_config")
 
 local function read(path)
   local f = assert(io.open(path, "rb"))
@@ -55,5 +57,19 @@ return {
     t.eq(errors, {})
     t.eq(cfg.profiles[1].total_bytes, 50e9)
     t.eq(cfg.profiles[1].repeat_rule, "monthly")
+  end,
+
+  ["default publisher config: off, at mqtt_config.lua's defaults, only the host missing"] = function(t)
+    local s = sections(read("files/esim_autoswitch_mqtt.config"))
+    t.eq(#s, 1)
+    t.eq(s[1].type, "mqtt")
+    local cfg, errors = mqtt_config.validate(s[1].options)
+    t.eq(errors, { "host: is not set" })
+    t.eq(cfg.enabled, false)
+    t.eq(cfg, (mqtt_config.validate({})))
+    for _, key in ipairs({ "enabled", "host", "port", "username", "password", "interval_s", "discovery_prefix",
+      "device_id" }) do
+      t.ok(s[1].options[key], key)
+    end
   end,
 }

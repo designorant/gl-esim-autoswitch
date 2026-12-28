@@ -2,7 +2,8 @@
 -- Never mutates its inputs and does no I/O; time comes in obs.now (epoch seconds) and obs.today ("YYYY-MM-DD").
 -- A tick whose obs.now is not a finite number returns the state it was given, not even normalized, and no actions.
 -- Actions run in list order: {type="log", event}, {type="save"} (persist the returned state'),
--- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid}. At most one save per tick, always before enable. A log action with
+-- {type="adjust_done"} (delete adjust.json), {type="rearm_done"} (delete rearm.json), {type="enable", iccid,
+-- reason, seed_attempt}. At most one save per tick, always before enable. A log action with
 -- with_enable (outage, switch_start) belongs to the enable: the daemon logs it after it sends that enable.
 
 local dates = require("esim_autoswitch.dates")
@@ -30,6 +31,13 @@ local function clear_cooldown(s, iccid)
   local e = s.profiles[iccid]
   if e then
     e.cooldown_until = nil
+  end
+end
+
+local function clear_hold(s, iccid)
+  local e = s.profiles[iccid]
+  if e then
+    state.copy_hold(e, nil)
   end
 end
 
@@ -75,6 +83,7 @@ local function book(ctx)
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
       s.outage_since = nil
       clear_cooldown(s, ctx.card) -- the owner chose it
+      clear_hold(s, ctx.card)
     end
     s.active_iccid = ctx.card
     learn_home(ctx)
@@ -150,7 +159,8 @@ end
 
 -- A jump in obs.now since the last tick beyond max(300 s, 10 ticks), either way (a clock step or a long pause),
 -- restarts a running outage timer and a pending switch's timer, so neither fires on that tick. The first tick ever
--- (no last_tick_at) is not a step.
+-- (no last_tick_at) is not a step. Saved times are never
+-- rewritten: the clock may be right again on the next tick (policy.lua, CLOCK_SLACK_S).
 local function clock_step(ctx)
   local s, now = ctx.s, ctx.obs.now
   if s.last_tick_at == nil or math.abs(now - s.last_tick_at) <= math.max(300, 10 * (ctx.cfg.tick_s or 30)) then
@@ -195,6 +205,20 @@ local function forget(ctx)
   end
 end
 
+-- Alert roaming_spent, set here alone, once per tick and whatever decide did: the active profile's home data is used
+-- (policy.home_spent), no switch is pending and save_target finds no other. A tick without a card reading or byte
+-- counters cannot tell whether another could take over, so it only clears the alert, never raises it.
+local function roaming_spent(ctx)
+  local s, cfg, active = ctx.s, ctx.cfg, ctx.s.active_iccid
+  local spent = s.switch == nil and active ~= nil
+    and policy.home_spent(cfg, util.find_profile(cfg, active), s.profiles[active], s.roaming)
+  if not spent then
+    tick.alert(ctx, "roaming_spent", false)
+  elseif ctx.card and ctx.obs.bytes ~= nil then
+    tick.alert(ctx, "roaming_spent", policy.save_target(cfg, s, ctx.obs, active) == nil)
+  end
+end
+
 function M.tick(cfg, prev, obs)
   if type(obs) ~= "table" or not finite(obs.now) then
     return prev, {}
@@ -210,10 +234,11 @@ function M.tick(cfg, prev, obs)
   ctx.switching_at_start, ctx.kind, ctx.kind_row = switching_at_start, card.kind(cfg, obs.esim)
 
   -- Order: resolve a prepared switch (before anything reads it), clock step, book bytes, outage timer, switch progress (settles pending bytes), forget (profiles not in the
-  -- config), latch.settle, resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that began
-  -- mid-switch, unless progress abandoned a resumed switch), flush. The stock_cap and no_interface alerts (no byte counters: the configured interface does
-  -- not exist) are set before decide, which pauses outage failover while either is on. The setup-profile timer
-  -- (seed.track) runs on every tick, after those alerts, and reads ctx.kind (card.kind of this tick's reading).
+  -- config), latch.settle, resets, adjust (so a correction is final), signal, alerts, decide (never in a tick that
+  -- began mid-switch, unless progress abandoned a resumed switch), the roaming_spent alert, flush. The stock_cap and
+  -- no_interface alerts (no byte counters: the configured interface does not exist) are set before decide, which
+  -- pauses outage failover while either is on. The setup-profile timer (seed.track) runs on every tick, after those
+  -- alerts, and reads ctx.kind (card.kind of this tick's reading).
   clock_step(ctx)
   book(ctx)
   track_outage(ctx)
@@ -235,6 +260,7 @@ function M.tick(cfg, prev, obs)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
   end
+  roaming_spent(ctx)
   flush(ctx)
   s.network_mcc = util.valid_mcc(obs.mcc) and obs.mcc or nil -- the serving network, for status; no save of its own
   s.network_reg = state.REGS[obs.reg] and obs.reg or nil -- its registration, for the countdown (countdown.lua)

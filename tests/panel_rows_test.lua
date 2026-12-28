@@ -48,6 +48,36 @@ return {
     t.eq(rows.state(CFG, unlimited, { total = 9e12, roaming = 9e12 }, s, true, now), "ready")
   end,
 
+  ["state: roaming_saved for an unused profile whose home data is spent, judged at home as the daemon would"] =
+    function(t)
+      local cfg = { margin_pct = 5, save_roaming = true } -- 100 with a cap of 40: 60 at home, spent at 57
+      local home = { active_iccid = F.B, roaming = false, network_reg = "home" }
+      local function at(e, s, p, c)
+        return rows.state(c or cfg, p or prof(), e, s or home, true, 1000)
+      end
+      t.eq(at({ total = 57 }), "roaming_saved")
+      t.eq(at({ total = 56 }), "ready")
+      t.eq(at({ total = 57, roaming = 1 }), "ready", "roaming use does not count against the home data")
+      t.eq(at({ total = 57 }, nil, prof({ enabled = false })), "roaming_saved", "before disabled")
+      t.eq(at({ total = 95 }), "exhausted")
+      t.eq(at({ total = 95 - 1, roaming = 38 }), "roaming_capped")
+      t.eq(at({ total = 57, cooldown_until = 1001 }), "cooldown")
+      t.eq(at({ total = 57 }, { active_iccid = F.A, roaming = false }), "active")
+      t.eq(at({ total = 57 }, nil, nil, CFG), "ready", "save_roaming off")
+      t.eq(at({ total = 57 }, { active_iccid = F.B, roaming = true, network_reg = "roaming" }), "ready", "abroad")
+      t.eq(at({ total = 57 }, { active_iccid = F.B }), "ready", "roaming unknown")
+      t.eq(at({ total = 57 }, { active_iccid = F.B, roaming = false }), "roaming_saved", "the active profile's flag")
+      t.eq(at({ total = 57 }, { active_iccid = F.B, roaming = false, network_mcc = "214" }, prof({ home_mcc = "234" })),
+        "ready", "it would roam on this network")
+    end,
+
+  ["get_status: save_roaming as configured, absent when the config is unreadable"] = function(t)
+    t.eq(panel.get_status((P.router({}))).save_roaming, false)
+    t.eq(panel.get_status((P.router({}, nil, { uci = { main = { [".type"] = "main", [".index"] = 0,
+      save_roaming = "1" } } }))).save_roaming, true)
+    t.eq(panel.get_status((P.router({}, nil, { uci = false }))).save_roaming, nil)
+  end,
+
   ["get_status: signal_level, percentages, state per profile; now, tick_s, roaming, active_name on top"] =
   function(t)
     local s = C.state({ roaming = true, card = P.CARD, card_at = C.T0,

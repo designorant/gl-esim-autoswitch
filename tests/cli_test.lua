@@ -24,6 +24,16 @@ return {
     no_full_iccid(t, out)
   end,
 
+  ["status: the saving line under Switching, only while save_roaming is on"] = function(t)
+    local p, out = router({ [LIVE] = state() })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.eq(find(out, "^Saving"), nil)
+    p, out = router({ [LIVE] = state() }, nil, { uci = { main = { [".type"] = "main", [".index"] = 0,
+      save_roaming = "1" }, a = C.UCI.a } })
+    t.eq(cli.main({ "status" }, p), 0)
+    t.eq({ out[1], out[2] }, { "Switching: on", "Saving roaming data: on" })
+  end,
+
   ["status and log show the card's current name; the config name only without a fresh card list"] = function(t)
     local list = { { iccid = F.A, class = 2, name = "Renamed", active = true } }
     local ev = '{"at":' .. T0 .. ',"kind":"switch_done","from":"' .. F.B .. '","to":"' .. F.A .. '","seconds":3}\n'
@@ -126,7 +136,7 @@ return {
     end
     t.eq(cli.main({ "once", "--dry-run" }, p), 0)
     t.eq(fs.files, before, "no file written or removed")
-    t.eq(out[#out], '{"iccid":"...' .. F.B:sub(-4) .. '","type":"enable"}', "ICCIDs masked")
+    t.eq(out[#out], '{"iccid":"...' .. F.B:sub(-4) .. '","reason":"total","type":"enable"}', "ICCIDs masked")
     t.ok(find(out, '"switch_start"'), table.concat(out, "\n"))
     for _, c in ipairs(calls) do
       t.ok(not c.cmd:find('"enable"'), "no enable request")

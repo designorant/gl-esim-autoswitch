@@ -59,6 +59,30 @@ return {
     t.eq(r, { ok = false, errors = { "enabled must be true or false" } })
   end,
 
+  ["save_roaming alone is written and nothing else; sent again unchanged it writes nothing"] = function(t)
+    local p, cur = P.router({})
+    t.eq(panel.set_config(p, { partial = true, save_roaming = true }), { ok = true })
+    local want = P.cursor(C.UCI).work
+    want.main.save_roaming = "1"
+    t.eq(cur.committed, want)
+    cur.ops = {}
+    t.eq(panel.set_config(p, { partial = true, save_roaming = 1 }), { ok = true })
+    t.eq(sets_of(cur, "save_roaming"), 0)
+    t.eq(panel.set_config(p, { partial = true, save_roaming = false }), { ok = true })
+    t.eq(cur.committed.main.save_roaming, "0")
+    t.eq(panel.set_config(p, { partial = true, save_roaming = "yes" }),
+      { ok = false, errors = { "save_roaming must be true or false (or 1 or 0)" } })
+  end,
+
+  ["save_roaming is refused, with the reason, while outage failover is off"] = function(t)
+    local sections = P.cursor(C.UCI).work
+    sections.main.outage_minutes = "0"
+    local p, cur = P.router({}, nil, { sections = sections })
+    local r = panel.set_config(p, { partial = true, save_roaming = true })
+    t.eq({ r.ok, #r.errors, cur.committed }, { false, 1, nil })
+    t.ok(r.errors[1]:find("needs outage_minutes above 0", 1, true), r.errors[1])
+  end,
+
   ["input.config leaves an unsent global out; a request without profiles is refused as before"] = function(t)
     t.eq(input.config({ profiles = {} }), { profiles = {} })
     t.eq(input.config({ enabled = false, profiles = {} }), { enabled = false, profiles = {} })

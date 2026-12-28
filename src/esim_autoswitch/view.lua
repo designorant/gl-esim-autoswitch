@@ -9,10 +9,10 @@ local countries = require("esim_autoswitch.countries")
 local seed = require("esim_autoswitch.seed")
 local latch = require("esim_autoswitch.latch")
 local countdown = require("esim_autoswitch.countdown")
+local ALERTS = require("esim_autoswitch.state").ALERTS
 
 local M = {}
 
-local ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
 local TIME = "%Y-%m-%d %H:%M:%S"
 
 -- s with every run of 12 or more digits cut to "..." and its last 4 digits (util.mask).
@@ -61,12 +61,12 @@ local function country(mcc)
   return c and c.name or mcc or "-"
 end
 
-local function row(p, e, state, now, name)
+local function row(cfg, p, e, state, now, name)
   local flags = {}
   if state.active_iccid == p.iccid then
     flags[#flags + 1] = "active"
   end
-  if type(e.cooldown_until) == "number" and now < e.cooldown_until then
+  if policy.cooldown_end(cfg, e, now) then
     flags[#flags + 1] = "cooldown"
   end
   if not p.enabled then
@@ -106,7 +106,7 @@ end
 -- state.network_mcc's country when set (the CLI clears it unless the daemon runs); each row its home country
 -- (policy.home: the config home_mcc, else the learned one). Callers mask
 -- the lines. unreadable: the config file could not be read, so cfg is only the defaults and the running service may
--- differ from it: the switching line is left out. name_of(iccid) -> the name shown (card.namer); default: the
+-- differ from it: the switching and saving lines are left out. name_of(iccid) -> the name shown (card.namer); default: the
 -- config name.
 function M.status(cfg, state, now, date, unreadable, name_of)
   name_of = name_of or function(iccid)
@@ -121,6 +121,9 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     add("config: unreadable (the running service keeps its last good config)")
   else
     add("Switching: " .. (cfg.enabled and "on" or "off (main.enabled is 0: counting only)"))
+    if cfg.save_roaming then
+      add("Saving roaming data: on")
+    end
   end
   if type(state) ~= "table" then
     add("No state yet: the daemon has not saved one.")
@@ -135,7 +138,7 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     .. pad("Used / limit GB", 20) .. "  "
     .. pad("Roaming / cap GB", 20) .. "  " .. pad("Next reset", 10) .. "  Flags")
   for _, p in ipairs(cfg.profiles or {}) do
-    add(row(p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))
+    add(row(cfg, p, type(profiles[p.iccid]) == "table" and profiles[p.iccid] or {}, state, now, name_of(p.iccid)))
   end
   if type(state.active_iccid) == "string" and not util.find_profile(cfg, state.active_iccid) then
     add("Active profile " .. state.active_iccid .. " is not in the config.")

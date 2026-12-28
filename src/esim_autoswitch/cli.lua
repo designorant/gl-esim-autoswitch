@@ -3,7 +3,8 @@
 -- p.print, errors to p.warn (stderr).
 -- run, once (without --dry-run) and flush take the lock first: held by another process, they print
 -- "esim-autoswitchd: already running" and exit 3; a lock that cannot be taken for another reason exits 1.
--- status, log, discover, rearm, version and once --dry-run take no lock.
+-- status, log, discover, rearm, version, once --dry-run and mqtt --print take no lock. mqtt and mqtt --remove take
+-- the publisher's own lock, p.acquire_mqtt_lock() (mqtt_cli.lua), never this one.
 -- status, once and log never print a full ICCID: status and once mask every line, log prints each event in plain
 -- words, masked (view.event, event_text.lua). discover prints full ICCIDs, because the config needs them.
 
@@ -28,6 +29,10 @@ M.USAGE = {
   "  log [n]           the last n events, oldest first (default 20)",
   "  rearm             let the service leave the Seed Profile again after its one attempt (leave_seed)",
   "  rearm --attempt <id>  the same, only for that attempt (get_status's seed.attempt_id); prints one JSON line",
+  "  mqtt              publish read-only status to an MQTT broker for Home Assistant, until stopped (the",
+  "                    esim_autoswitch_mqtt init script runs this; settings: /etc/config/esim_autoswitch_mqtt)",
+  "  mqtt --print      print both messages; sends and writes nothing",
+  "  mqtt --remove     remove the device from Home Assistant; exits 3 while the publisher runs",
   "  version           the installed version",
 }
 
@@ -194,6 +199,14 @@ function commands.rearm(p, a, args)
   end
   p.print("Rearm requested: the service applies it on its next check (see `esim-autoswitchd log`).")
   return 0
+end
+
+function commands.mqtt(p, _, args)
+  local mode = require("esim_autoswitch.mqtt_cli").mode(args)
+  if mode == nil then
+    return usage(p, 2)
+  end
+  return mode(p)
 end
 
 function commands.version(p, _, args)

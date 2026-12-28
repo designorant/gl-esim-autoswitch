@@ -45,11 +45,15 @@ Other supported models may differ in modem and interface names.
   Resets repeat monthly or every 30 days.
 - Automatic switch to another profile, in list order, when a limit is reached or
   after a set time without service.
+- Optional: roaming data saved for a trip. At home, the daemon moves on before
+  home use eats into it.
 - Roaming detected from the modem's registration state and serving network,
   with a manual override.
 - A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
   (firmware 4.8.5 only; see [Admin page](#admin-page)).
 - The last signal seen on each profile.
+- Optional: the status in Home Assistant, over MQTT. View only, off by default and not yet tried on a router
+  (see [Home Assistant](#home-assistant)).
 - The card's Seed Profile is recognised. The daemon leaves it only if you turn that on, or manages it like any
   profile once you add it to the list (see [The Seed Profile](#the-seed-profile)).
 
@@ -78,8 +82,9 @@ The script copies the files over one SSH session, enables and starts the
 service, and prints `esim-autoswitchd status`. On an upgrade it checks the new
 files before it stops the service and swaps them in, and keeps the old copies
 until the new service runs and answers `status`. If a step up to then fails,
-the script puts the old files and service back and exits non-zero. The router
-side is `scripts/install-remote.sh`. `scripts/install.sh --dry-run root@<router>`
+the script puts the old files and services back and exits non-zero. The Home
+Assistant publisher starts last. If it fails, the script prints a warning and
+leaves the rest installed. The router side is `scripts/install-remote.sh`. `scripts/install.sh --dry-run root@<router>`
 prints what it would install and connects to nothing. `--no-ui` installs the
 daemon without the admin page; admin page files already on the router stay as
 they are.
@@ -92,7 +97,9 @@ It installs:
 | `/usr/sbin/esim-autoswitchd` | The daemon and its commands |
 | `/etc/init.d/esim_autoswitch` | The procd service |
 | `/etc/config/esim_autoswitch` | The config, only when it does not exist |
-| `/lib/upgrade/keep.d/esim_autoswitch` | The firmware upgrade keep list: every path below, the state directory and the enable link |
+| `/etc/init.d/esim_autoswitch_mqtt` | The Home Assistant publisher's procd service |
+| `/etc/config/esim_autoswitch_mqtt` | The publisher's config, readable by root only. Installed only when it does not exist, with the publisher off |
+| `/lib/upgrade/keep.d/esim_autoswitch` | The firmware upgrade keep list: every path in this table, the state directory and the enable links |
 | `/usr/lib/oui-httpd/rpc/esim_autoswitch` | The admin page's backend (skipped with `--no-ui`) |
 | `/www/views/gl-sdk4-ui-esim_autoswitch.common.js.gz` | The admin page (skipped with `--no-ui`) |
 | `/usr/share/oui/menu.d/esim_autoswitch.json` | Its menu entry (skipped with `--no-ui`) |
@@ -130,6 +137,7 @@ option, so an option set to `''` reads as its default.
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
 | `leave_seed` | `0` | `1` lets the daemon leave the card's Seed Profile, when it is not in the config, after a time with no mobile connection: once, until you rearm it. Off by default, because the daemon cannot tell whether you are installing a profile. See [The Seed Profile](#the-seed-profile). |
+| `save_roaming` | `0` | `1` saves roaming data: at home, the daemon moves to the next profile before home use eats into it. Needs `outage_minutes` above `0` and `max_switches_per_hour` of `2` or more; otherwise it stays off and the daemon logs why. See [How it decides](#how-it-decides). |
 | `probe` | `1` | `1` pings out of the cellular interface to check that data passes. `0` turns the probe off. |
 | `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. |
 | `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
@@ -174,14 +182,30 @@ The daemon runs one tick every `tick_s` seconds.
   separately.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
-  `outage_minutes`. Nothing else moves it, a cooldown included. It then picks
-  the first eligible profile from the top of the list. The card's Seed Profile,
-  when it is not in the config, follows its own rule (see
+  `outage_minutes`. It then picks the first eligible profile from the top of the
+  list. `save_roaming` adds one more reason and tries profiles that just failed
+  last (below). Nothing else moves it, a cooldown included. The card's Seed
+  Profile, when it is not in the config, follows its own rule (see
   [The Seed Profile](#the-seed-profile)).
 - **Limits.** A profile runs out when its total use reaches `total_gb` less the
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
   roaming cap is still usable at home.
+- **Saving roaming data.** At home, with `save_roaming 1`, the daemon leaves a
+  profile once its home use reaches `total_gb` less `roaming_gb`, less the margin.
+  With 50 GB in total and 30 GB of it for roaming, that is 20 GB, or 19 GB with
+  the 5% margin. It moves to the first eligible profile that still has home data.
+  This is a preference: when no profile has home data left, the daemon stays
+  where it is, keeps the router online and raises `roaming_spent`. It also stays
+  while the `stock_cap` or `no_interface` alert is on. It never leaves a profile
+  for this reason while you roam, while the daemon cannot tell, or when the
+  profile lacks one of the two limits. When a profile loses service or reaches
+  its roaming cap, or a switch to it fails, the daemon does not move to it to
+  save data for six hours (longer with a long `outage_minutes`), unless you
+  switch to it by hand first. In that time every switch but a Seed Profile
+  recovery, also abroad, takes it after the others, the one rejected longest ago
+  first. Set it at home before a trip: it cannot bring back roaming data you
+  have already used.
 - **Roaming.** `location home` or `roaming` forces the answer. Otherwise a
   profile roams when its home country code (MCC) differs from the serving
   network's; when either is unknown, the modem's registration decides. The
@@ -198,8 +222,8 @@ The daemon runs one tick every `tick_s` seconds.
   service, when you switch to it by hand, or at its reset.
 - **No service.** The active profile is out of service when it has no mobile
   network, no IPv4 address, or no reply to the data probe. After
-  `outage_minutes` out of service the daemon switches to the first eligible
-  profile and puts the one it leaves in cooldown. With none eligible it stays
+  `outage_minutes` out of service the daemon switches to another profile and
+  puts the one it leaves in cooldown. With none eligible it stays
   and raises `exhausted`. While the `stock_cap` or `no_interface` alert is on,
   it does not fail over.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
@@ -215,7 +239,8 @@ The daemon runs one tick every `tick_s` seconds.
   switch the restart interrupted is settled on the first good reading of the
   card.
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
-  Past that the daemon raises the `fuse` alert and stays where it is.
+  Past that the daemon raises the `fuse` alert and stays where it is. A switch
+  that saves roaming data always leaves one of them free for a failover.
 - **All profiles used up.** The daemon stays on the active profile, keeps
   counting and raises the `exhausted` alert. It switches again when a profile
   becomes eligible: after a reset, a config change or the end of a cooldown.
@@ -262,15 +287,20 @@ browser tab once to see the menu entry. The page shows:
 - An **Automatic switching** switch (`main.enabled`) and, beside it, what the router uses now ("Using EE ·
   roaming in Spain" or "· at home") and how fresh the router's state is ("Updated 12 s ago", with a warning
   once the state is older than three ticks).
+- Under it, a **Save roaming data** switch (`main.save_roaming`). It takes no input while Automatic switching is
+  off.
 - While the card is on its Seed Profile and the list does not hold it, the header says so and shows a
   **Leave the Seed Profile automatically** switch (`main.leave_seed`), which applies at once.
   The switch appears only while the card is on its Seed Profile; otherwise set `leave_seed` in the config
   file. The header also shows the recovery state: off, a countdown to the switch, or, after the one attempt, a
   warning with a **Rearm** button.
-- Warnings while an alert is on, and any config error.
+- Warnings while an alert is on, and any config error. One says that the profile in use has used its home data and
+  no other can take over, so use at home now comes out of its roaming data.
 - A table of the profiles in switching order, under the name the card has now (rename it in eSIM Management):
-  its state ("Skipped until 07:58" when the profile lost service or a switch to it failed), usage bars for the
-  total and for roaming, the next reset, the last signal, a **Use** switch, and a "⋯" menu with **Edit**
+  its state ("Skipped until 07:58" when the profile lost service or a switch to it failed, "Kept for roaming" when
+  its home data is used and the rest is saved for a trip), usage bars for the
+  total and for roaming (while `save_roaming` is on, a line on the Total bar marks where home data ends),
+  the next reset, the last signal, a **Use** switch, and a "⋯" menu with **Edit**
   (limits, reset date, repeat), **Set usage** and **Remove from list**.
   Use off means the profile stays in the list and keeps counting, but the daemon never switches to it.
   **Change order** puts "Move up" and "Move down" buttons on each row; they move rows on the page only.
@@ -309,6 +339,94 @@ follows the firmware's own access rule: a logged-in admin session, or a process 
 every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page's tests with
 `scripts/test-ui.sh` (needs `node`).
 
+## Home Assistant
+
+The router can send its status to an MQTT broker every minute. Home Assistant then creates the device "eSIM Auto
+Switch" and its sensors by itself. This is view only: nothing in Home Assistant can switch a profile or change a
+setting.
+
+**This part is untested on real hardware.** The unit tests pass, but nobody has run it on a router, against a real
+broker or with Home Assistant yet.
+
+It runs as its own service, `esim_autoswitch_mqtt`. It only reads what the daemon saves, so a broker that is down
+never holds up a switch.
+
+### Set it up
+
+1. In Home Assistant, set up the MQTT integration with your broker.
+2. On the broker, make a login used only for this. Allow it to write these two topics and nothing else:
+   `homeassistant/device/esim_autoswitch/config` and `esim_autoswitch/esim_autoswitch/state`. If the broker
+   refuses a topic, `mosquitto_pub` may still report success. So when nothing appears, check these rights first.
+3. On the router, install `mosquitto_pub`: `opkg update && opkg install mosquitto-client-nossl`. The package
+   `mosquitto-client-ssl` works the same here. Neither has been tried on a router yet.
+4. Open `/etc/config/esim_autoswitch_mqtt` with `vi`. Set `host`, `username` and `password`, and `enabled` to `1`.
+   Do not use `uci set` for this: it leaves the password in the shell history.
+5. Run `esim-autoswitchd mqtt --print`. It shows exactly what would be sent and sends nothing.
+6. Run `/etc/init.d/esim_autoswitch_mqtt restart`. Errors go to the system log: `logread -e esim-autoswitchd`.
+
+The connection is **not encrypted**. The login and the status cross the network as plain text, so use a broker on
+the same LAN or reach it through a VPN. Never send this over the open internet.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `0` | `1` publishes. `0` sends nothing. |
+| `host` | empty | The broker's host name or address. Required. |
+| `port` | `1883` | The broker's port. |
+| `username`, `password` | empty | The broker login, at most 512 bytes each. Empty means no login. |
+| `interval_s` | `60` | Seconds between messages, 10-3600. |
+| `discovery_prefix` | `homeassistant` | Home Assistant's MQTT discovery prefix. |
+| `device_id` | `esim_autoswitch` | This router's name in the topics and entity ids: letters, digits, `_` and `-`, at most 64. |
+
+With any invalid option the publisher sends nothing and logs which option is wrong, never its value. The file holds
+one section, `config mqtt 'mqtt'`. With a second section, or another name or type, nothing is sent either.
+
+### What appears
+
+- **For the router**: the active eSIM, network, signal in dBm and as a level from 0 to 4, country, roaming, whether
+  the service runs, whether there is a problem and what it is, whether a switch is in progress, the last event and
+  its time, and the last switch.
+- **For each profile in the config**: its state, data used and roaming data used. The limits, percentages and next
+  reset appear only for a profile that has them.
+
+Entity ids look like `sensor.esim_autoswitch_signal` and `sensor.esim_autoswitch_p_1234_used`, where `1234` is the
+end of the profile's ICCID.
+
+### What is sent
+
+The values above, the profile names, the last 4 digits of each ICCID, your `device_id` and the version of this
+project. Event and problem texts are the ones on the admin page and can name a profile or a setting. Home Assistant
+and anyone else who can read the broker sees them. The country and the roaming state say roughly where the
+router is.
+
+A full ICCID is never sent: any run of 12 or more digits, in a profile name too, is cut to its last 4. The broker
+login goes to the broker only when connecting. It is never in a message, a log line or a command line.
+
+### When a value reads unknown
+
+The publisher leaves out a value it does not know. It never sends 0 in its place.
+
+- **The service is stopped**: the active eSIM, network, signal, country, roaming, switching and the state of the
+  profile last in use are unknown. Usage stays.
+- **Nothing is counted yet**: usage and percentages are unknown.
+- **The last signal reading is too old** (13 ticks, 6.5 minutes by default): network and signal are unknown.
+- **The serving network is not known, or the service cannot tell yet whether the profile roams**: roaming is unknown.
+- **A saved number makes no sense**, such as a signal outside -200 to 0 dBm: that value is unknown.
+
+When messages stop, every entity becomes unavailable after 3 minutes, or after three intervals if that is longer.
+
+### Change the broker or remove the device
+
+Before you change `host`, `port`, `discovery_prefix` or `device_id`, and before you turn this off for good, remove
+the device. The broker keeps its description otherwise, and the old device stays in Home Assistant.
+
+```sh
+/etc/init.d/esim_autoswitch_mqtt stop
+esim-autoswitchd mqtt --remove
+```
+
+`--remove` first waits up to 12 seconds for a message that is still being sent. If it tells you to try again, run it
+again. Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
+
 ## Accuracy and limits
 
 - The router's count differs from the carrier's. The router counts the bytes
@@ -338,17 +456,24 @@ every stock page. Its logic is in `src/esim_autoswitch/panel.lua`. Run the page'
 | `esim-autoswitchd discover` | A config section for each usable profile on the card, with full ICCIDs. The card's Seed Profile is listed commented out: uncomment it to use it as a plan. |
 | `esim-autoswitchd rearm` | Allows one more Seed Profile recovery attempt after `seed_stuck`. The running service applies it on its next tick. Refused (exit 1) when the service is not running, a switch is pending, no attempt has been used, or a request already waits. |
 | `esim-autoswitchd rearm --attempt <id>` | The same, only when `<id>` is the current attempt; prints one JSON line. The admin page's Rearm button runs this. |
-| `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.1.0`). |
+| `esim-autoswitchd version` | The installed version (`esim-autoswitchd 0.2.0`). |
 | `esim-autoswitchd once --dry-run` | One tick, printed as JSON lines: the actions it would take and the events it would log. Writes nothing. Safe beside the running service. |
 | `esim-autoswitchd flush` | Copies the live state (RAM) to flash when it is newer. The init script runs it on stop. |
+| `esim-autoswitchd mqtt` | Publishes the status for [Home Assistant](#home-assistant) until it is stopped. Its own service runs this. |
+| `esim-autoswitchd mqtt --print` | Prints each message as its topic and JSON. Sends nothing. Works while `enabled` is `0`. |
+| `esim-autoswitchd mqtt --remove` | Deletes the device from Home Assistant. Works while `enabled` is `0`. Stop the publisher first. |
 
 `esim-autoswitchd run` (the default with no command), `once` without
 `--dry-run` and `flush` take a lock, so only one of them runs at a time. They
 and `rearm` need `nixio`. `once` runs a real tick: stop the service first
 (`/etc/init.d/esim_autoswitch stop`).
 
-Exit codes: `0` done; `1` an error; `2` a bad command or argument; `3` another
-copy holds the lock.
+`mqtt` and `mqtt --remove` need `nixio` too and share a lock of their own, so
+the publisher and the daemon never wait for each other.
+
+Exit codes: `0` done; `1` an error, invalid `mqtt` settings included; `2` a bad
+command or argument; `3` another copy holds the lock (for `mqtt --remove`: the
+publisher still runs).
 
 ## Uninstall
 
@@ -356,8 +481,13 @@ copy holds the lock.
 scripts/uninstall.sh root@<router>
 ```
 
-This stops and disables the service and removes its files. It keeps
-`/etc/config/esim_autoswitch` and `/etc/esim_autoswitch` (usage state and event
+This stops and disables the services and removes their files. If the Home
+Assistant publisher has a broker, the script first removes the device from Home
+Assistant. If that fails, for example because the broker is down, it says so and
+goes on.
+
+It keeps `/etc/config/esim_autoswitch`, `/etc/config/esim_autoswitch_mqtt` (it
+can hold the broker password) and `/etc/esim_autoswitch` (usage state and event
 log). Add `--purge` to remove those too.
 
 ## What the firmware provides

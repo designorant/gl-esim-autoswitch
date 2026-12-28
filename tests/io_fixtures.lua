@@ -204,12 +204,13 @@ function F.runner(replies)
   return run, calls
 end
 
--- A fake file system: files maps path -> content. Returns read_file, write_file, rename, remove, link, mtime,
--- list, sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
+-- A fake file system: files maps path -> content. Returns read_file, write_file, write_private, rename, remove,
+-- link, mtime, list, sync_dir and the table. fail maps an operation name ("write", "rename", "link", "sync_dir") to true to make it
 -- fail. fs.log lists the writes, renames, links, removes and directory syncs in order. fs.mtimes: path -> epoch.
+-- fs.private[path]: the file there was written by write_private; a rename takes it along.
 function F.fs(files, fail)
   files, fail = files or {}, fail or {}
-  local fs = { files = files, log = {}, mtimes = {} }
+  local fs = { files = files, log = {}, mtimes = {}, private = {} }
   function fs.read_file(path)
     return files[path]
   end
@@ -218,14 +219,20 @@ function F.fs(files, fail)
       return false, "write failed"
     end
     fs.log[#fs.log + 1] = "write:" .. path
-    files[path] = data
+    files[path], fs.private[path] = data, nil
     return true
+  end
+  function fs.write_private(path, data)
+    local ok, err = fs.write_file(path, data)
+    fs.private[path] = ok or nil
+    return ok, err
   end
   function fs.rename(a, b)
     if fail.rename or files[a] == nil then
       return false, "rename failed"
     end
     files[b], files[a] = files[a], nil
+    fs.private[b], fs.private[a] = fs.private[a], nil
     fs.log[#fs.log + 1] = "rename:" .. b
     return true
   end

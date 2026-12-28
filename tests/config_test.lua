@@ -30,6 +30,25 @@ return {
     t.eq(errors, { "main.leave_seed: 'yes' is not 0 or 1; using 0" })
   end,
 
+  ["save_roaming is opt-in: off by default, garbage reads as off with an error"] = function(t)
+    t.eq((run({ main = {} })).save_roaming, false)
+    t.eq((run({ main = { save_roaming = "1" } })).save_roaming, true)
+    local cfg, errors = run({ main = { save_roaming = "yes" } })
+    t.eq(cfg.save_roaming, false)
+    t.eq(errors, { "main.save_roaming: 'yes' is not 0 or 1; using 0" })
+  end,
+
+  ["save_roaming stays off, with an error, when a dead target could not be left again"] = function(t)
+    for _, main in ipairs({ { outage_minutes = "0" }, { max_switches_per_hour = "1" } }) do
+      t.eq(select(2, run({ main = main })), {}, "fine without save_roaming")
+      main.save_roaming = "1"
+      local cfg, errors, joined = run({ main = main })
+      t.eq({ cfg.save_roaming, #errors }, { false, 1 })
+      t.ok(joined:find("^main.save_roaming: needs outage_minutes above 0"), joined)
+    end
+    t.eq((run({ main = { save_roaming = "1", outage_minutes = "1", max_switches_per_hour = "2" } })).save_roaming, true)
+  end,
+
   ["valid main options are used"] = function(t)
     local cfg, errors = run({ main = {
       enabled = "0", ifname = "wwan0", slot = "2", tick_s = "60", margin_pct = "7.5", location = "roaming",
@@ -44,7 +63,8 @@ return {
       outage_minutes = 0, cooldown_minutes = 30, switch_timeout_s = 240, max_switches_per_hour = 3,
       flush_minutes = 5, flush_mb = 100, profiles = {}, bus = "0002:01:00.0",
       stock_section = "modem_0002_traffic_limit", clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim",
-      run_dir = "/var/run/esim", probe = false, leave_seed = true, probe_hosts = { "1.1.1.1", "10.0.0.1", "192.168.255.254" },
+      run_dir = "/var/run/esim", probe = false, leave_seed = true, save_roaming = false,
+      probe_hosts = { "1.1.1.1", "10.0.0.1", "192.168.255.254" },
     })
   end,
 

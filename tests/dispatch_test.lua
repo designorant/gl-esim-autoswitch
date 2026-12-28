@@ -134,6 +134,11 @@ return {
   ["normalize keeps a prepared record's undo and a dispatching latch; drops odd values"] = function(t)
     local n = state.normalize(seed_attempt("dispatching"))
     t.eq({ n.switch.state, n.switch.undo.attempt, n.seed.recovery_used.state }, { "prepared", ID, "dispatching" })
+    local held = attempt()
+    held.switch.undo.save_hold_until = T0 + 500
+    t.eq(dispatch.restore(state.normalize(held)).profiles[A].save_hold_until, T0 + 500, "the save hold survives a load")
+    held.switch.undo.save_hold_until = "x"
+    t.eq(state.normalize(held).switch.undo.save_hold_until, nil)
     local odd = attempt()
     odd.switch.state, odd.switch.undo = "sent", { outage_since = "x" }
     n = state.normalize(odd)

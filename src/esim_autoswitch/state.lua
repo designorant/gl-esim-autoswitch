@@ -8,14 +8,15 @@ local M = {}
 -- The registration readings io/modem gives (state.network_reg keeps the last one).
 M.REGS = { home = true, roaming = true, none = true, limited = true }
 
-M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck" }
+M.ALERTS = { "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "seed_stuck",
+  "roaming_spent" }
 local ALERTS = M.ALERTS
 
 function M.new()
   return {
     version = 1, switch_times = {}, profiles = {}, unsaved_bytes = 0,
     alerts = { exhausted = false, fuse = false, stock_cap = false, unmanaged = false, no_interface = false,
-      seed_stuck = false },
+      seed_stuck = false, roaming_spent = false },
   }
 end
 
@@ -57,12 +58,14 @@ local function seed_state(v)
 end
 
 -- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
--- cooldown_until, attempt, slot} with odd fields dropped. A prepared record keeps an undo table, even an empty one.
+-- cooldown_until, save_hold_until, attempt, slot} with odd fields dropped. A prepared record keeps an undo table,
+-- even an empty one.
 local function undo_state(sw)
   local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
   sw.state = u and "prepared" or nil
   sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
     cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
+    save_hold_until = type(u.save_hold_until) == "number" and u.save_hold_until or nil,
     attempt = util.valid_token(u.attempt) and u.attempt or nil,
     slot = type(u.slot) == "number" and u.slot or nil } or nil
 end

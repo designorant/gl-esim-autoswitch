@@ -54,4 +54,15 @@ function M.cooldown(ctx, iccid)
   M.profile(ctx, iccid).cooldown_until = ctx.obs.now + (ctx.cfg.cooldown_minutes or 60) * 60
 end
 
+M.SAVE_HOLD_S = 6 * 3600
+
+-- Bars a profile as a save_roaming target for SAVE_HOLD_S from now (policy.save_target; no other pick reads it): it had
+-- no service, roamed over its cap or could not be enabled. A reset, a removal or a cooldown's end leaves it; only the
+-- owner making the profile active clears it (engine.lua). Nothing is recorded while save_roaming is off.
+function M.hold(ctx, iccid)
+  if ctx.cfg.save_roaming then
+    M.profile(ctx, iccid).save_hold_until = ctx.obs.now + M.SAVE_HOLD_S
+  end
+end
+
 return M

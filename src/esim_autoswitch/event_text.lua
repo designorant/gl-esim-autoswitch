@@ -9,13 +9,14 @@ local util = require("esim_autoswitch.util")
 
 local M = {}
 
--- Why a switch started (policy.usable's reasons, and outage).
+-- Why a switch started (policy.usable's reasons, and save_roaming; outage reads from CAUSES).
 M.REASONS = {
   total = "its data limit is reached",
   roaming = "its roaming cap is reached",
   disabled = "it is disabled in the settings",
   absent = "it is no longer on the card",
   class = "the card reports no usable class for it",
+  save_roaming = "the rest of its data is kept for roaming",
 }
 
 -- Why the service counts as lost (policy.service).
@@ -33,6 +34,8 @@ M.ALERTS = {
   no_interface = "The cellular interface was not found: nothing is counted.",
   seed_stuck = "The card went back to its Seed Profile after a recovery attempt. Automatic recovery is stopped "
     .. "until you rearm it.",
+  roaming_spent = "This profile has used its home data and no other can take over now: use at home comes out of its "
+    .. "roaming data.",
 }
 
 -- Why a rearm request was not applied (seed.rearm).
@@ -50,6 +53,7 @@ M.CANCELLED = {
   target = "it is no longer an eligible plan in the settings",
   unreadable = "the settings could not be read",
   source = "the active profile's settings changed",
+  saving = "the settings no longer call for it to save roaming data",
   save = "the attempt could not be saved",
 }
 

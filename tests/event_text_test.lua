@@ -20,6 +20,7 @@ return {
     t.eq(start("disabled"), "Switching from Alpha to Beta: it is disabled in the settings.")
     t.eq(start("absent"), "Switching from Alpha to Beta: it is no longer on the card.")
     t.eq(start("class"), "Switching from Alpha to Beta: the card reports no usable class for it.")
+    t.eq(start("save_roaming"), "Switching from Alpha to Beta: the rest of its data is kept for roaming.")
     t.eq(start("outage", "no_registration"), "Switching from Alpha to Beta: no service: not connected to a mobile network.")
     t.eq(start("outage", "no_address"), "Switching from Alpha to Beta: no service: no IP address.")
     t.eq(start("outage", "no_data"), "Switching from Alpha to Beta: no service: no data gets through.")
@@ -45,7 +46,7 @@ return {
   end,
 
   ["every alert has its own sentence"] = function(t)
-    for _, name in ipairs({ "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface" }) do
+    for _, name in ipairs({ "exhausted", "fuse", "stock_cap", "unmanaged", "no_interface", "roaming_spent" }) do
       local s = text({ kind = "alert", alert = name })
       t.eq(s, et.ALERTS[name], name)
       t.ok(s:find("^%u") and s:find("%.$"), s)
@@ -105,6 +106,8 @@ return {
       "Did not switch to Alpha: switching was turned off.")
     t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "source" }),
       "Did not switch to Alpha: the active profile's settings changed.")
+    t.eq(text({ kind = "switch_cancel", iccid = F.A, reason = "saving" }),
+      "Did not switch to Alpha: the settings no longer call for it to save roaming data.")
     t.eq(text({ kind = "seed_cancel", iccid = F.A, reason = "save" }),
       "Seed Profile recovery did not switch to Alpha: the attempt could not be saved.")
     t.eq(text({ kind = "switch_unsent", from = F.B, to = F.A }),

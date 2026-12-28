@@ -1,13 +1,14 @@
 -- The dispatch protocol's pure steps, for every enable (daemon_act.lua runs them; switching.lua takes the snapshot).
--- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, attempt, slot}}:
--- undo is what the start changed (the outage timer, the source's cooldown), the Seed Profile attempt it latched and
--- its fuse slot (the switch_times entry it added; started_at when slot is missing, as in a state saved before it). The prepared record goes to flash in the switch's own save, so
--- a restart can undo it. Nothing here does I/O or changes its arguments.
+-- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, save_hold_until,
+-- attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold), the Seed
+-- Profile attempt it latched and its fuse slot (the switch_times entry it added; started_at when slot is missing, as
+-- in a state saved before it). The prepared record goes to flash in the switch's own save, so a restart can undo it.
+-- Nothing here does I/O or changes its arguments.
 -- undo_of(s, from) -> undo        the snapshot, taken before the start changes anything.
 -- restore(state) -> state'        as before the attempt: no pending switch (bytes pending in it go to from), its
---                                 fuse slot given back, the outage timer and the source's cooldown as in undo, and
---                                 the latch the attempt set cleared while it is still prepared. A record without undo
---                                 gives back only the slot.
+--                                 fuse slot given back, the outage timer and the source's cooldown and save hold as
+--                                 in undo, and the latch the attempt set cleared while it is still prepared. A record
+--                                 without undo gives back only the slot.
 -- dispatching(state) -> state'    what a Seed Profile recovery saves to flash before its enable: the latch
 --                                 "dispatching" (intent to send), the switch record sent.
 -- sent(state, attempt) -> state'  once the enable goes out: the switch record sent (no state, no undo), the latch for
@@ -15,7 +16,8 @@
 -- check(raw, err, a, state, obs) -> reason | nil   the final check of enable a under the settings as read now (raw,
 --   err: uciconf.load's results) and the tick's reading: "unreadable" (fails closed), "off" (switching off, or
 --   leave_seed off for a recovery), "source" (the active profile is no longer the kind the rule left: managed for an
---   ordinary switch, the unconfigured Seed Profile for a recovery), "target" (policy.target_ok refuses a.iccid).
+--   ordinary switch, the unconfigured Seed Profile for a recovery), "saving" (a.reason "save_roaming": policy.save_target
+--   under these settings no longer gives a.iccid), "target" (any other reason: policy.target_ok refuses a.iccid).
 -- recover(state) -> state', event | nil   the restart rule. A prepared recovery was never sent: restored, with one
 --   event (seed_unsent {iccid}). A prepared recovery whose latch is dispatching or used (the other copy was further
 --   along) counts as sent. A prepared ordinary switch may have been sent (its only flash save precedes the enable):
@@ -40,7 +42,8 @@ M.PREPARED = latch.PREPARED
 
 function M.undo_of(s, from)
   local e = s.profiles[from]
-  return { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil }
+  return { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil,
+    save_hold_until = e and e.save_hold_until or nil }
 end
 
 local function prepared_switch(s)
@@ -71,8 +74,9 @@ function M.restore(state)
     return s
   end
   s.outage_since = undo.outage_since
-  if type(s.profiles) == "table" and type(s.profiles[sw.from]) == "table" then
-    s.profiles[sw.from].cooldown_until = undo.cooldown_until
+  local source = type(s.profiles) == "table" and s.profiles[sw.from] or nil
+  if type(source) == "table" then
+    source.cooldown_until, source.save_hold_until = undo.cooldown_until, undo.save_hold_until
   end
   return latch.forget(s, undo.attempt)
 end
@@ -104,6 +108,9 @@ function M.check(raw, err, a, state, obs)
   end
   if card.kind(cfg, type(obs) == "table" and obs.esim or nil) ~= (a.seed_attempt ~= nil and "seed" or "managed") then
     return "source"
+  end
+  if a.reason == "save_roaming" then
+    return policy.save_target(cfg, state, obs, util.esim_active(obs.esim)) ~= a.iccid and "saving" or nil
   end
   if not policy.target_ok(cfg, state, obs, state.roaming, a.iccid) then
     return "target"

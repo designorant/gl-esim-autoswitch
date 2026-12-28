@@ -1,4 +1,7 @@
 -- Roaming, eligibility, target selection and outage timing (spec rules 4, 5, 8). Pure: time comes in as arguments.
+-- Also the save_roaming rule: at home, leave a profile whose home data is used while another still has some, so
+-- the roaming data stays for a trip. home_spent judges one profile, save_target decides the switch. The rule is apart
+-- from usable, eligibility and pick_target, which never look at it: every other switch picks as if it were off.
 
 local util = require("esim_autoswitch.util")
 
@@ -71,14 +74,17 @@ function M.is_roaming(cfg, profile_cfg, obs, last, pstate)
   return r
 end
 
--- A candidate's roaming flag if enabled now: M.roaming, or the active profile's flag when the reading is unknown.
-local function candidate_roaming(cfg, profile_cfg, pstate, obs, active_roaming)
+-- candidate_roaming(cfg, profile_cfg, pstate, obs, active_roaming) -> bool|nil: a candidate's roaming flag if enabled
+-- now: M.roaming, or the active profile's flag when the reading is unknown. Shared with the admin page
+-- (panel_rows.lua).
+function M.candidate_roaming(cfg, profile_cfg, pstate, obs, active_roaming)
   local r = M.roaming(cfg, profile_cfg, obs, pstate)
   if r == nil then
     return active_roaming
   end
   return r
 end
+local candidate_roaming = M.candidate_roaming
 
 -- Whether used has reached limit less the margin; no limit: never. Shared with the admin page (panel_rows.lua).
 function M.over(used, limit, margin_pct)
@@ -149,6 +155,56 @@ end
 function M.target_ok(cfg, state, obs, active_roaming, iccid)
   local p = util.find_profile(cfg, iccid)
   return p ~= nil and candidate_ok(cfg, p, (state and state.profiles) or {}, obs, active_roaming) == true
+end
+
+-- home_spent(cfg, profile_cfg, pstate, roaming) -> bool: whether use at home would now come out of the profile's
+-- roaming data. Only with save_roaming on, at home (roaming false; unknown never counts) and with both a total and a
+-- roaming cap: the total less the cap is the home allowance, the usage less the roaming usage is counted against it,
+-- less the margin. A cap as large as the total leaves no home allowance: spent at once. Shared with the admin page
+-- (panel_rows.lua).
+function M.home_spent(cfg, profile_cfg, pstate, roaming)
+  local p, e = profile_cfg, pstate or {}
+  if cfg.save_roaming ~= true or roaming ~= false or not p or not p.total_bytes or not p.roaming_bytes then
+    return false
+  end
+  return over((e.total or 0) - (e.roaming or 0), p.total_bytes - p.roaming_bytes, cfg.margin_pct)
+end
+
+-- failover_paused(state) -> bool: outage failover waits while the stock cap is on (it cuts every profile alike) or the
+-- interface has no counters (nothing can be judged).
+function M.failover_paused(state)
+  local alerts = state.alerts or {}
+  return alerts.stock_cap == true or alerts.no_interface == true
+end
+
+local function save_candidate(cfg, p, e, obs, active_roaming)
+  local roaming = candidate_roaming(cfg, p, e, obs, active_roaming)
+  local held = e ~= nil and type(e.save_hold_until) == "number" and obs.now < e.save_hold_until
+  return roaming == false and not held and not M.home_spent(cfg, p, e, roaming)
+    and M.eligibility(cfg, p, e, util.find_row(obs.esim, p.iccid), roaming, obs.now)
+end
+
+-- save_target(cfg, state, obs, active) -> iccid|nil: the whole save_roaming decision, for the engine and for the
+-- final check before the enable (dispatch.check). The active profile's roaming flag is read again under cfg. nil
+-- unless switching and save_roaming are on, active is configured, usable and home_spent, and outage failover is not
+-- paused (a target without service could not be left). Then the first other profile in config order that is
+-- eligible, would be at home, has home data left and has no save hold running (tick.hold).
+function M.save_target(cfg, state, obs, active)
+  local profiles = state.profiles or {}
+  local p, e = util.find_profile(cfg, active), profiles[active]
+  if not (cfg.enabled and cfg.save_roaming and p) or M.failover_paused(state) then
+    return nil
+  end
+  local roaming = M.is_roaming(cfg, p, obs, state.roaming, e)
+  if not M.home_spent(cfg, p, e, roaming) or not M.usable(cfg, p, e, util.find_row(obs.esim, active), roaming) then
+    return nil
+  end
+  for _, c in ipairs(cfg.profiles) do
+    if c.iccid ~= active and save_candidate(cfg, c, profiles[c.iccid], obs, roaming) then
+      return c.iccid
+    end
+  end
+  return nil
 end
 
 -- service(cfg, obs) -> "out", cause | "ok" | nil: the active profile's service on this reading.

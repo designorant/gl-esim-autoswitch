@@ -15,5 +15,18 @@ Upgrading keeps your settings and usage. Run `scripts/install.sh root@<router>` 
 
 ## 0.1.0 - 2026-12-07
 
-First release: usage counted per eSIM profile, limits, roaming caps and reset dates, automatic switching at a limit or
-after an outage, Seed Profile recovery and the admin page.
+First release, for the SIMPoYo eSIM Physical Card in a GL.iNet cellular router. Tested on a GL-X3000 with firmware 4.8.5.
+
+### Added
+
+- **Usage per eSIM profile**, in total and while roaming. You can correct either figure by hand.
+- **Limits and resets**: a total limit, a roaming cap inside it and a reset date for each profile. Resets repeat monthly
+  or every 30 days.
+- **Automatic switching** to the next profile in your order when a limit or roaming cap is near, or after a set time without
+  service. It also notices a connection that passes no data. A cooldown and an hourly limit stop it switching back and forth.
+- **Roaming detection** from the network and each profile's home country, with a manual override.
+- **Admin page** in the router's own panel, Applications > eSIM Auto Switch: usage bars, signal, order, limits and recent
+  events. Changes save as you make them.
+- **Seed Profile recovery**, off by default: leaves the card's Seed Profile once when it has no mobile connection.
+- **Command line**: `esim-autoswitchd` shows the status and log, and finds the profiles on the card.
+- **Installer** over SSH that puts the old version back if an upgrade fails.

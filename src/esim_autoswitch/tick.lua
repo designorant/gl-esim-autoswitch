@@ -52,9 +52,31 @@ function M.profile(ctx, iccid)
   return e
 end
 
+local function cooldown_end(ctx)
+  return ctx.obs.now + (ctx.cfg.cooldown_minutes or 60) * 60
+end
+
 -- Puts a profile in cooldown for cooldown_minutes from now.
 function M.cooldown(ctx, iccid)
-  M.profile(ctx, iccid).cooldown_until = ctx.obs.now + (ctx.cfg.cooldown_minutes or 60) * 60
+  M.profile(ctx, iccid).cooldown_until = cooldown_end(ctx)
+end
+
+-- After the clock went back, with save_roaming on: a cooldown or a switch time set by the old clock counts from now, at
+-- its full length. Left in the future, it would bar the profile that saving moved the daemon from, or every switch, until
+-- the clock had caught up. With save_roaming off they stay as they are.
+function M.clock_back(ctx)
+  if not ctx.cfg.save_roaming then
+    return
+  end
+  local s, now = ctx.s, ctx.obs.now
+  for _, e in pairs(s.profiles) do
+    if type(e.cooldown_until) == "number" then
+      e.cooldown_until = math.min(e.cooldown_until, cooldown_end(ctx))
+    end
+  end
+  for i, at in ipairs(s.switch_times) do
+    s.switch_times[i] = type(at) == "number" and math.min(at, now) or at
+  end
 end
 
 -- Marks a profile as rejected for policy.save_hold_s from now: it had no service, roamed over its cap or could not be

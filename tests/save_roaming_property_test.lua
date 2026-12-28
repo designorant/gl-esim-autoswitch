@@ -22,18 +22,38 @@
 --   (iii)   in the last 12 h, at most 2 * visits * bad + working + failed * (bad + 1) + cuts switches: one to and one from
 --           a bad profile per visit, and saving leaves each working profile for another working one only once.
 --
--- One weakness is older than save_roaming and stays out of (i): a profile with its roaming cap used is not tried while
--- the network in use is not its home one (policy.candidate_roaming predicts that it would roam). It counts only when
--- the same case breaks (i) with saving off as well; the last test shows the smallest one. Saving never leads into it: it
--- leaves a profile that is under its total with its home data used, so with roaming data left, and that one stays eligible.
+-- Disturbed runs: the same cases, each with a few events (disturb): the wall clock steps, back or forward, from 20 minutes
+-- to 3 days, in mid-run, at a restart, or at a boot that starts on a wrong clock (clock_ok false until it is set right);
+-- and one setting changes. Every bound is counted in elapsed time and starts again at an event: a forward step ends every
+-- hold, a longer outage_minutes outlasts them, so the turn may start over. So each event, a profile's reset included, adds
+-- to (ii) and (iii) what one visit to each bad profile costs, and STEP, the largest clock step the engine does not notice
+-- (it delays an outage by that much).
+--
+-- One weakness is older than save_roaming and stays out of (i) and (ii): a profile with its roaming cap used is not tried
+-- while the network in use is not its home one (policy.candidate_roaming predicts that it would roam). It counts only when
+-- the same case stays off a working profile just as long with saving off; the last test shows the smallest one. A saving
+-- switch never leads into it: it leaves a profile that is under its total with its home data used, so with roaming data
+-- left, and that one stays eligible. A failover can, once an outage everywhere made the daemon reject a working profile
+-- with its cap used: saving then takes that one last, so after a profile on another network, from which it is not tried.
+-- That is about 1 disturbed run in 10000, and none of these.
 local F = require("engine_fixtures")
 local W = require("save_roaming_fixtures")
+local daemon = require("esim_autoswitch.daemon")
 local policy = require("esim_autoswitch.policy")
 local util = require("esim_autoswitch.util")
 local GB, HOUR, TICK = F.GB, W.HOUR, 300
 local unpack = unpack or table.unpack
 
+-- The cases judged; the disturbed ones: a range of the same seeds, wider for a one-off run (PROPERTY_SEEDS="401 3000").
 local CASES = 400
+local FIRST, LAST = (os.getenv("PROPERTY_SEEDS") or "1 " .. CASES):match("^(%d+) (%d+)$")
+FIRST, LAST = tonumber(FIRST), tonumber(LAST)
+local PERCENT = {}
+for i = 1, 100 do
+  PERCENT[i] = i
+end
+local STEP = 1200
+local OPTIONS = { outage_minutes = { 1, 10, 60, 240 }, cooldown_minutes = { 1, 11, 60 }, max_switches_per_hour = { 2, 3, 6 } }
 
 -- A Park-Miller generator: the same numbers on every Lua. Returns pick(list) -> one of its values.
 local function picker(seed)
@@ -87,6 +107,15 @@ local function count_working(c, state)
   return n
 end
 
+-- The longest a turn of the list may take, and the longest stay on a bad profile.
+local function turn_of(cfg)
+  return #cfg.profiles * (cfg.outage_minutes * 60 + cfg.switch_timeout_s + HOUR)
+end
+
+local function stay_of(cfg)
+  return cfg.outage_minutes * 60 + 3 * TICK
+end
+
 local function generate(seed)
   local pick = picker(seed)
   local all = { F.A, F.B, F.C, F.D, W.E }
@@ -108,11 +137,11 @@ local function generate(seed)
       c.failures = c.failures + (c.covered[iccid] and 1 or 0)
     end
   end
-  c.cfg = F.cfg({ save_roaming = true, tick_s = TICK, profiles = c.profiles, outage_minutes = pick({ 1, 10, 60, 240 }),
-    cooldown_minutes = pick({ 1, 11, 60 }), max_switches_per_hour = pick({ 2, 3, 6 }) })
+  c.cfg = F.cfg({ save_roaming = true, tick_s = TICK, profiles = c.profiles, outage_minutes = pick(OPTIONS.outage_minutes),
+    cooldown_minutes = pick(OPTIONS.cooldown_minutes), max_switches_per_hour = pick(OPTIONS.max_switches_per_hour) })
   c.traffic = pick({ 0, 1e6, 20e6 })
   c.first = pick(iccids) -- where the saving-off runs start
-  c.turn = #iccids * (c.cfg.outage_minutes * 60 + c.cfg.switch_timeout_s + HOUR)
+  c.turn = turn_of(c.cfg)
   for _, iccid in ipairs(iccids) do
     if works(c, { profiles = c.usage }, iccid) then
       c.start = c.start or iccid
@@ -128,7 +157,7 @@ local function sim(c, start, over)
   return w
 end
 
-local function show(c)
+local function show(c, events, dark)
   local out = { "seed " .. c.seed }
   for _, k in ipairs({ "outage_minutes", "cooldown_minutes", "max_switches_per_hour" }) do
     out[#out + 1] = k .. " " .. c.cfg[k]
@@ -140,79 +169,181 @@ local function show(c)
       .. tostring(at.mcc) .. (c.covered[p.iccid] and "" or ", dead") .. ", used " .. u.total / GB .. "/" .. u.roaming / GB
       .. ", fails " .. table.concat(c.fails[p.iccid], "+") .. "}"
   end
+  out[#out + 1] = dark and dark > 0 and "no coverage for " .. dark .. " ticks" or nil
+  for _, e in ipairs(events or {}) do
+    local option, value = next(e.set or {})
+    out[#out + 1] = (e.at and "tick " .. e.at or "off for " .. e.off .. " ticks") .. ": "
+      .. (option and option .. " " .. value or "clock " .. e.step / HOUR .. " h" .. (e.restart and ", restart" or "")
+      .. (e.back and ", clock_ok false, set right " .. e.back .. " ticks later" or ""))
+  end
   return table.concat(out, "; ")
 end
 
-local function step(c, w)
-  return F.enables(W.step(w, { add = c.covered[w.card] and c.traffic or 0 }))[1]
+-- dark: no profile has coverage at the moment.
+local function step(c, w, dark)
+  return F.enables(W.step(w, { add = not dark and c.covered[w.card] and c.traffic or 0, obs = W.join({
+    today = os.date("!%Y-%m-%d", w.now), clock_ok = w.clock_ok ~= false }, dark and W.OUT or nil) }))[1]
+end
+
+-- The events of a disturbed run of c, in a list: {at = tick} or {off = n: the nth tick spent off a working profile, when an
+-- order is easiest to break}, and step = seconds, restart = bool, clock_ok = bool, back = ticks until the clock is set
+-- right again, or set = {option = value}. The second value: for how many ticks no profile at all has coverage at first (0
+-- in two runs of five), so that the daemon rejects working ones too.
+local function disturb(c)
+  local pick = picker(c.seed + 1e6)
+  local events, ticks = {}, ((1 + c.failures) * c.turn + 12 * HOUR) / TICK
+  local function add(e)
+    e[pick({ "off", "off", "at" })] = math.ceil(pick({ ticks, c.turn / TICK, 12 }) * pick(PERCENT) / 100)
+    events[#events + 1] = e
+  end
+  for _ = 1, pick({ 1, 1, 2 }) do
+    local how = pick({ "run", "restart", "boot" })
+    add({ step = pick({ -1, -1, 1 }) * pick({ STEP, HOUR, 6 * HOUR, 24 * HOUR, 72 * HOUR }), restart = how ~= "run",
+      clock_ok = how ~= "boot", back = how == "boot" and pick({ 1, 5, 40 }) or nil })
+  end
+  local option = pick({ "outage_minutes", "outage_minutes", "cooldown_minutes", "max_switches_per_hour" })
+  add({ set = { [option] = pick(OPTIONS[option]) } })
+  return events, pick({ 0, 0, 5, 20, 60 })
+end
+
+local function apply(w, e)
+  w.now = w.now + (e.step or 0)
+  if e.clock_ok ~= nil then
+    w.clock_ok = e.clock_ok
+  end
+  if e.restart then
+    w.state = daemon.restarted(w.state)
+    w.tick_no, w.mono = -1, 0
+  end
+  w.cfg = F.merge(w.cfg, e.set)
+end
+
+-- Applies the events due at tick i, with off ticks spent off a working profile; returns how many. left: the events to come.
+local function shake(w, left, i, off)
+  local n = 0
+  for k = #left, 1, -1 do
+    local e = left[k]
+    if e.at == i or (e.off and off >= e.off) then
+      table.remove(left, k)
+      apply(w, e)
+      n = n + 1
+      if e.back then
+        left[#left + 1] = { at = i + e.back, step = -e.step, clock_ok = true }
+      end
+    end
+  end
+  return n
 end
 
 -- Runs a case from c.start and returns what broke (nil: nothing) and whether it was judged to the end: a case in which
--- the last working profile runs out of data is not.
-local function check(c, over)
+-- the last working profile runs out of data is not. events: disturb's, or none.
+local function check(c, over, events, dark)
   local w = sim(c, c.start, over)
-  local span = (1 + c.failures) * c.turn
-  local stay = c.cfg.outage_minutes * 60 + 3 * TICK
-  local since, off, switches, failed, cuts, gap_cuts = w.now, 0, 0, 0, 0, 0
+  local left = { unpack(events or {}) }
+  if events then
+    w.cfg.profiles = util.deep_copy(c.profiles)
+    w.cfg.profiles[1].next_reset, w.cfg.profiles[1].repeat_rule = "2027-01-16", "monthly"
+  end
+  local turn, stay, hold = c.turn, stay_of(c.cfg), math.max(6 * HOUR, c.turn)
+  local limit, cooldown = c.cfg.max_switches_per_hour, c.cfg.cooldown_minutes * 60
+  dark = dark or 0
+  local span = dark * TICK + (1 + c.failures) * turn
+  local least = #c.profiles -- the fewest that worked at a time in the last 12 h: a reset can only add to them
+  local since, off, switches, failed, cuts, gap_cuts, shocks, off_ticks = 0, 0, 0, 0, 0, 0, 0, 0
   for i = 1, math.ceil((span + 12 * HOUR) / TICK) do
-    local to = step(c, w)
-    if count_working(c, w.state) == 0 then
+    local at = i * TICK
+    local shaken = shake(w, left, i, off_ticks)
+    if shaken > 0 then
+      turn, stay, hold = turn_of(w.cfg), math.max(stay, stay_of(w.cfg)), math.min(hold, math.max(6 * HOUR, turn_of(w.cfg)))
+      limit, cooldown = math.min(limit, w.cfg.max_switches_per_hour), math.max(cooldown, w.cfg.cooldown_minutes * 60)
+      since, shocks = at, shocks + shaken
+    end
+    local to = step(c, w, i <= dark)
+    if #F.events(w.all, "reset") > 0 then
+      since, shocks = at, shocks + 1
+    end
+    w.all = {}
+    if i == dark then
+      since, shocks = at, shocks + 1
+    end
+    local n = count_working(c, w.state)
+    if n == 0 then
       return nil, false
     end
-    local on = works(c, w.state, w.card)
+    local on = i > dark and works(c, w.state, w.card)
+    off_ticks = off_ticks + (on and 0 or 1)
     local lost = to ~= nil and to ~= w.card and works(c, w.state, to)
-    if on and i * TICK <= span then
-      failed, cuts = 0, 0 -- what failed before the 12 h counts only while it still keeps the daemon off
+    if on and at <= span then
+      failed, cuts, shocks = 0, 0, 0 -- what came before the 12 h counts only while it still keeps the daemon off
     end
     failed = failed + (lost and 1 or 0)
     if to and w.state.switch.resumed then
       cuts, gap_cuts = cuts + 1, gap_cuts + 1
     end
     if on or lost then
-      since, gap_cuts = w.now, 0
-    elseif w.now - since > c.turn + gap_cuts * stay then
-      return "(i) off a working profile for more than a turn, " .. c.turn .. " s", true
+      since, gap_cuts = at, 0
+    elseif i > dark and at - since > turn + gap_cuts * stay then
+      return "(i) off a working profile for more than a turn, " .. turn .. " s", true
     end
-    if i * TICK > span then
+    if at > span then
+      least = math.min(least, n)
       switches, off = switches + (to and 1 or 0), off + (on and 0 or TICK)
     end
   end
-  local cfg, working = c.cfg, count_working(c, w.state)
-  local bad = #c.profiles - working
-  local visits = math.ceil((12 * HOUR + stay) / (math.max(6 * HOUR, c.turn) + stay))
-  local waits = math.max(0, math.ceil((bad - 1) / cfg.max_switches_per_hour)) * HOUR
-  local again = math.max(cfg.cooldown_minutes * 60, bad * stay) + HOUR
-  local off_max = visits * (bad * stay + waits) + failed * again + cuts * stay
-  if off > off_max or (cfg.outage_minutes <= 60 and failed + cuts == 0 and off > 6 * HOUR) then
+  local working = count_working(c, w.state)
+  local bad = #c.profiles - least
+  local visits = math.ceil((12 * HOUR + stay) / (hold + stay)) + shocks
+  local waits = math.max(0, math.ceil((bad - 1) / limit)) * HOUR
+  local again = math.max(cooldown, bad * stay) + HOUR
+  local off_max = visits * (bad * stay + waits) + failed * again + cuts * stay + shocks * STEP
+  if off > off_max or (not events and c.cfg.outage_minutes <= 60 and failed + cuts == 0 and off > 6 * HOUR) then
     return "(ii) off a working profile for " .. off .. " s of the last 12 h, limit " .. off_max, true
   end
-  local switches_max = 2 * visits * bad + working + failed * (bad + 1) + cuts
+  local switches_max = 2 * visits * bad + (1 + shocks) * working + failed * (bad + 1) + cuts
   if switches > switches_max then
     return "(iii) " .. switches .. " switches in the last 12 h, limit " .. switches_max, true
   end
   return nil, true
 end
 
+-- Judges cases first to last, disturbed or not: what broke with saving on but not with it off, how many were judged,
+-- and how many stayed off a working profile just as long either way (the older weakness).
+local function judge(first, last, disturbed)
+  local broken, judged, older = {}, 0, 0
+  for seed = first, last do
+    local c = generate(seed)
+    if c.start then
+      local events, dark
+      if disturbed then
+        events, dark = disturb(c)
+      end
+      local what, whole = check(c, nil, events, dark)
+      judged = judged + (whole and 1 or 0)
+      if what and not what:match("^%(iii%)") and check(c, { save_roaming = false }, events, dark) == what then
+        older = older + 1
+      elseif what then
+        broken[#broken + 1] = what .. " :: " .. show(c, events, dark)
+      end
+    end
+  end
+  return broken, judged, older
+end
+
 return {
   ["saving on: a working profile is reached within a turn of the list, kept most of the time, in few switches"] =
     function(t)
-      local broken, judged, older = {}, 0, 0
-      for seed = 1, CASES do
-        local c = generate(seed)
-        if c.start then
-          local what, whole = check(c)
-          judged = judged + (whole and 1 or 0)
-          if what and what:match("^%(i%)") and check(c, { save_roaming = false }) == what then
-            older = older + 1
-          elseif what then
-            broken[#broken + 1] = what .. " :: " .. show(c)
-          end
-        end
-      end
+      local broken, judged, older = judge(1, CASES)
       t.eq(table.concat(broken, "\n"), "")
       t.ok(judged > CASES / 2, "cases judged: " .. judged)
       t.ok(older <= judged / 100, "cases with the older weakness: " .. older)
     end,
+
+  ["saving on: the same when the clock steps, the daemon restarts and a setting changes in mid-run"] = function(t)
+    local broken, judged, older = judge(FIRST, LAST, true)
+    t.eq(table.concat(broken, "\n"), "")
+    t.ok(judged > (LAST - FIRST) / 2, "cases judged: " .. judged)
+    t.ok(older <= judged / 100, "cases with the older weakness: " .. older)
+  end,
 
   ["saving off: every switch goes where pick_target says, whatever holds are left from before"] = function(t)
     local switches = 0

@@ -159,7 +159,7 @@ end
 
 -- A jump in obs.now since the last tick beyond max(300 s, 10 ticks), either way (a clock step or a long pause),
 -- restarts a running outage timer and a pending switch's timer, so neither fires on that tick. The first tick ever
--- (no last_tick_at) is not a step.
+-- (no last_tick_at) is not a step. A step back also takes cooldowns and switch times out of the future (tick.clock_back).
 local function clock_step(ctx)
   local s, now = ctx.s, ctx.obs.now
   if s.last_tick_at == nil or math.abs(now - s.last_tick_at) <= math.max(300, 10 * (ctx.cfg.tick_s or 30)) then
@@ -170,6 +170,9 @@ local function clock_step(ctx)
   end
   if s.switch then
     s.switch.started_at = now
+  end
+  if now < s.last_tick_at then
+    tick.clock_back(ctx)
   end
 end
 

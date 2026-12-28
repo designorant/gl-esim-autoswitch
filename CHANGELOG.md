@@ -2,11 +2,14 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new feature raises the middle number and a fix the last one.
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-28
 
 - **Mobile data per device** in Home Assistant (`device_usage`, off by default): one sensor for each device on your
   network, at most 24. It counts only what a device uses while the router is on mobile data, from the moment you turn it
   on, in steps of 10 minutes. The device names then go to your broker; MAC and IP addresses never do.
+
+Upgrading keeps your settings and usage. Run `scripts/install.sh root@<router>` again. To turn the new sensors on, add
+`option device_usage '1'` to `/etc/config/esim_autoswitch_mqtt`.
 
 ## 0.2.0 - 2026-12-28
 

@@ -2,6 +2,7 @@
 -- build(st, keys, last_switch) -> {field = string | number}. st: panel.get_status's result; keys: ICCID -> entity
 --   key (mqtt_memory.lua); last_switch: the newest finished switch in words, or nil. Fields: the component ids of
 --   mqtt_discovery.lua, plus <key>_profile (the display name). A profile without a key is left out.
+-- devices(list) -> {field = value}   <key>_data and <key>_device (the name) for each of mqtt_devices.published's list.
 -- A whitelist: every field is named here and nothing of st passes through as it is. Never a full ICCID.
 -- A value that is not known is left out (Home Assistant shows "unknown"), never sent as 0:
 --   service not running: active eSIM, network, signal, country, roaming, switching, and a profile's state "active"
@@ -145,6 +146,14 @@ local function profile(out, st, row, key)
     set("used_percent", used and bounded(row.used_percent, 0, 100, 10))
     set("roaming_percent", roaming_used and bounded(row.roaming_percent, 0, 100, 10))
   end
+end
+
+function M.devices(list)
+  local out = {}
+  for _, d in ipairs(list) do
+    out[d.key .. "_data"], out[d.key .. "_device"] = gb(d.bytes), M.text(d.name)
+  end
+  return out
 end
 
 function M.build(st, keys, last_switch)

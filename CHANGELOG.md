@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new feature raises the middle number and a fix the last one.
 
+## 0.3.0 - unreleased
+
+- **Mobile data per device** in Home Assistant (`device_usage`, off by default): one sensor for each device on your
+  network, at most 24. It counts only what a device uses while the router is on mobile data, from the moment you turn it
+  on, in steps of 10 minutes. The device names then go to your broker; MAC and IP addresses never do.
+
 ## 0.2.0 - 2026-12-28
 
 - **Save roaming data** (`save_roaming`, off by default). At home, the daemon moves to the next profile before home use

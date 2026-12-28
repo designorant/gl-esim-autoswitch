@@ -1,7 +1,8 @@
 -- scripts/uninstall.sh, with a stub ssh that points the remote script at a scratch root and runs it there.
 local shell = require("shell_fixtures")
 
-local FILES = "etc/config/esim_autoswitch etc/config/esim_autoswitch_mqtt etc/esim_autoswitch/state.json"
+local FILES = "etc/config/esim_autoswitch etc/config/esim_autoswitch_mqtt etc/esim_autoswitch/devices.json "
+  .. "etc/esim_autoswitch/mqtt.json etc/esim_autoswitch/state.json"
 
 -- opts: args (uninstall.sh's options), host (the broker in the config), stopping (how many checks still find the
 -- publisher running after its stop), remove_rc (the exit code of `mqtt --remove`).
@@ -19,6 +20,8 @@ done
 : >"$R/usr/lib/lua/esim_autoswitch/cli.lua"
 : >"$R/tmp/esim_autoswitch_mqtt/mosquitto_pub"
 : >"$R/etc/esim_autoswitch/state.json"
+: >"$R/etc/esim_autoswitch/mqtt.json"
+: >"$R/etc/esim_autoswitch/devices.json"
 : >"$R/etc/config/esim_autoswitch"
 echo "	option host ']] .. opts.host .. [['" >"$R/etc/config/esim_autoswitch_mqtt"
 stub "$T/bin/ssh" <<'EOF'

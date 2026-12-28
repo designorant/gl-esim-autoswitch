@@ -3,17 +3,19 @@
 -- read_strict and lstat (io/nixfile.lua).
 --   mqtt            publishes until it is stopped (mqtt_loop.lua).
 --   mqtt --print    prints each message as "<topic> <JSON>"; sends nothing, writes nothing, takes no lock.
---                   Works while `enabled` is 0, to look before turning it on.
+--                   Works while `enabled` is 0, to look before turning it on. Devices: the saved ones only.
 --   mqtt --remove   clears the retained discovery message, so Home Assistant deletes the device, and forgets the
---                   components; the entity keys are kept. Works while `enabled` is 0. A publisher that was stopped can
+--                   components; the entity keys and the device count are kept. Works while `enabled` is 0. A publisher that was stopped can
 --                   leave a mosquitto_pub behind, and its late message would bring the device back: so this waits
 --                   up to WAIT_S until none is left, and fails when one still is.
 -- Exit codes: 0 done, 1 failed (settings not valid, a send or a write failed), 3 the lock is held elsewhere.
 
+local device_pass = require("esim_autoswitch.mqtt_device_pass")
 local discovery = require("esim_autoswitch.mqtt_discovery")
 local loop = require("esim_autoswitch.mqtt_loop")
 local mqtt = require("esim_autoswitch.io.mqtt")
 local mqtt_config = require("esim_autoswitch.mqtt_config")
+local mqtt_devices = require("esim_autoswitch.mqtt_devices")
 local mqtt_memory = require("esim_autoswitch.mqtt_memory")
 local observe = require("esim_autoswitch.io.observe")
 local util = require("esim_autoswitch.util")
@@ -59,10 +61,20 @@ local function run(p)
   loop.new({
     load_config = function() return mqtt_config.load(p.new_cursor) end,
     snapshot = function() return loop.snapshot(p) end,
-    send = mqtt.new(p).send, memory = memory(p), json = p.json, version = require("esim_autoswitch.version"),
+    send = mqtt.new(p).send, memory = memory(p), devices = device_pass.new(p), json = p.json,
+    version = require("esim_autoswitch.version"),
     uptime = function() return observe.parse_uptime(p.read_file("/proc/uptime")) end,
     sleep = p.sleep, warn = p.warn,
   }).run()
+end
+
+-- What the saved devices add to the messages, or nil when their file cannot be read.
+local function saved_devices(p, cfg)
+  local ok, part = pcall(function()
+    local saved = device_pass.load(p)
+    return saved and loop.device_part(cfg, saved)
+  end)
+  return ok and part or nil
 end
 
 local function show(p)
@@ -71,12 +83,20 @@ local function show(p)
     return 1
   end
   local remembered = memory(p).load()
+  local components = remembered.components
+  local part = cfg.device_usage and saved_devices(p, cfg) or nil
+  if cfg.device_usage and part == nil then
+    local ok, rest = pcall(discovery.without_devices, components) -- the publisher would not remove them either
+    components = ok and rest or nil
+    warn(p, "the devices " .. (ok and "" or "and the discovery message ") .. "are not shown: cannot read "
+      .. mqtt_devices.PATH)
+  end
   local status, last_switch = loop.snapshot(p)
-  local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"))
+  local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"), part)
   local messages = { { discovery.state_topic(cfg), plan.state } }
-  if plan.discovery then
-    table.insert(messages, 1, { discovery.topic(cfg), discovery.with_removed(plan.discovery, remembered.components) })
-  else
+  if plan.discovery and components then
+    table.insert(messages, 1, { discovery.topic(cfg), discovery.with_removed(plan.discovery, components) })
+  elseif not plan.discovery then
     warn(p, "no discovery message while the switcher's settings cannot be read")
   end
   for _, m in ipairs(messages) do

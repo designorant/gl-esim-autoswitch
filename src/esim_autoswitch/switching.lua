@@ -86,8 +86,9 @@ local function save_roaming(ctx, active)
 end
 
 -- Where to go from active: the first eligible profile in the list; with save_roaming on, a recently rejected one last.
-local function target_for(ctx, active)
-  local pick = ctx.cfg.save_roaming and policy.pick_fresh or policy.pick_target
+-- A Seed Profile recovery always takes the first: it has one attempt, and its countdown names that one (seed.track).
+local function target_for(ctx, active, reason)
+  local pick = ctx.cfg.save_roaming and reason ~= "seed" and policy.pick_fresh or policy.pick_target
   return pick(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, active)
 end
 
@@ -130,7 +131,7 @@ function M.decide(ctx)
     end
     return
   end
-  local target = target_for(ctx, active)
+  local target = target_for(ctx, active, reason)
   if not target then
     tick.alert(ctx, "exhausted", true)
     tick.alert(ctx, "fuse", false)

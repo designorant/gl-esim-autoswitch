@@ -202,9 +202,10 @@ The daemon runs one tick every `tick_s` seconds.
   profile lacks one of the two limits. When a profile loses service or reaches
   its roaming cap, or a switch to it fails, the daemon does not move to it to
   save data for six hours (longer with a long `outage_minutes`), unless you
-  switch to it by hand first. In that time every other switch, also abroad,
-  takes it only when no other profile is eligible. Set it at home before a trip:
-  it cannot bring back roaming data you have already used.
+  switch to it by hand first. In that time every switch but a Seed Profile
+  recovery, also abroad, takes it after the others, the one rejected longest ago
+  first. Set it at home before a trip: it cannot bring back roaming data you
+  have already used.
 - **Roaming.** `location home` or `roaming` forces the answer. Otherwise a
   profile roams when its home country code (MCC) differs from the serving
   network's; when either is unknown, the modem's registration decides. The

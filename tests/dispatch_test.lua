@@ -135,10 +135,17 @@ return {
     local n = state.normalize(seed_attempt("dispatching"))
     t.eq({ n.switch.state, n.switch.undo.attempt, n.seed.recovery_used.state }, { "prepared", ID, "dispatching" })
     local held = attempt()
-    held.switch.undo.save_hold_until = T0 + 500
-    t.eq(dispatch.restore(state.normalize(held)).profiles[A].save_hold_until, T0 + 500, "the save hold survives a load")
-    held.switch.undo.save_hold_until = "x"
-    t.eq(state.normalize(held).switch.undo.save_hold_until, nil)
+    local function hold_of(e)
+      return { e.save_hold_until, e.save_hold_seq }
+    end
+    held.switch.undo.save_hold_until, held.switch.undo.save_hold_seq = T0 + 500, 4
+    t.eq(hold_of(dispatch.restore(state.normalize(held)).profiles[A]), { T0 + 500, 4 }, "the save hold survives a load")
+    held.switch.undo.save_hold_seq = "x"
+    t.eq(hold_of(state.normalize(held).switch.undo), { T0 + 500 }, "an odd number is dropped, the hold stays")
+    held.switch.undo.save_hold_until, held.switch.undo.save_hold_seq = "x", 4
+    t.eq(hold_of(state.normalize(held).switch.undo), {}, "no hold, no number")
+    held.profiles[A].save_hold_until, held.profiles[A].save_hold_seq = nil, 4
+    t.eq(hold_of(state.normalize(held).profiles[A]), {}, "nor on a profile")
     local odd = attempt()
     odd.switch.state, odd.switch.undo = "sent", { outage_since = "x" }
     n = state.normalize(odd)

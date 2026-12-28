@@ -37,7 +37,7 @@ end
 local function clear_hold(s, iccid)
   local e = s.profiles[iccid]
   if e then
-    e.save_hold_until = nil
+    state.copy_hold(e, nil)
   end
 end
 

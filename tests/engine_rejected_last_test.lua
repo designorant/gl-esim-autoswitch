@@ -124,6 +124,27 @@ return {
     t.eq(run(w, 10 * HOUR), { A })
   end,
 
+  ["outage_minutes changed in the middle of a turn: the order of rejection decides, so the working profile is next but one"] =
+    function(t)
+      for _, minutes in ipairs({ { 240, 10 }, { 10, 240 } }) do
+        local w = last_listed({ cfg = { cooldown_minutes = 1, outage_minutes = minutes[1] }, fails = { [A] = { "fail" } } })
+        local name = minutes[1] .. " to " .. minutes[2]
+        t.eq(run(w, 2 * minutes[1] * 60 + 180), { B, C, A }, name)
+        t.eq(w.card, C, name .. ": the switch to A failed")
+        w.cfg = F.merge(w.cfg, { outage_minutes = minutes[2] })
+        t.eq(run(w, 2 * minutes[2] * 60 + 300), { B, A }, name)
+        t.eq({ w.card, run(w, 5 * HOUR) }, { A, {} }, name .. ": and it stays")
+      end
+    end,
+
+  ["a clock that jumps a day forward in the middle of a turn: at most one more turn"] = function(t)
+    local w = last_listed({ cfg = { cooldown_minutes = 1 } })
+    t.eq(run(w, 900), { B, C })
+    step(w, { dt = 24 * HOUR })
+    t.eq(run(w, HOUR), { B, A })
+    t.eq({ w.card, run(w, 5 * HOUR) }, { A, {} }, "and it stays")
+  end,
+
   ["the way back an earlier version saved is dropped from a state file"] = function(t)
     local old = { from = A, to = B, settled = true }
     local s = state.normalize({ save_switch = old, switch = { from = A, to = B, started_at = T0, state = "prepared",

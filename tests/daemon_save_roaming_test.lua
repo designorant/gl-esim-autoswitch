@@ -84,16 +84,17 @@ return {
   end,
 
   ["a vetoed outage failover takes back the save hold it put on the profile it was leaving"] = function(t)
-    for _, before in ipairs({ T0 + 500, false }) do
+    for _, before in ipairs({ { T0 + 500, 7 }, { T0 + 500 }, {} }) do
       local st = spent({ outage_since = T0 - 3600 })
-      st.profiles[A].save_hold_until = before or nil
+      st.profiles[A].save_hold_until, st.profiles[A].save_hold_seq = before[1], before[2]
       local r = raw()
       r.profiles[2].enabled = "0"
       local h = edited(r, { state = st, build = function(h) return EF.obs(EF.merge({ now = h.clock }, OUT)) end })
       local a = h.d.step(h.d.start()).state.profiles[A]
       t.eq({ enables(h), D.kinds(h, "switch_cancel")[1].reason }, { {}, "target" })
-      t.eq({ a.save_hold_until, a.cooldown_until }, { before or nil, nil })
-      t.eq(h.saved[D.FLASH].profiles[A].save_hold_until, before or nil)
+      t.eq({ a.save_hold_until, a.save_hold_seq, a.cooldown_until }, before)
+      a = h.saved[D.FLASH].profiles[A]
+      t.eq({ a.save_hold_until, a.save_hold_seq, a.cooldown_until }, before)
     end
   end,
 

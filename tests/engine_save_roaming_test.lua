@@ -147,12 +147,12 @@ return {
   end,
 
   ["the owner making a held profile active ends its hold"] = function(t)
-    local w = world({ [B] = used(0, 0, { save_hold_until = T0 + 9000 }) })
+    local w = world({ [B] = used(0, 0, { save_hold_until = T0 + 9000, save_hold_seq = 3 }) })
     step(w)
     t.eq(w.state.profiles[B].save_hold_until, T0 + 9000)
     w.card = B
     step(w)
-    t.eq(w.state.profiles[B].save_hold_until, nil)
+    t.eq({ w.state.profiles[B].save_hold_until, w.state.profiles[B].save_hold_seq }, {})
   end,
 
   ["no saving switch while an outage timer runs"] = function(t)

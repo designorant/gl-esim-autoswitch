@@ -57,17 +57,28 @@ local function seed_state(v)
   return out
 end
 
+-- The save hold (tick.hold) of a profile entry or an undo record is two fields, always written together: its end,
+-- save_hold_until, and its number in the order of rejection, save_hold_seq. copy_hold(to, from) gives `to` the hold of
+-- `from`; from nil, or an odd end: none. A hold saved before the numbers has none.
+function M.copy_hold(to, from)
+  local ends, seq = from and from.save_hold_until, from and from.save_hold_seq
+  to.save_hold_until = type(ends) == "number" and ends or nil
+  to.save_hold_seq = to.save_hold_until and type(seq) == "number" and seq or nil
+end
+
 -- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
--- cooldown_until, save_hold_until, attempt, slot} with odd fields dropped. A prepared record keeps an
+-- cooldown_until, save_hold_until, save_hold_seq, attempt, slot} with odd fields dropped. A prepared record keeps an
 -- undo table, even an empty one.
 local function undo_state(sw)
   local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
   sw.state = u and "prepared" or nil
   sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
     cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
-    save_hold_until = type(u.save_hold_until) == "number" and u.save_hold_until or nil,
     attempt = util.valid_token(u.attempt) and u.attempt or nil,
     slot = type(u.slot) == "number" and u.slot or nil } or nil
+  if u then
+    M.copy_hold(sw.undo, u)
+  end
 end
 
 -- A deep copy of a state as loaded from JSON, with missing or odd fields replaced by their defaults and profile
@@ -82,8 +93,9 @@ function M.normalize(state)
   local profiles = {}
   for iccid, e in pairs(type(s.profiles) == "table" and s.profiles or {}) do
     profiles[iccid] = type(e) == "table" and e or nil
-    if type(e) == "table" and not util.valid_mcc(e.learned_mcc) then
-      e.learned_mcc = nil
+    if type(e) == "table" then
+      e.learned_mcc = util.valid_mcc(e.learned_mcc) and e.learned_mcc or nil
+      M.copy_hold(e, e)
     end
   end
   s.profiles = profiles

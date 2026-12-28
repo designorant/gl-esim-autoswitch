@@ -1,6 +1,6 @@
 -- The dispatch protocol's pure steps, for every enable (daemon_act.lua runs them; switching.lua takes the snapshot).
 -- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, save_hold_until,
--- attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold), the Seed
+-- save_hold_seq, attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold), the Seed
 -- Profile attempt it latched and its fuse slot (the switch_times entry it added; started_at when slot is missing, as
 -- in a state saved before it). The prepared record goes to flash in the switch's own save, so a restart can undo it.
 -- Nothing here does I/O or changes its arguments.
@@ -34,6 +34,7 @@ local card = require("esim_autoswitch.card")
 local config = require("esim_autoswitch.config")
 local latch = require("esim_autoswitch.latch")
 local policy = require("esim_autoswitch.policy")
+local state_mod = require("esim_autoswitch.state")
 local util = require("esim_autoswitch.util")
 local usage = require("esim_autoswitch.usage")
 
@@ -43,8 +44,9 @@ M.PREPARED = latch.PREPARED
 
 function M.undo_of(s, from)
   local e = s.profiles[from]
-  return { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil,
-    save_hold_until = e and e.save_hold_until or nil }
+  local undo = { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil }
+  state_mod.copy_hold(undo, e)
+  return undo
 end
 
 local function prepared_switch(s)
@@ -77,7 +79,8 @@ function M.restore(state)
   s.outage_since = undo.outage_since
   local source = type(s.profiles) == "table" and s.profiles[sw.from] or nil
   if type(source) == "table" then
-    source.cooldown_until, source.save_hold_until = undo.cooldown_until, undo.save_hold_until
+    source.cooldown_until = undo.cooldown_until
+    state_mod.copy_hold(source, undo)
   end
   return latch.forget(s, undo.attempt)
 end

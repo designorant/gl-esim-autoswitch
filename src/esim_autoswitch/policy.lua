@@ -1,8 +1,8 @@
 -- Roaming, eligibility, target selection and outage timing (spec rules 4, 5, 8). Pure: time comes in as arguments.
 -- Also the save_roaming rule: at home, leave a profile whose home data is used while another still has some, so
 -- the roaming data stays for a trip. home_spent judges one profile, save_target decides the switch. The rule is apart
--- from usable, eligibility and pick_target, which never look at it. While it is on, every other switch picks its target
--- with pick_fresh, which takes a recently rejected profile last.
+-- from usable, eligibility and pick_target, which never look at it. While it is on, every other switch but a Seed
+-- Profile recovery picks its target with pick_fresh, which takes a recently rejected profile last.
 
 local util = require("esim_autoswitch.util")
 
@@ -159,26 +159,27 @@ function M.save_hold_s(cfg)
   return math.max(6 * 3600, #(cfg.profiles or {}) * per_profile)
 end
 
--- When the save hold that runs on a state entry ends, or nil when none does.
-local function held_until(e, now)
+-- Whether a save hold runs on a state entry.
+local function held(e, now)
   local ends = e and e.save_hold_until
-  return type(ends) == "number" and now < ends and ends or nil
+  return type(ends) == "number" and now < ends
 end
 
 -- pick_fresh(cfg, state, obs, active_roaming, exclude_iccid) -> iccid|nil: pick_target for save_roaming, over the same
--- eligible profiles: the first in config order with no save hold running. All held: the one whose hold ends first, the
--- longest since it was rejected. So each eligible profile gets a turn before a rejected one repeats, and a working one is
--- always reached, also after a failed switch to it or a restart.
+-- eligible profiles: the first in config order with no save hold running. All held: the one rejected first, by the
+-- number of its hold (save_hold_seq, tick.hold; none: 0), never by a time, which a clock step or a changed setting would
+-- reorder. So each eligible profile gets a turn before a rejected one repeats, and a working one is always reached, also
+-- after a failed switch to it or a restart.
 function M.pick_fresh(cfg, state, obs, active_roaming, exclude_iccid)
   local profiles = (state and state.profiles) or {}
-  local oldest, oldest_ends = nil, math.huge
+  local oldest, oldest_seq = nil, math.huge
   for _, p in ipairs(cfg.profiles or {}) do
     if p.iccid ~= exclude_iccid and candidate_ok(cfg, p, profiles, obs, active_roaming) then
-      local ends = held_until(profiles[p.iccid], obs.now)
-      if not ends then
+      local e = profiles[p.iccid]
+      if not held(e, obs.now) then
         return p.iccid
-      elseif ends < oldest_ends then
-        oldest, oldest_ends = p.iccid, ends
+      elseif (e.save_hold_seq or 0) < oldest_seq then
+        oldest, oldest_seq = p.iccid, e.save_hold_seq or 0
       end
     end
   end
@@ -213,14 +214,15 @@ function M.failover_paused(state)
 end
 
 -- fuse_allows(cfg, state, n) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds the
--- last hour's, a prepared one included).
+-- last hour's, a prepared one included). Each may start while fewer than the limit are recorded, so a limit of 2.5
+-- allows a third.
 function M.fuse_allows(cfg, state, n)
-  return #(state.switch_times or {}) + n <= (cfg.max_switches_per_hour or 6)
+  return #(state.switch_times or {}) + n - 1 < (cfg.max_switches_per_hour or 6)
 end
 
 local function save_candidate(cfg, p, e, obs, active_roaming)
   local roaming = candidate_roaming(cfg, p, e, obs, active_roaming)
-  return roaming == false and not held_until(e, obs.now) and not M.home_spent(cfg, p, e, roaming)
+  return roaming == false and not held(e, obs.now) and not M.home_spent(cfg, p, e, roaming)
     and M.eligibility(cfg, p, e, util.find_row(obs.esim, p.iccid), roaming, obs.now)
 end
 

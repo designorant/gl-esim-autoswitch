@@ -6,7 +6,7 @@
 --   uptime() -> seconds since boot | nil; sleep(seconds); warn(line).
 --   start() -> ctx           ctx is plain data: {memory, saved (the memory as the file holds it), sent (the last
 --                            discovery that got through: {cfg, message, at}), trouble, interval_s, devices (the
---                            device count, nil while it is off)}.
+--                            device count, nil while there is none), device_trouble, left_out (that was logged)}.
 --   step(ctx) -> ctx'        one pass; never raises and never changes the ctx it is given.
 --   run()                    step, then sleep the rest of the interval, until the process is stopped.
 -- A pass sends the discovery message at start, when it changed, when the broker or topic changed, and every
@@ -19,8 +19,11 @@
 -- The device count goes first and cannot hold up the rest: what is sent is its last saved state, whatever this
 -- reading gave. A pass that sends nothing drops it, and the next one starts from the file: nobody watched the
 -- connection in between. Turned off, its sensors leave the discovery message, and with_removed deletes them once.
--- M.plan(cfg, memory, status, last_switch, version, devices) -> {memory (with the keys it assigned), discovery (nil when the
---   settings are unreadable), state}. devices: a saved device count, or nil. Pure; `mqtt --print` shows it.
+-- When the device part is not known (its file cannot be read, or something in it raised), the state goes without it.
+-- The last discovery then stays, for a new one would remove the devices' sensors; with none remembered it goes out.
+-- M.plan(cfg, memory, status, last_switch, version, part) -> {memory (with the keys it assigned), discovery (nil when
+--   the settings are unreadable), state}. part: M.device_part's, or nil. Pure; `mqtt --print` shows it.
+-- M.device_part(cfg, saved) -> {cmps, fields}   what a saved device count adds to the discovery and the state. Pure.
 -- M.snapshot(p) -> status, last_switch   panel.get_status, and the newest switch_done of the whole event log in words.
 
 local app = require("esim_autoswitch.app")
@@ -53,21 +56,31 @@ function M.snapshot(p)
   return panel.get_status(p), nil
 end
 
-function M.plan(cfg, memory, status, last_switch, version, devices)
-  local list = mqtt_devices.published(devices or {})
+function M.device_part(cfg, saved)
+  local list = mqtt_devices.published(saved)
+  return { cmps = discovery.devices(cfg, list), fields = payload.devices(list) }
+end
+
+local function add(to, from)
+  for k, v in pairs(from) do
+    to[k] = v
+  end
+end
+
+function M.plan(cfg, memory, status, last_switch, version, part)
   local keys = mqtt_memory.assign(memory.keys, status.profiles)
-  return {
-    memory = { keys = keys, components = memory.components },
-    discovery = not status.config_unreadable and discovery.build(cfg, version, status.profiles, keys, list) or nil,
-    state = payload.build(status, keys, last_switch, list),
-  }
+  local message = not status.config_unreadable and discovery.build(cfg, version, status.profiles, keys) or nil
+  local state = payload.build(status, keys, last_switch)
+  if part then
+    add(message and message.cmps or {}, part.cmps)
+    add(state, part.fields)
+  end
+  return { memory = { keys = keys, components = memory.components }, discovery = message, state = state }
 end
 
 local function shallow(t)
   local out = {}
-  for k, v in pairs(t) do
-    out[k] = v
-  end
+  add(out, t)
   return out
 end
 
@@ -130,15 +143,24 @@ function M.new(deps)
     return trouble
   end
 
-  -- The next device count after d (nil: from the file), its trouble logged.
-  local function count(d)
-    local out = deps.devices.step(d, deps.uptime())
-    out.trouble = report(d and d.trouble, out.trouble, "devices: ", "counting again")
-    if out.left_out and not (d and d.left_out) then
+  -- The device part of this pass, after the count so far (nil: from the file); its trouble is logged. nil: not known.
+  -- Whatever it raises ends here, and only as "an unexpected error": the text could hold a name or an address.
+  local function device_part(c, cfg, counted)
+    local ok, part, d, trouble = pcall(function()
+      local d, trouble = deps.devices.step(counted, deps.uptime())
+      return d and M.device_part(cfg, d.saved), d, trouble
+    end)
+    if not ok then
+      part, d, trouble = nil, nil, "an unexpected error"
+    end
+    c.devices = d
+    c.device_trouble = report(c.device_trouble, trouble, "devices: ", "counting again")
+    if d and d.left_out and not c.left_out then
+      c.left_out = true
       deps.warn(string.format("esim-autoswitchd: mqtt: devices: only the first %d get a sensor, the others are left out",
         mqtt_devices.MAX_DEVICES))
     end
-    return out
+    return part or nil
   end
 
   -- One pass over c, which it changes. Returns what is wrong, or nil.
@@ -152,9 +174,16 @@ function M.new(deps)
     elseif not cfg.enabled then
       return M.OFF
     end
-    c.devices = cfg.device_usage and count(counted) or nil
+    local part
+    if cfg.device_usage then
+      part = device_part(c, cfg, counted)
+    else
+      c.device_trouble, c.left_out = nil, nil
+    end
     local status, last_switch = deps.snapshot()
-    local plan = M.plan(cfg, c.memory, status, last_switch, deps.version, c.devices and c.devices.saved)
+    local plan = M.plan(cfg, c.memory, status, last_switch, deps.version, part)
+    local keep = cfg.device_usage and part == nil
+      and not discovery.same(discovery.without_devices(c.memory.components), c.memory.components)
     local troubles = {}
     if plan.discovery then
       local before = c.memory
@@ -163,7 +192,9 @@ function M.new(deps)
         c.memory = before
         return table.concat(troubles, "; ") .. "; nothing is sent while a new entity key is not saved"
       end
-      announce(c, cfg, plan.discovery, troubles)
+      if not keep then
+        announce(c, cfg, plan.discovery, troubles)
+      end
     end
     local ok, err = deps.send(cfg, discovery.state_topic(cfg), encoded(plan.state), { qos = 0 })
     if not ok then

@@ -1,4 +1,5 @@
 -- The device sensors through the real loop: what is counted, saved and sent, and what a failure leaves as it was.
+local discovery = require("esim_autoswitch.mqtt_discovery")
 local Q = require("mqtt_fixtures")
 local F, C = Q.F, Q.C
 
@@ -149,6 +150,89 @@ return {
     h.passes(1)
     h.o.clients, h.o.dev = { [A] = client(9e9) }, nil
     t.eq(value(h, 10), 0)
+  end,
+
+  ["a device absent from a reading was not measured there: WiFi use before its return is not mobile data"] = function(t)
+    local h = on({ dev = "wlan1", clients = { [A] = client(6e9), [B] = client(1) } })
+    h.passes(1)
+    h.o.dev, h.o.clients = nil, { [B] = client(1) }
+    h.passes(1)
+    h.o.clients = { [A] = client(8e9), [B] = client(1) }
+    h.passes(1)
+    h.o.clients[A] = client(9e9)
+    t.eq(value(h, 9), 1, "only what came after its return")
+  end,
+
+  ["absent while every reading was on mobile data: its growth counts; with WiFi in between it does not"] = function(t)
+    for dev, want in pairs({ rmnet_mhi0 = 2, wlan1 = 0 }) do
+      local h = on({ clients = { [A] = client(6e9), [B] = client(1) } })
+      h.passes(1)
+      h.o.dev, h.o.clients = dev, { [B] = client(1) }
+      h.passes(1)
+      h.o.dev, h.o.clients = nil, { [B] = client(1) }
+      h.passes(1)
+      h.o.clients = { [A] = client(8e9), [B] = client(1) }
+      t.eq(value(h, 9), want, dev)
+    end
+  end,
+
+  ["a file that is there but cannot be read: nothing is touched, and the next pass tries again"] = function(t)
+    for _, how in ipairs({ true, "throws" }) do
+      local h = on()
+      h.passes(1)
+      h.o.clients[A] = client(9e9)
+      h.passes(10)
+      local file, asked = h.fs.files[Q.DEVICES], h.asked
+      h.restart()
+      h.o.unreadable = { [Q.DEVICES] = how }
+      t.eq({ h.passes(3) }, { 0, 3 }, "the last discovery stays, the eSIM values go")
+      local s = last(h, Q.STATE_TOPIC)
+      t.eq({ s.p_0011_used, s.d_00000001_data }, { 1.235 })
+      t.eq({ h.asked, h.fs.files[Q.DEVICES] }, { asked, file })
+      t.eq(#h.err, 1, table.concat(h.err, "\n"))
+      t.ok(not h.err[1]:find("s3cret", 1, true), h.err[1])
+      h.o.unreadable = nil
+      t.eq(value(h, 1), 4)
+      t.eq(last(h, Q.CONFIG_TOPIC).cmps.d_00000001_data.name, "Phone data")
+    end
+  end,
+
+  ["no device was ever announced: a file that cannot be read does not hold back the eSIM sensors"] = function(t)
+    local h = on({ unreadable = { [Q.DEVICES] = true } })
+    h.fs.files[Q.DEVICES] = "{}"
+    t.eq({ h.passes(2) }, { 1, 2 })
+  end,
+
+  ["a device part that throws anywhere: the eSIM values go, the sensors stay, no text of it is logged"] = function(t)
+    local secret = "s3cret " .. A
+    local real = discovery.devices
+    for name, broken in pairs({
+      step = { step = function() error(secret) end },
+      published = { step = function() return { saved = { [A] = {} } } end },
+      discovery = { discovery = function() error(secret) end },
+    }) do
+      local h = on()
+      h.passes(1)
+      h.o.step, discovery.devices = broken.step, broken.discovery or real
+      local ok, sent = pcall(function() return { h.passes(3) } end)
+      discovery.devices = real
+      t.eq({ ok, sent }, { true, { 0, 3 } }, name)
+      t.eq(last(h, Q.STATE_TOPIC).p_0011_used, 1.235, name)
+      t.eq(#h.err, 1, name .. ": " .. table.concat(h.err, "\n"))
+      t.ok(not h.err[1]:find("s3cret", 1, true) and not h.err[1]:find(A, 1, true), h.err[1])
+      h.o.step = nil
+      h.restart()
+      h.passes(1)
+      t.eq(device_ids(last(h, Q.CONFIG_TOPIC)), { "d_00000001_data" }, name)
+    end
+  end,
+
+  ["a save that throws is logged without the error's text"] = function(t)
+    local h = on()
+    h.passes(1)
+    h.o.sync_error = "s3cret " .. A
+    h.passes(11)
+    t.eq(h.err, { "esim-autoswitchd: mqtt: devices: cannot save " .. Q.DEVICES })
   end,
 
   ["a device that is only absent keeps its sensor"] = function(t)

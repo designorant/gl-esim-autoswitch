@@ -4,9 +4,9 @@
 -- A state is {<MAC> = {key, name, last, bytes}}. key: the device's name in the sensors, d_<8 hex digits>, random and
 --   never made from the MAC; name: as the router gave it (published makes it safe to send); last: the router's total
 --   at the last reading; bytes: the mobile data counted since the device was first seen.
--- account(state, rows, on_mobile) -> state', left_out   rows: {<MAC> = {name, total}} (io/clients.lua). on_mobile: the
---   router used mobile data at this reading and at the one before. A total that went up adds the difference, but only
---   on_mobile; one that went down adds nothing. A new device starts at 0, without a key. A device that is not in rows
+-- account(state, rows, on_mobile) -> state', left_out   rows: {<MAC> = {name, total}} (io/clients.lua). on_mobile:
+--   {<MAC> = true} for each device whose last reading, this one and every one between them found the router on mobile
+--   data. A total that went up adds the difference, but only for those; one that went down adds nothing. A new device starts at 0, without a key. A device that is not in rows
 --   stays as it is. left_out: how many new ones did not fit in MAX_DEVICES.
 -- keyed(state, random_id) -> state', ok   a key for every device that has none. Without a random number (ok false) such
 --   a device is dropped, and is new again at the next reading.
@@ -25,8 +25,9 @@ M.MAX_DEVICES = 24
 local MAX_TOTAL = 2 ^ 53 -- bytes: a larger number is not exact any more
 local KEY_TRIES = 10
 
+-- A count of bytes: a whole number.
 function M.is_total(n)
-  return type(n) == "number" and n >= 0 and n < MAX_TOTAL
+  return type(n) == "number" and n >= 0 and n < MAX_TOTAL and n == math.floor(n)
 end
 
 -- A MAC address in capitals, or nil.
@@ -44,7 +45,7 @@ function M.account(state, rows, on_mobile)
     if d == nil then
       new[#new + 1] = mac
     else
-      if on_mobile and row.total > d.last then
+      if on_mobile[mac] and row.total > d.last then
         d.bytes = d.bytes + (row.total - d.last)
       end
       d.last, d.name = row.total, row.name

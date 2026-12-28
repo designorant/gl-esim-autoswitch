@@ -1,9 +1,10 @@
 -- Home Assistant's MQTT device discovery message (home-assistant.io/integrations/mqtt, "Device discovery payload"):
 -- one retained message that describes every entity. Pure: reads only its arguments.
 -- topic(cfg), state_topic(cfg) -> the two topics.
--- build(cfg, version, profiles, keys, devices) -> message. cfg: mqtt_config's; profiles: panel.get_status's rows; keys: ICCID
---   -> entity key. Limits, percents and the next reset only for a profile that has them. devices:
---   mqtt_devices.published's list, or nil: one sensor for each.
+-- build(cfg, version, profiles, keys) -> message. cfg: mqtt_config's; profiles: panel.get_status's rows; keys: ICCID
+--   -> entity key. Limits, percents and the next reset only for a profile that has them.
+-- devices(cfg, list) -> {<component id> = component}   one sensor for each of mqtt_devices.published's list.
+-- without_devices(components) -> components   remembered ones without the devices' sensors.
 -- platforms(message) -> {<component id> = <platform>}: what mqtt_memory.lua remembers.
 -- with_removed(message, remembered) -> message   a copy that also holds {p = <platform>} for each remembered component
 --   the message no longer has: Home Assistant then deletes that entity. Send it once, then leave the stub out.
@@ -77,7 +78,27 @@ local function attribute(cfg, c, name, field)
   c.json_attributes_template = "{{ {'" .. name .. "': value_json." .. field .. " | default(none)} | tojson }}"
 end
 
-function M.build(cfg, version, profiles, keys, devices)
+function M.devices(cfg, list)
+  local cmps = {}
+  for _, d in ipairs(list) do
+    local id = d.key .. "_data"
+    cmps[id] = component(cfg, id, text(d.name .. " data"), nil, COUNTED)
+    attribute(cfg, cmps[id], "device", d.key .. "_device")
+  end
+  return cmps
+end
+
+function M.without_devices(components)
+  local out = {}
+  for id, platform in pairs(components) do
+    if not id:match("^d_%x+_data$") then
+      out[id] = platform
+    end
+  end
+  return out
+end
+
+function M.build(cfg, version, profiles, keys)
   local cmps = {}
   for _, d in ipairs(DEVICE) do
     cmps[d[1]] = component(cfg, d[1], d[2], d[3], d[4])
@@ -93,11 +114,6 @@ function M.build(cfg, version, profiles, keys, devices)
     if key then
       attribute(cfg, cmps[key .. "_state"], "profile", key .. "_profile")
     end
-  end
-  for _, d in ipairs(devices or {}) do
-    local id = d.key .. "_data"
-    cmps[id] = component(cfg, id, text(d.name .. " data"), nil, COUNTED)
-    attribute(cfg, cmps[id], "device", d.key .. "_device")
   end
   return {
     dev = { identifiers = { cfg.device_id }, name = "eSIM Auto Switch", sw_version = version },

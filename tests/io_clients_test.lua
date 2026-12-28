@@ -33,7 +33,7 @@ return {
 
   ["a row without two usable totals is left out; no clients is an answer"] = function(t)
     for _, bad in ipairs({ { total_rx = 1 }, { total_rx = "x", total_tx = 1 }, { total_rx = -1, total_tx = 1 },
-      { total_rx = 1e300, total_tx = 1 }, { total_rx = "0x10", total_tx = 1 } }) do
+      { total_rx = 1e300, total_tx = 1 }, { total_rx = 0.5, total_tx = 1 }, { total_rx = "0x10", total_tx = 1 } }) do
       local rows = adapter(list({ [A] = bad, [B] = { total_rx = 1, total_tx = 1 }, x = { total_rx = 1, total_tx = 1 } })).read()
       t.eq({ rows[A], rows[B].total, rows.x }, { nil, 2, nil })
     end

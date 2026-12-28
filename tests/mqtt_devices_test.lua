@@ -7,11 +7,11 @@ local function row(total, name)
   return { name = name or "Phone", total = total }
 end
 
--- One device through a list of readings {total, on_mobile}. Returns its bytes after each.
+-- One device through a list of readings {total, counts}. Returns its bytes after each.
 local function count(readings)
   local state, out = {}, {}
   for i, r in ipairs(readings) do
-    state = devices.account(state, { [A] = row(r[1]) }, r[2])
+    state = devices.account(state, { [A] = row(r[1]) }, r[2] and { [A] = true } or {})
     out[i] = state[A].bytes
   end
   return out, state
@@ -40,7 +40,7 @@ return {
   ["an absent device stays as it is, a renamed one gets its new name, and the argument is not changed"] = function(t)
     local before = { [A] = { key = "d_00000001", name = "Old", last = 10, bytes = 4 },
       [B] = { key = "d_00000002", name = "Tablet", last = 7, bytes = 7 } }
-    t.eq(devices.account(before, { [A] = row(15, "New") }, true), {
+    t.eq(devices.account(before, { [A] = row(15, "New") }, { [A] = true, [B] = true }), {
       [A] = { key = "d_00000001", name = "New", last = 15, bytes = 9 }, [B] = before[B] })
     t.eq(before[A], { key = "d_00000001", name = "Old", last = 10, bytes = 4 })
   end,
@@ -50,11 +50,18 @@ return {
     for i = 1, 24 do
       rows[string.format("02:00:00:00:01:%02X", i)] = row(1)
     end
-    local state, left = devices.account({}, rows, true)
+    local state, left = devices.account({}, rows, {})
     t.eq(left, 0)
     rows["02:00:00:00:00:01"] = row(1) -- sorts before the others
-    local after, left_now = devices.account(state, rows, true)
+    local after, left_now = devices.account(state, rows, {})
     t.eq({ left_now, after }, { 1, state })
+  end,
+
+  ["only the devices named as measured on mobile data count"] = function(t)
+    local before = { [A] = { key = "d_00000001", name = "a", last = 1, bytes = 0 },
+      [B] = { key = "d_00000002", name = "b", last = 1, bytes = 0 } }
+    local out = devices.account(before, { [A] = row(5), [B] = row(5) }, { [B] = true })
+    t.eq({ out[A].bytes, out[A].last, out[B].bytes }, { 0, 5, 4 })
   end,
 
   ["a key is random, never in use already, and given once"] = function(t)
@@ -75,7 +82,7 @@ return {
       return e
     end
     for _, bad in ipairs({ with({ key = "p_0011" }), with({ key = 7 }), with({ last = "5" }), with({ bytes = -1 }),
-      with({ bytes = 0 / 0 }), with({ last = 1e300 }), with({ name = 3 }), 3 }) do
+      with({ bytes = 0 / 0 }), with({ last = 1e300 }), with({ last = 0.5 }), with({ bytes = math.huge }), with({ name = 3 }), 3 }) do
       t.eq(devices.clean({ [A] = good, [B] = bad }), { [A] = good })
     end
     t.eq(devices.clean({ [A] = good, [B] = good }), {}, "nobody can tell whose history it is")

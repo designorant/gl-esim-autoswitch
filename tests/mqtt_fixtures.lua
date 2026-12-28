@@ -47,6 +47,8 @@ end
 -- the listing of /proc and the look at them), clients (gl-clients' answer: MAC -> {name, total_rx, total_tx}, or a
 -- function that gives the whole reply of run), dev (the interface of the route to the internet; default the
 -- switcher's own), aliases (MAC -> the owner's name for it). h.asked counts the reads of the client list.
+-- unreadable (path -> true: the file is there, but reading it fails; "throws": it raises), sync_error (sync_dir raises
+-- this text), step (in Q.harness: replaces the device pass's step).
 -- Returns prims, {sent (messages: {topic, payload, retain, qos, login, cmd}), out, err, fs, o}. o may be changed
 -- between passes; o.uci_missing makes the switcher's own package unreadable.
 function Q.router(files, o)
@@ -87,11 +89,29 @@ function Q.router(files, o)
       return { type = "dir", uid = 0, modestr = "r-xr-xr-x" }
     elseif path == mqtt.DIR and not o.no_dir then
       return o.dir or Q.DIR
+    elseif fs.files[path] ~= nil then
+      return { type = "reg", uid = 0, modestr = "rw-------" }
     end
     return nil, 2
   end
+  local read_file, sync_dir = p.read_file, p.sync_dir
+  local function unreadable(path)
+    return (o.unreadable or {})[path]
+  end
+  p.read_file = function(path)
+    return not unreadable(path) and read_file(path) or nil
+  end
+  p.sync_dir = function(dir)
+    if o.sync_error then
+      error(o.sync_error)
+    end
+    return sync_dir(dir)
+  end
   p.read_strict = function(path)
-    local text = fs.files[path]
+    if unreadable(path) == "throws" then
+      error("s3cret 02:00:00:00:00:0A")
+    end
+    local text = not unreadable(path) and fs.files[path] or nil
     return text, text == nil and "I/O error" or nil
   end
   p.list = function(dir)
@@ -152,6 +172,7 @@ function Q.harness(o, files)
   h.up, h.saves, h.sleeps = 1000, 0, {}
   local file = mqtt_memory.new({ read_file = p.read_file, write_file = p.write_private, rename = p.rename,
     remove = p.remove, sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
+  local counter = device_pass.new(p)
   local deps = {
     load_config = function() return mqtt_config.load(p.new_cursor) end,
     snapshot = function()
@@ -160,7 +181,7 @@ function Q.harness(o, files)
       end
       return loop.snapshot(p)
     end,
-    devices = device_pass.new(p), send = mqtt.new(p).send, json = p.json, version = "1.2.3", uptime = function() return h.up end, warn = p.warn,
+    devices = { step = function(...) return (h.o.step or counter.step)(...) end }, send = mqtt.new(p).send, json = p.json, version = "1.2.3", uptime = function() return h.up end, warn = p.warn,
     memory = { load = file.load, save = function(m)
       h.saves = h.saves + 1
       return file.save(m)

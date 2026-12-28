@@ -5,8 +5,7 @@
 --   with _2, _3... when another ICCID holds that. An assigned key is never changed or given away, not even when its
 --   profile leaves the settings, so two profiles never swap their history.
 -- clean(v) -> memory                pure. A decoded file made safe: odd entries dropped, one ICCID per key.
--- new({read_file, write_file, rename, remove, sync_dir, json, path, clean}) -> {load, save}
---   clean: what makes the decoded file safe; default M.clean. The device count (mqtt_device_pass.lua) has its own.
+-- new({read_file, write_file, rename, remove, sync_dir, json, path}) -> {load, save}
 --   load() -> memory (empty when the file is missing or unreadable). save(memory) -> true | false, err (atomic).
 -- The file holds full ICCIDs and is never sent. write_file must create it unreadable to others (nixfile's
 --   write_private): the directory belongs to the switcher, and its mode is not relied on.
@@ -68,7 +67,7 @@ function M.new(deps)
 
   function obj.load()
     local text = deps.read_file(deps.path)
-    return (deps.clean or M.clean)(type(text) == "string" and deps.json.decode(text) or nil)
+    return M.clean(type(text) == "string" and deps.json.decode(text) or nil)
   end
 
   function obj.save(memory)

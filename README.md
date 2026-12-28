@@ -403,7 +403,8 @@ download and upload together, in GB. If your config file is older than this opti
 - **It starts at 0 when you turn it on.** The router's earlier totals are not taken over. Clearing the router's
   traffic statistics changes nothing here.
 - **It moves in steps of 10 minutes.** The count is saved that often, to spare the flash, and only a saved value is
-  sent. A power cut or a restart can lose up to 10 minutes of use, but the value never goes back.
+  sent. A power cut or a restart can lose the use since the last save: up to 10 minutes, or `interval_s` when that is
+  longer. The value never goes back.
 - **At most 24 devices.** The first ones seen keep their place, also when they are away. The log says once when one is
   left out. A phone that changes its MAC address counts as a new device.
 

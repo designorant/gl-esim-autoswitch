@@ -194,6 +194,20 @@ return {
     t.ok(not table.concat(h.out):find("02:00:00", 1, true), "the MAC")
   end,
 
+  ["--print with a device file that cannot be read says so and still prints both messages"] = function(t)
+    for _, how in ipairs({ true, "throws" }) do
+      local p, h = Q.router({ [C.LIVE] = Q.live(), [Q.DEVICES] = "{}",
+        [Q.MEMORY] = '{"keys":{},"components":{"d_0a1b2c3d_data":"sensor"}}' },
+        { mqtt = { device_usage = "1" }, unreadable = { [Q.DEVICES] = how } })
+      t.eq(cli.main({ "mqtt", "--print" }, p), 0)
+      t.eq({ #h.out, #h.err }, { 2, 1 })
+      t.ok(h.err[1]:find(Q.DEVICES, 1, true) and not h.err[1]:find("s3cret", 1, true), h.err[1])
+      local cmps = F.json.decode(h.out[1]:match("^%S+ (.*)$")).cmps
+      t.eq({ cmps.p_0011_used.p, cmps.d_0a1b2c3d_data }, { "sensor" }, "no removal is shown")
+      t.eq(F.json.decode(h.out[2]:match("^%S+ (.*)$")).p_0011_used, 1.235)
+    end
+  end,
+
   ["--remove takes the device sensors along and keeps their file"] = function(t)
     local p, h = Q.router(nil, { mqtt = { device_usage = "1" },
       clients = { ["02:00:00:00:00:0A"] = { name = "Phone", total_rx = 1, total_tx = 1 } } })

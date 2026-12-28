@@ -58,9 +58,18 @@ module.exports = (function () {
 
   H.order = function (s) { return s.profiles.map(function (p) { return p.iccid; }); };
 
-  // The recovery setting as the router reports it (seed.leave_seed), or null: a setting the router does not report is
-  // never shown or sent.
-  function leaveOf(s) { return s.seed && typeof s.seed.leave_seed === "boolean" ? s.seed.leave_seed : null; }
+  // The switches an older router may not report, by set_config field: the name in the page's view, and the part of the
+  // status that holds the field.
+  var OPTIONAL = {
+    leave_seed: { view: "leaveSeed", holder: function (s) { return s.seed; } },
+    save_roaming: { view: "saveRoaming", holder: function (s) { return s; } }
+  };
+
+  // An optional setting as the router reports it, or null: a setting the router does not report is never shown or sent.
+  function optionOf(s, k) {
+    var at = OPTIONAL[k].holder(s);
+    return at && typeof at[k] === "boolean" ? at[k] : null;
+  }
 
   function sameList(a, b) { return a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
 
@@ -112,11 +121,13 @@ module.exports = (function () {
 
   H.reqMaster = function (s, v) { return v === s.enabled ? null : partial({ enabled: v }); };
 
-  // leave_seed only when the status reports it (a setting the router does not report is never sent).
-  H.reqRecovery = function (s, v) {
-    var cur = leaveOf(s);
-    return cur === null || v === cur ? null : partial({ leave_seed: v });
-  };
+  function reqOption(s, k, v) {
+    var cur = optionOf(s, k), req = {};
+    req[k] = v;
+    return cur === null || v === cur ? null : partial(req);
+  }
+  H.reqRecovery = function (s, v) { return reqOption(s, "leave_seed", v); };
+  H.reqSaveRoaming = function (s, v) { return reqOption(s, "save_roaming", v); };
 
   H.reqUse = function (p, v) { return (p.enabled !== false) === v ? null : partial({ profiles: [{ iccid: p.iccid, enabled: v }] }); };
 
@@ -156,11 +167,11 @@ module.exports = (function () {
   };
 
   // The optimistic value of a request (pure): what the page shows from the send until a get_status issued after it
-  // is accepted. { enabled?, leaveSeed?, edits: { iccid: sent fields }, removed: { iccid: true }, order? }.
+  // is accepted. { enabled?, leaveSeed?, saveRoaming?, edits: { iccid: sent fields }, removed: { iccid: true }, order? }.
   H.overlayOf = function (req) {
     var ov = { edits: {}, removed: {} };
     if (own(req, "enabled")) ov.enabled = req.enabled;
-    if (own(req, "leave_seed")) ov.leaveSeed = req.leave_seed;
+    Object.keys(OPTIONAL).forEach(function (k) { if (own(req, k)) ov[OPTIONAL[k].view] = req[k]; });
     (req.profiles || []).forEach(function (r) {
       var e = {};
       Object.keys(r).forEach(function (k) { if (k !== "iccid") e[k] = r[k]; });
@@ -180,7 +191,10 @@ module.exports = (function () {
   H.afterWrite = function (s, req) {
     var out = copy(s), rm = req.remove || [], unc = out.unconfigured || [];
     if (own(req, "enabled")) out.enabled = req.enabled;
-    if (own(req, "leave_seed") && out.seed) out.seed.leave_seed = req.leave_seed;
+    Object.keys(OPTIONAL).forEach(function (k) {
+      var at = OPTIONAL[k].holder(out);
+      if (own(req, k) && at) at[k] = req[k];
+    });
     out.profiles = out.profiles.filter(function (p) {
       if (rm.indexOf(p.iccid) < 0) return true;
       if (out.card_known !== false && p.on_card === true) {
@@ -214,7 +228,7 @@ module.exports = (function () {
   };
 
   // What the page shows (pure): the router's status under an overlay (ov) and the order mode's working order (work),
-  // as { enabled, leaveSeed, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
+  // as { enabled, leaveSeed, saveRoaming, order, edits }. Rows are stored profiles only: the wanted order keeps the stored ICCIDs it
   // names, then any it lacks in the router's order; a removal in flight is left out.
   H.view = function (s, ov, work) {
     ov = ov || { edits: {}, removed: {} };
@@ -222,8 +236,12 @@ module.exports = (function () {
     var want = (work || ov.order || stored).filter(function (k) { return stored.indexOf(k) >= 0; });
     var order = want.concat(stored.filter(function (k) { return want.indexOf(k) < 0; }))
       .filter(function (k) { return !rm[k]; });
-    return { enabled: own(ov, "enabled") ? ov.enabled : s.enabled, leaveSeed: own(ov, "leaveSeed") ? ov.leaveSeed : leaveOf(s),
-      order: order, edits: ov.edits || {} };
+    var out = { enabled: own(ov, "enabled") ? ov.enabled : s.enabled, order: order, edits: ov.edits || {} };
+    Object.keys(OPTIONAL).forEach(function (k) {
+      var name = OPTIONAL[k].view;
+      out[name] = own(ov, name) ? ov[name] : optionOf(s, k);
+    });
+    return out;
   };
 
   // The Remove dialog's line for the profile in use, as { key, values }, or null for another profile. The daemon never
@@ -372,6 +390,7 @@ module.exports = (function () {
       values: { time: H.clock(p.cooldown_until) }, tone: "warning" };
     if (st === "exhausted") return { key: "state_exhausted", tone: "error" };
     if (st === "roaming_capped") return { key: "state_roaming_capped", tone: "warning" };
+    if (st === "roaming_saved") return { key: "state_roaming_saved", tone: "plain" };
     if (st === "disabled") return { key: "state_disabled", tone: "plain" };
     if (st === "not_on_card") return { key: "state_not_on_card", tone: "error" };
     return { key: "state_ready", tone: "plain" };
@@ -495,14 +514,14 @@ module.exports = (function () {
   // The recovery switch is on the page: the card is on its Seed Profile, no switch is pending (the Seed Profile block is
   // hidden then) and the status reports leave_seed.
   H.recoveryShown = function (s) {
-    return !!s && !s.switch && s.active_kind === "seed" && leaveOf(s) !== null;
+    return !!s && !s.switch && s.active_kind === "seed" && optionOf(s, "leave_seed") !== null;
   };
 
   // The header's view model from the page's view (H.view): what runs now (now), the setup-profile part (seed) and the
   // freshness.
   H.headerView = function (s, v, ageS, sinceS) {
     return { enabled: v.enabled, leaveSeed: v.leaveSeed, showLeave: H.recoveryShown(s) && typeof v.leaveSeed === "boolean",
-      leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
+      saveRoaming: v.saveRoaming, showSave: typeof v.saveRoaming === "boolean", leaveHelp: H.leaveHelp(s), now: H.nowLine(s),
       seed: s.switch ? null : H.seedView(s, sinceS), fresh: H.freshness(s, ageS) };
   };
 
@@ -544,7 +563,7 @@ module.exports = (function () {
   H.alertList = function (s) {
     var out = [], a = s.alerts || {}, line = H.nowLine(s).key;
     var inHeader = line === "now_using_unmanaged" || line === "now_seed";
-    ["stock_cap", "exhausted", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
+    ["stock_cap", "exhausted", "roaming_spent", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
       if (k === "unmanaged" && inHeader) return;
       if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
     });
@@ -936,10 +955,22 @@ module.exports = (function () {
     return h("gl-button", Object.assign({ attrs: attrs || {}, on: { click: onClick } }, extra || {}), text);
   };
 
+  // A secondary setting: a stock gl-switch beside its title and its help, tied by aria-describedby.
+  // o: { value, label, help, onChange, ref, disabled, off, staticClass }.
+  render.setting = function (h, o) {
+    var helpId = o.ref + "-help";
+    return h("div", { staticClass: o.staticClass || "esa-head-switch" }, [
+      render.toggle(h, o.value, o.label, o.onChange, { disabled: o.disabled, off: o.off, ref: o.ref, describedby: helpId }),
+      h("div", [h("div", { staticClass: "esa-strong-sm" }, o.label),
+        h("div", { staticClass: "esa-muted", attrs: { id: helpId } }, o.help)])
+    ]);
+  };
+
   // The header card: the master switch on the left, the current profile on the right: a group named by a hidden label
   // (no visible "Now"). Its status line and "Updated" use the line boxes of the switch's title and help, so each sits
-  // level with its counterpart. The recovery switch is a rare-case setting: it shows only on the Seed Profile, in that
-  // block under "Updated" (render.seed). Each switch applies at once.
+  // level with its counterpart. "Save roaming data" is under the master switch when the status reports it, and takes no
+  // input while that is off: the daemon then switches nothing. The recovery switch is a rare-case setting: it shows only
+  // on the Seed Profile, in that block under "Updated" (render.seed). Each switch applies at once.
   render.header = function (h, vm, hv) {
     var t = vm.tr, locked = vm.saving;
     return h("gl-card", { staticClass: "esa-block" }, [render.heading(h, 2, t("status_title"), null, true),
@@ -949,7 +980,8 @@ module.exports = (function () {
             { disabled: locked, ref: "esa-master" }),
           h("div", [h("div", { staticClass: "esa-strong" }, t("auto_switching")),
             h("div", { staticClass: "esa-muted" }, hv.enabled ? t("auto_on") : t("auto_off"))])
-        ])]),
+        ]), hv.showSave ? render.setting(h, { value: hv.saveRoaming, label: t("save_roaming"), help: t("save_roaming_help"),
+          onChange: function (v) { vm.setSaveRoaming(v); }, disabled: locked, off: !hv.enabled, ref: "esa-save-roaming" }) : null]),
         h("div", { staticClass: "esa-head-right" }, [
           h("div", { staticClass: "esa-head-now", attrs: { role: "group", "aria-label": t("current_profile") } }, [
             h("div", { staticClass: "esa-strong" }, t(hv.now.key, hv.now.values)),
@@ -967,12 +999,9 @@ module.exports = (function () {
     var t = vm.tr, out = sv.lines.map(function (l) {
       return h("p", { staticClass: "esa-seed-line", class: "is-" + l.tone }, t(l.key, l.values));
     });
-    if (hv.showLeave) out.push(h("div", { staticClass: "esa-head-switch esa-seed-switch" }, [
-      render.toggle(h, hv.leaveSeed, t("leave_seed"), function (v) { vm.setRecovery(v); },
-        { disabled: vm.saving, ref: "esa-leave", describedby: "esa-leave-help" }),
-      h("div", [h("div", { staticClass: "esa-strong-sm" }, t("leave_seed")),
-        h("div", { staticClass: "esa-muted", attrs: { id: "esa-leave-help" } }, t(hv.leaveHelp.key, hv.leaveHelp.values))])
-    ]));
+    if (hv.showLeave) out.push(render.setting(h, { value: hv.leaveSeed, label: t("leave_seed"),
+      help: t(hv.leaveHelp.key, hv.leaveHelp.values), onChange: function (v) { vm.setRecovery(v); }, disabled: vm.saving,
+      ref: "esa-leave", staticClass: "esa-head-switch esa-seed-switch" }));
     if (sv.rearm) {
       var id = sv.rearm.attemptId, attrs = { disabled: id === null || vm.rearming || vm.saving, loading: vm.rearming };
       if (id === null) attrs["aria-describedby"] = "esa-rearm-hint";
@@ -1579,6 +1608,9 @@ module.exports = (function () {
       },
       setMaster: function (v) { return this.apply(H.reqMaster(this.status, v), "master", { focus: "esa-master" }); },
       setRecovery: function (v) { return this.apply(H.reqRecovery(this.status, v), "recovery", { focus: "esa-leave" }); },
+      setSaveRoaming: function (v) {
+        return this.apply(H.reqSaveRoaming(this.status, v), "save_roaming", { focus: "esa-save-roaming" });
+      },
       // The Use switch of a row.
       setEnabled: function (iccid, v) {
         var p = this.liveOf(iccid);

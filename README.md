@@ -183,9 +183,9 @@ The daemon runs one tick every `tick_s` seconds.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
   `outage_minutes`. It then picks the first eligible profile from the top of the
-  list. `save_roaming` adds one more reason (below). Nothing else moves it, a
-  cooldown included. The card's Seed Profile, when it is not in the config,
-  follows its own rule (see [The Seed Profile](#the-seed-profile)).
+  list. `save_roaming` adds one more reason and a way back (below). Nothing else
+  moves it, a cooldown included. The card's Seed Profile, when it is not in the
+  config, follows its own rule (see [The Seed Profile](#the-seed-profile)).
 - **Limits.** A profile runs out when its total use reaches `total_gb` less the
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
@@ -195,7 +195,10 @@ The daemon runs one tick every `tick_s` seconds.
   With 50 GB in total and 30 GB of it for roaming, that is 20 GB, or 19 GB with
   the 5% margin. It moves to the first eligible profile that still has home data.
   This is a preference: when no profile has home data left, the daemon stays
-  where it is, keeps the router online and raises `roaming_spent`. Nothing
+  where it is, keeps the router online and raises `roaming_spent`. It also stays
+  while the `stock_cap` or `no_interface` alert is on. If the new profile loses
+  service at home, or turns out to roam there and reaches its cap, the daemon
+  goes back to the profile it left, if that one is still eligible. Nothing
   changes while you roam, while the daemon cannot tell, or for a profile without
   both limits. When a profile loses service or reaches its roaming cap, or a
   switch to it fails, the daemon does not go back to it for this reason for six
@@ -217,8 +220,8 @@ The daemon runs one tick every `tick_s` seconds.
   service, when you switch to it by hand, or at its reset.
 - **No service.** The active profile is out of service when it has no mobile
   network, no IPv4 address, or no reply to the data probe. After
-  `outage_minutes` out of service the daemon switches to the first eligible
-  profile and puts the one it leaves in cooldown. With none eligible it stays
+  `outage_minutes` out of service the daemon switches to another profile and
+  puts the one it leaves in cooldown. With none eligible it stays
   and raises `exhausted`. While the `stock_cap` or `no_interface` alert is on,
   it does not fail over.
 - **Data probe.** A profile whose allowance the carrier has cut still looks

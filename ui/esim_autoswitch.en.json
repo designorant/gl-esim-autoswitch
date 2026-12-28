@@ -69,7 +69,7 @@
         "col_on": "Use",
         "col_act": "Actions",
         "tip_label": "About {col}",
-        "tip_state": "What the daemon is doing with this profile: 'In use', 'Ready', 'Kept for roaming', 'Data used up', 'Roaming limit reached', 'Skipped', 'Off' or 'Not on the card'. Kept for roaming: its home data is used, so at home the daemon moves to it only when the profile in use runs out or loses service. Skipped: this profile lost service or a switch to it failed. The daemon will not try it again until the time shown.",
+        "tip_state": "What the daemon is doing with this profile: 'In use', 'Ready', 'Kept for roaming', 'Data used up', 'Roaming limit reached', 'Skipped', 'Off' or 'Not on the card'. Kept for roaming: its home data is used, so the rest is saved for trips. At home it is still used when the profile in use has to be left. Skipped: this profile lost service or a switch to it failed. The daemon will not try it again until the time shown.",
         "tip_use": "Counted by this router since the last reset. 'Of which Roaming' is the part used outside the home network's country; it counts toward the total.",
         "tip_reset": "When the usage counters go back to zero.",
         "tip_sig": "Signal the last time this profile was in use, and when. Not a live reading.",

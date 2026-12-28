@@ -2515,5 +2515,5 @@ test("save roaming: a profile kept for roaming and the spent home data say so in
   assert.deepStrictEqual(find(tree, (n) => n.tag === "gl-tips").map((n) => [n.data.attrs.state, text(n)]), [
     ["warning", "This profile has used its home data and no other can take over now. Use at home comes out of its roaming data."],
     ["warning", "Too many switches in the last hour. Switching is paused for now."]]);
-  assert.match(EN.esim_autoswitch.tip_state, /Kept for roaming: its home data is used, so at home the daemon moves to it only when /);
+  assert.match(EN.esim_autoswitch.tip_state, /Kept for roaming: its home data is used, so the rest is saved for trips\. At home it is still used when /);
 });

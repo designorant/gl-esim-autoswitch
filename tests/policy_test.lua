@@ -196,7 +196,7 @@ return {
       for i = 1, recorded do
         times[i] = NOW - i
       end
-      return policy.fuse_allows({ max_switches_per_hour = limit }, { switch_times = times }, n)
+      return policy.fuse_allows({ max_switches_per_hour = limit }, { switch_times = times }, n, NOW)
     end
     t.eq({ allows(2, 1, 1), allows(2, 2, 1), allows(2.5, 2, 1), allows(2.5, 3, 1) }, { true, false, true, false })
     t.eq({ allows(2, 0, 2), allows(2, 1, 2), allows(2.5, 1, 2), allows(2.5, 2, 2) }, { true, false, true, false })

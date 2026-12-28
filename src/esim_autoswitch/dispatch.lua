@@ -115,7 +115,7 @@ function M.check(raw, err, a, state, obs)
   end
   if a.reason == "save_roaming" then
     local wanted = policy.save_target(cfg, state, obs, util.esim_active(obs.esim)) == a.iccid
-    return not (wanted and policy.fuse_allows(cfg, state, 1)) and "saving" or nil
+    return not (wanted and policy.fuse_allows(cfg, state, 1, obs.now)) and "saving" or nil
   end
   if not policy.target_ok(cfg, state, obs, state.roaming, a.iccid) then
     return "target"

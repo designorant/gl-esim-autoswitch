@@ -72,7 +72,7 @@ local function eligible(ctx)
   local s, cfg = ctx.s, ctx.cfg
   return ctx.kind == "seed" and cfg.enabled == true and cfg.leave_seed == true and not latch_mod.used(s.seed)
     and not ctx.switching_at_start and s.switch == nil and not s.alerts.stock_cap and not s.alerts.no_interface
-    and policy.fuse_allows(cfg, s, 1)
+    and policy.fuse_allows(cfg, s, 1, ctx.obs.now)
     and s.last_tick_at ~= nil and type(ctx.obs.mono) == "number" and type(ctx.obs.tick_no) == "number"
 end
 

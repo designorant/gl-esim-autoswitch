@@ -120,6 +120,19 @@ function M.usable(cfg, profile_cfg, pstate, present, roaming)
   return true, nil
 end
 
+-- A router without a clock of its own can start with an old time and correct it a tick later. While save_roaming is on, a
+-- saved time further ahead than it could have been set, by more than this, does not count: the clock is wrong, and waiting
+-- for it could take days. The time itself stays, so it counts again once the clock is right.
+local CLOCK_SLACK_S = 300
+
+local function in_cooldown(cfg, pstate, now)
+  local ends = pstate.cooldown_until
+  if type(ends) ~= "number" or now >= ends then
+    return false
+  end
+  return not cfg.save_roaming or ends - now <= (cfg.cooldown_minutes or 60) * 60 + CLOCK_SLACK_S
+end
+
 -- eligibility(cfg, profile_cfg, pstate, present, roaming, now) -> ok, reason: whether a profile may be a switch
 -- target. usable, and then not in cooldown (reason cooldown).
 function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
@@ -128,7 +141,7 @@ function M.eligibility(cfg, profile_cfg, pstate, present, roaming, now)
     return false, reason
   end
   pstate = pstate or {}
-  if type(pstate.cooldown_until) == "number" and now < pstate.cooldown_until then
+  if in_cooldown(cfg, pstate, now) then
     return false, "cooldown"
   end
   return true, nil
@@ -213,11 +226,17 @@ function M.failover_paused(state)
   return alerts.stock_cap == true or alerts.no_interface == true
 end
 
--- fuse_allows(cfg, state, n) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds the
+-- fuse_allows(cfg, state, n, now) -> bool: whether n more switches fit in max_switches_per_hour (state.switch_times holds the
 -- last hour's, a prepared one included). Each may start while fewer than the limit are recorded, so a limit of 2.5
 -- allows a third.
-function M.fuse_allows(cfg, state, n)
-  return #(state.switch_times or {}) + n - 1 < (cfg.max_switches_per_hour or 6)
+function M.fuse_allows(cfg, state, n, now)
+  local used = 0
+  for _, at in ipairs(state.switch_times or {}) do
+    if not cfg.save_roaming or at - now <= CLOCK_SLACK_S then
+      used = used + 1
+    end
+  end
+  return used + n - 1 < (cfg.max_switches_per_hour or 6)
 end
 
 local function save_candidate(cfg, p, e, obs, active_roaming)

@@ -80,7 +80,7 @@ end
 local function save_roaming(ctx, active)
   local s = ctx.s
   local target = s.outage_since == nil and policy.save_target(ctx.cfg, s, ctx.obs, active) or nil
-  if target and policy.fuse_allows(ctx.cfg, s, 2) and not ctx.obs.switch_veto then
+  if target and policy.fuse_allows(ctx.cfg, s, 2, ctx.obs.now) and not ctx.obs.switch_veto then
     start(ctx, active, target, "save_roaming", dispatch.undo_of(s, active))
   end
 end
@@ -138,7 +138,7 @@ function M.decide(ctx)
     return
   end
   tick.alert(ctx, "exhausted", false)
-  if not policy.fuse_allows(cfg, s, 1) then
+  if not policy.fuse_allows(cfg, s, 1, obs.now) then
     tick.alert(ctx, "fuse", true)
     return
   end

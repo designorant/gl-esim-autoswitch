@@ -45,6 +45,12 @@ module.exports = (function () {
     return n >= 100 ? n.toFixed(0) : n.toFixed(1);
   };
 
+  // Where home data ends, as spoken: gbShort, or the exact format where that says 0.0 (at least its smallest step).
+  function homeGb(bytes) {
+    var short = H.gbShort(bytes);
+    return bytes > 0 && Number(short) === 0 ? H.gb3(Math.max(bytes, 1e6)) : short;
+  }
+
   // A limit as an input shows it: GB, at most 3 decimals, "" for no limit.
   H.limitInput = function (bytes) {
     return bytes == null ? "" : String(Math.round(Number(bytes) / 1e6) / 1000);
@@ -365,7 +371,7 @@ module.exports = (function () {
     b.progress = { min: 0, max: 100, now: Math.round(b.percent), valueText: { key: "bar_aria", values: values } };
     if (homeEnd == null) return b;
     b.mark = homeEnd / b.limit * 100;
-    b.progress.valueText = { key: "bar_aria_home", values: Object.assign({ home: H.gbShort(homeEnd) }, values) };
+    b.progress.valueText = { key: "bar_aria_home", values: Object.assign({ home: homeGb(homeEnd) }, values) };
     return b;
   };
 
@@ -422,8 +428,9 @@ module.exports = (function () {
       { iccid: iccid, name: "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
     var e = v.edits[iccid] || {};
     var f = H.formFor(p, e);
-    var limit = function (x) { return x === "" ? null : Number(x) * 1e9; };
-    var total = limit(f.total_gb), cap = limit(f.roaming_gb);
+    // A limit in bytes: the one being saved, else the router's exact one (the form's value is rounded).
+    var limit = function (k) { return !own(e, k) ? p[BYTES[k]] : e[k] === "" ? null : Number(e[k]) * 1e9; };
+    var total = limit("total_gb"), cap = limit("roaming_gb");
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
     var name = H.mask(p.name) || H.last4(iccid);

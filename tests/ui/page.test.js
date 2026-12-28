@@ -2553,6 +2553,15 @@ test("home data mark: none with saving off or not reported, a limit missing, or 
   }
 });
 
+test("home data mark: small limits keep their exact place, and home data above zero is never said to end at 0.0", () => {
+  assert.deepStrictEqual(barsOf(readyWith(limits(true, 1.4e6, 0.7e6)), 0)[0],
+    { said: "12.3 of 0.0 GB used, home data ends at 0.001 GB", mark: "50%" }, "0.0014 and 0.0007 GB, alike in the form");
+  assert.deepStrictEqual(barsOf(readyWith(limits(true, 1e9, 0.99e9)), 0)[0],
+    { said: "12.3 of 1.0 GB used, home data ends at 0.010 GB", mark: "1%" });
+  assert.deepStrictEqual(barsOf(readyWith(limits(true, 0.4e6, 0.2e6)), 0)[0],
+    { said: "12.3 of 0.0 GB used, home data ends at 0.001 GB", mark: "50%" }, "below the finer format too");
+});
+
 test("home data mark: it follows the switch at once and goes back when the router refuses", async () => {
   for (const [from, before, after] of [[false, PLAIN, MARKED], [true, MARKED, PLAIN]]) {
     const g = deferred();

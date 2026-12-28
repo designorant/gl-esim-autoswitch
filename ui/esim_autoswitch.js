@@ -352,9 +352,10 @@ module.exports = (function () {
 
   // One bar: used, limit, fill percent, tone (full at the switch point: limit less the margin), the visible text
   // and, only with a limit, the progressbar's values (percent) and its spoken text ("12.3 of 50.0 GB used").
-  H.bar = function (used, limit, marginPct) {
+  // homeEnd (optional, H.homeEnd): the bytes at which home data ends; its mark's place (percent), also spoken.
+  H.bar = function (used, limit, marginPct, homeEnd) {
     used = Number(used) || 0;
-    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal",
+    var b = { used: used, limit: limit == null ? null : Number(limit), percent: 0, tone: "normal", mark: null,
       text: { key: "bar_no_limit", values: { used: H.gbShort(used) } }, progress: null };
     if (b.limit == null) return b;
     b.percent = b.limit > 0 ? Math.max(0, Math.min(100, used / b.limit * 100)) : 100;
@@ -362,7 +363,16 @@ module.exports = (function () {
     var values = { used: H.gbShort(used), limit: H.gbShort(b.limit) };
     b.text = { key: "bar_of", values: values };
     b.progress = { min: 0, max: 100, now: Math.round(b.percent), valueText: { key: "bar_aria", values: values } };
+    if (homeEnd == null) return b;
+    b.mark = homeEnd / b.limit * 100;
+    b.progress.valueText = { key: "bar_aria_home", values: Object.assign({ home: H.gbShort(homeEnd) }, values) };
     return b;
+  };
+
+  // Where a profile's home data ends (bytes): the total less the roaming cap, while Save roaming data is on (saving).
+  // null: nothing to mark (saving off or not reported, a limit missing, or no home data).
+  H.homeEnd = function (total, cap, saving) {
+    return saving === true && total != null && cap != null && cap >= 0 && cap < total ? total - cap : null;
   };
 
   // The attributes of a bar's track: a named progressbar with a limit; without one, decoration only.
@@ -413,6 +423,7 @@ module.exports = (function () {
     var e = v.edits[iccid] || {};
     var f = H.formFor(p, e);
     var limit = function (x) { return x === "" ? null : Number(x) * 1e9; };
+    var total = limit(f.total_gb), cap = limit(f.roaming_gb);
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;
     var name = H.mask(p.name) || H.last4(iccid);
@@ -421,8 +432,8 @@ module.exports = (function () {
       name: name, isSeed: p.is_seed === true,
       labels: H.rowLabels(name), refs: H.rowRefs(iccid),
       enabled: f.enabled, badge: H.badge(p),
-      total: H.bar(p.total_bytes, limit(f.total_gb), s.margin_pct),
-      roaming: H.bar(p.roaming_bytes, limit(f.roaming_gb), s.margin_pct),
+      total: H.bar(p.total_bytes, total, s.margin_pct, H.homeEnd(total, cap, v.saveRoaming)),
+      roaming: H.bar(p.roaming_bytes, cap, s.margin_pct),
       reset: resetDate ? { date: H.dateText(resetDate, s.today), repeat: f.repeat } : null,
       signal: sig ? H.signalView(p.signal_level, sig, s.now) : null,
       canSetUsage: s.adjust_pending !== true
@@ -845,10 +856,13 @@ module.exports = (function () {
     W + ".esa-bar+.esa-bar{margin-top:10px}",
     W + ".esa-bar-label{display:flex;justify-content:space-between;flex-wrap:wrap;gap:0 8px;font-size:13px;color:var(--text-weak)}",
     W + ".esa-bar-label b{color:var(--text-regular);font-weight:400;white-space:nowrap}",
-    W + ".esa-track{height:6px;border-radius:3px;background:var(--background-badge);overflow:hidden;margin-top:5px}",
+    W + ".esa-rail{position:relative;margin-top:5px}",
+    W + ".esa-track{height:6px;border-radius:3px;background:var(--background-badge);overflow:hidden}",
     W + ".esa-track>span{display:block;height:100%;border-radius:3px;background:var(--primary)}",
     W + ".esa-bar.is-roaming .esa-track>span{background:var(--warning)}",
     W + ".esa-bar.is-full .esa-track>span{background:var(--error)}",
+    // Where home data ends. Beside the track, which clips; it stands out 3px above and below, so it shows on any fill.
+    W + ".esa-home-mark{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text-regular);pointer-events:none}",
     // Hand-made cellular bars: the stock gl-wireless-signal draws a Wi-Fi fan. Decoration only; the word carries the level.
     W + ".esa-sig{display:inline-flex;align-items:center;gap:8px;color:var(--text-regular)}",
     W + ".esa-bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;flex:none}",
@@ -1031,7 +1045,10 @@ module.exports = (function () {
     return h("div", { staticClass: "esa-bar", class: ["is-" + kind, b.tone === "full" ? "is-full" : ""] }, [
       h("div", { staticClass: "esa-bar-label", attrs: b.progress ? { "aria-hidden": "true" } : {} },
         [h("span", label), h("b", t(b.text.key, b.text.values))]),
-      h("div", { staticClass: "esa-track", attrs: H.barAttrs(b, label, vt) }, [h("span", { style: { width: b.percent + "%" } })])
+      h("div", { staticClass: "esa-rail" }, [
+        h("div", { staticClass: "esa-track", attrs: H.barAttrs(b, label, vt) }, [h("span", { style: { width: b.percent + "%" } })]),
+        b.mark == null ? null : h("span", { staticClass: "esa-home-mark", style: { left: b.mark + "%" }, attrs: { "aria-hidden": "true" } })
+      ])
     ]);
   };
 

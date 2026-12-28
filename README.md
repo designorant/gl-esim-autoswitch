@@ -297,7 +297,8 @@ browser tab once to see the menu entry. The page shows:
 - A table of the profiles in switching order, under the name the card has now (rename it in eSIM Management):
   its state ("Skipped until 07:58" when the profile lost service or a switch to it failed, "Kept for roaming" when
   its home data is used and the rest is saved for a trip), usage bars for the
-  total and for roaming, the next reset, the last signal, a **Use** switch, and a "⋯" menu with **Edit**
+  total and for roaming (while `save_roaming` is on, a line on the Total bar marks where home data ends),
+  the next reset, the last signal, a **Use** switch, and a "⋯" menu with **Edit**
   (limits, reset date, repeat), **Set usage** and **Remove from list**.
   Use off means the profile stays in the list and keeps counting, but the daemon never switches to it.
   **Change order** puts "Move up" and "Move down" buttons on each row; they move rows on the page only.

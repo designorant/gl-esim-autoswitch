@@ -2517,3 +2517,65 @@ test("save roaming: a profile kept for roaming and the spent home data say so in
     ["warning", "Too many switches in the last hour. Switching is paused for now."]]);
   assert.match(EN.esim_autoswitch.tip_state, /Kept for roaming: its home data is used, so the rest is saved for trips\. At home it is still used when /);
 });
+
+// The bars of row i as the page draws them: what a screen reader hears, and where the home data mark stands (null: none).
+function barsOf(v, i) {
+  return find(render(v), (n) => n.data.staticClass === "esa-bar").slice(i * 2, i * 2 + 2).map((bar) => {
+    const marks = find(bar, (n) => n.data.style && n.data.style.left !== undefined);
+    assert.ok(marks.length <= 1 && marks.every((m) => m.data.attrs["aria-hidden"] === "true"), "one silent mark at most");
+    const track = find(bar, (n) => n.data.attrs && n.data.attrs.role === "progressbar")[0];
+    return { said: track ? track.data.attrs["aria-valuetext"] : null, mark: marks.length ? marks[0].data.style.left : null };
+  });
+}
+const PLAIN = { said: "12.3 of 50.0 GB used", mark: null };
+const MARKED = { said: "12.3 of 50.0 GB used, home data ends at 20.0 GB", mark: "40%" };
+const limits = (on, total, cap) => {
+  const s = saving(on);
+  s.profiles[0] = Object.assign({}, s.profiles[0], { total_limit_bytes: total, roaming_limit_bytes: cap });
+  return s;
+};
+
+test("home data mark: with saving on, the Total bar marks and says where home data ends; the Roaming bar never does", () => {
+  const v = readyWith(saving(true));
+  assert.deepStrictEqual(barsOf(v, 0), [MARKED, { said: "2.5 of 30.0 GB used", mark: null }]);
+  assert.deepStrictEqual(barsOf(readyWith(saving(true, { enabled: false })), 0)[0], MARKED, "it follows the setting, not the master switch");
+  assert.deepStrictEqual(barsOf(readyWith(limits(true, 50e9, 0)), 0)[0],
+    { said: "12.3 of 50.0 GB used, home data ends at 50.0 GB", mark: "100%" }, "a cap of 0");
+});
+
+test("home data mark: none with saving off or not reported, a limit missing, or no home data", () => {
+  for (const on of [false, undefined, null, 1]) assert.deepStrictEqual(barsOf(readyWith(saving(on)), 0)[0], PLAIN, String(on));
+  for (const [name, total, cap] of [["no cap", 50e9, null], ["cap = total", 50e9, 50e9], ["cap above total", 50e9, 60e9],
+    ["no total", null, 30e9], ["total 0", 0, 0], ["total 0, no cap", 0, null]]) {
+    const bar = barsOf(readyWith(limits(true, total, cap)), 0)[0];
+    assert.strictEqual(bar.mark, null, name);
+    assert.doesNotMatch(String(bar.said), /home data/, name);
+  }
+});
+
+test("home data mark: it follows the switch at once and goes back when the router refuses", async () => {
+  for (const [from, before, after] of [[false, PLAIN, MARKED], [true, MARKED, PLAIN]]) {
+    const g = deferred();
+    const v = readyWith(saving(from), { replies: { set_config: () => g.p } });
+    assert.deepStrictEqual(barsOf(v, 0)[0], before);
+    saveSwitch(v).data.on.change(!from);
+    await settle();
+    assert.deepStrictEqual(barsOf(v, 0)[0], after, "before the router answers");
+    g.resolve({ ok: false, errors: ["no"] });
+    await settle();
+    assert.deepStrictEqual(barsOf(v, 0)[0], before, "after the refusal");
+  }
+});
+
+test("home data mark: it moves at once with limits the owner saves", async () => {
+  const g = deferred();
+  const v = readyWith(saving(true), { replies: { set_config: () => g.p } });
+  v.openEdit(A);
+  v.form.roaming_gb = "10";
+  v.saveEdit();
+  await settle();
+  assert.deepStrictEqual(barsOf(v, 0)[0], { said: "12.3 of 50.0 GB used, home data ends at 40.0 GB", mark: "80%" });
+  g.resolve({ ok: false, errors: ["no"] });
+  await settle();
+  assert.deepStrictEqual(barsOf(v, 0)[0], MARKED);
+});

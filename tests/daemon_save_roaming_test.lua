@@ -107,7 +107,7 @@ return {
       if limit == "2" then
         local s = h.saved[D.FLASH]
         t.eq(D.kinds(h, "switch_cancel")[1].reason, "saving")
-        t.eq({ s.switch, s.switch_times, s.save_switch }, { nil, { T0 - 600 }, nil })
+        t.eq({ s.switch, s.switch_times }, { nil, { T0 - 600 } })
         t.eq(s.profiles, st.profiles)
         h.d.step(h.d.step(c))
         t.eq(enables(h), {}, "nor later")
@@ -115,26 +115,51 @@ return {
     end
   end,
 
-  ["a switch that is not sent leaves the way back of the one before it"] = function(t)
-    local before = { from = B, to = A, settled = true }
-    local h = edited(raw({ save_roaming = "0" }), { state = spent({ save_switch = before }) })
-    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "a saving switch, vetoed")
-    t.eq(h.saved[D.FLASH].save_switch, before)
+  ["a power cut that loses the live copy changes no later choice"] = function(t)
+    local C = EF.C
+    -- C, A, B in the list; C and A have used their home data, B is near its roaming cap. at(h) reads the network.
+    local r = raw()
+    table.insert(r.profiles, 1, { iccid = C, total_gb = "50", roaming_gb = "30" })
+    local card, rx, reg = A, 0, "home"
+    local function harness(states)
+      return D.harness({ raw = r, states = states, build = function(h)
+        h.clock = h.clock + 30
+        return EF.obs({ now = h.clock, esim = EF.esim(card), bytes = { rx = rx, tx = 0 }, reg = reg })
+      end })
+    end
+    local function steps(h, c, n)
+      for _ = 1, n do
+        c = h.d.step(c)
+        card = enables(h)[#enables(h)] or card
+      end
+      return c
+    end
+    local start = spent()
+    start.profiles[B], start.profiles[C] = { total = 28 * GB, roaming = 28 * GB }, { total = 19 * GB, roaming = 0 }
+    local h = harness({ [D.FLASH] = start })
+    local c = steps(h, h.d.start(), 10)
+    t.eq({ enables(h), c.state.active_iccid }, { { B }, B }, "B works at home")
+    reg = "roaming"
+    steps(h, c, 3)
+    local flash, live = h.saved[D.FLASH], h.saved[D.LIVE]
+    for name, states in pairs({ ["power cut"] = { [D.FLASH] = flash },
+      ["restart"] = { [D.FLASH] = flash, [D.LIVE] = EF.merge(live, { saved_at = T0 }) } }) do
+      card = B
+      h = harness(states)
+      h.clock = T0 + 3600
+      c = steps(h, h.d.start(), 2)
+      rx = rx + 1 * GB
+      steps(h, c, 1)
+      t.eq(enables(h), { C }, name .. ": the first in the list, not where it came from")
+    end
+  end,
 
-    local r = raw() -- an outage failover from A, back to B, which is disabled during the save
-    r.profiles[2].enabled = "0"
-    h = edited(r, { state = spent({ save_switch = before, outage_since = T0 - 3600 }),
-      build = function(x) return EF.obs(EF.merge({ now = x.clock }, OUT)) end })
-    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "a failover, vetoed")
-
-    local flash
-    h = D.harness({ raw = raw(), state = spent({ save_switch = before }), on_save = function(_, path, st)
-      flash = path == D.FLASH and st.switch ~= nil and st.switch.state == "prepared" and EF.merge(st, { saved_at = T0 })
-        or flash
+  ["a rejection is on flash with the switch that follows it: a power cut does not forget it"] = function(t)
+    local h = D.harness({ raw = raw(), state = spent({ active_iccid = B, outage_since = T0 - 3600 }), build = function(h)
+      return EF.obs(EF.merge({ now = h.clock, esim = EF.esim(B) }, OUT))
     end })
-    t.eq(h.d.step(h.d.start()).state.save_switch, { from = A, to = B }, "sent")
-    h = D.harness({ raw = raw({ save_roaming = "0" }), state = flash }) -- a restart, the card still on A
-    t.eq({ h.d.step(h.d.start()).state.save_switch, enables(h) }, { before, {} }, "found unsent after a restart")
+    h.d.step(h.d.start())
+    t.eq({ enables(h), h.saved[D.FLASH].profiles[B].save_hold_until }, { { A }, T0 + 6 * 3600 })
   end,
 
   ["a restart with a prepared saving switch: done when B is active, decided again when A still is"] = function(t)

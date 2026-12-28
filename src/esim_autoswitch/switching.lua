@@ -7,7 +7,6 @@ local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 local seed = require("esim_autoswitch.seed")
 local dispatch = require("esim_autoswitch.dispatch")
-local way_back = require("esim_autoswitch.way_back")
 
 local M = {}
 
@@ -67,7 +66,7 @@ local function start(ctx, from, to, reason, undo, attempt)
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil, state = dispatch.PREPARED, undo = undo }
   s.switch_times[#s.switch_times + 1] = now
-  s.outage_since, s.save_switch = nil, way_back.started(from, to, reason)
+  s.outage_since = nil
   tick.log(ctx, "switch_start", { from = from, to = to, reason = reason,
     cause = reason == "outage" and ctx.outage_cause or nil,
     minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil }).with_enable = true -- logged with the enable
@@ -86,15 +85,10 @@ local function save_roaming(ctx, active)
   end
 end
 
--- Where to go from active. rejected (it has no service or roams over its cap): back to the profile a save_roaming switch
--- left for it (way_back.lua), if that one may still be used. Else the first eligible one in the list.
-local function target_for(ctx, active, rejected)
-  local s, cfg, obs = ctx.s, ctx.cfg, ctx.obs
-  local source = rejected and way_back.source(s.save_switch, active)
-  if source and policy.target_ok(cfg, s, obs, s.roaming, source) then
-    return source
-  end
-  return policy.pick_target(cfg, s, obs, s.roaming, active)
+-- Where to go from active: the first eligible profile in the list; with save_roaming on, a recently rejected one last.
+local function target_for(ctx, active)
+  local pick = ctx.cfg.save_roaming and policy.pick_fresh or policy.pick_target
+  return pick(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, active)
 end
 
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
@@ -136,8 +130,7 @@ function M.decide(ctx)
     end
     return
   end
-  local rejected = outage or reason == "roaming"
-  local target = target_for(ctx, active, rejected)
+  local target = target_for(ctx, active)
   if not target then
     tick.alert(ctx, "exhausted", true)
     tick.alert(ctx, "fuse", false)
@@ -157,7 +150,7 @@ function M.decide(ctx)
     tick.cooldown(ctx, active)
     tick.log(ctx, "outage", { iccid = active, since = s.outage_since, cause = ctx.outage_cause }).with_enable = true
   end
-  if rejected then
+  if outage or reason == "roaming" then
     tick.hold(ctx, active)
   end
   local attempt = nil

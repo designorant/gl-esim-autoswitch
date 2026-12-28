@@ -1,7 +1,8 @@
 -- Roaming, eligibility, target selection and outage timing (spec rules 4, 5, 8). Pure: time comes in as arguments.
 -- Also the save_roaming rule: at home, leave a profile whose home data is used while another still has some, so
 -- the roaming data stays for a trip. home_spent judges one profile, save_target decides the switch. The rule is apart
--- from usable, eligibility and pick_target, which never look at it: every other switch picks as if it were off.
+-- from usable, eligibility and pick_target, which never look at it. While it is on, every other switch picks its target
+-- with pick_fresh, which takes a recently rejected profile last.
 
 local util = require("esim_autoswitch.util")
 
@@ -150,6 +151,40 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   return nil
 end
 
+-- save_hold_s(cfg) -> seconds: how long a rejected profile (no service, over its roaming cap, a failed switch) is held
+-- (tick.hold). 6 h, or a full turn of the list when that is longer: each profile's outage_minutes and switch timeout,
+-- and an hour for a wait at the hourly switch limit. So no hold ends before every other profile had its turn.
+function M.save_hold_s(cfg)
+  local per_profile = (cfg.outage_minutes or 0) * 60 + (cfg.switch_timeout_s or 180) + 3600
+  return math.max(6 * 3600, #(cfg.profiles or {}) * per_profile)
+end
+
+-- When the save hold that runs on a state entry ends, or nil when none does.
+local function held_until(e, now)
+  local ends = e and e.save_hold_until
+  return type(ends) == "number" and now < ends and ends or nil
+end
+
+-- pick_fresh(cfg, state, obs, active_roaming, exclude_iccid) -> iccid|nil: pick_target for save_roaming, over the same
+-- eligible profiles: the first in config order with no save hold running. All held: the one whose hold ends first, the
+-- longest since it was rejected. So each eligible profile gets a turn before a rejected one repeats, and a working one is
+-- always reached, also after a failed switch to it or a restart.
+function M.pick_fresh(cfg, state, obs, active_roaming, exclude_iccid)
+  local profiles = (state and state.profiles) or {}
+  local oldest, oldest_ends = nil, math.huge
+  for _, p in ipairs(cfg.profiles or {}) do
+    if p.iccid ~= exclude_iccid and candidate_ok(cfg, p, profiles, obs, active_roaming) then
+      local ends = held_until(profiles[p.iccid], obs.now)
+      if not ends then
+        return p.iccid
+      elseif ends < oldest_ends then
+        oldest, oldest_ends = p.iccid, ends
+      end
+    end
+  end
+  return oldest
+end
+
 -- target_ok(cfg, state, obs, active_roaming, iccid) -> bool: whether iccid is a profile in cfg that pick_target
 -- would accept now (the same check, for one profile).
 function M.target_ok(cfg, state, obs, active_roaming, iccid)
@@ -185,8 +220,7 @@ end
 
 local function save_candidate(cfg, p, e, obs, active_roaming)
   local roaming = candidate_roaming(cfg, p, e, obs, active_roaming)
-  local held = e ~= nil and type(e.save_hold_until) == "number" and obs.now < e.save_hold_until
-  return roaming == false and not held and not M.home_spent(cfg, p, e, roaming)
+  return roaming == false and not held_until(e, obs.now) and not M.home_spent(cfg, p, e, roaming)
     and M.eligibility(cfg, p, e, util.find_row(obs.esim, p.iccid), roaming, obs.now)
 end
 

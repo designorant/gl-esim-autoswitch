@@ -16,8 +16,8 @@
 --     "save") and then runs the final check again: an edit that lands during that save still vetoes. A power cut
 --     between the dispatching save and the undo save of such a veto spends the attempt (Rearm gives it back).
 --     Then the enable, and only then the logs held for it (with_enable: outage, switch_start). On a veto the
---     switch is undone (dispatch.restore: no pending switch, fuse slot, outage timer, cooldown, save hold and way
---     back as before, the latch it set cleared), seed_cancel (a recovery) or switch_cancel is logged with the reason
+--     switch is undone (dispatch.restore: no pending switch, fuse slot, outage timer, cooldown and save hold
+--     as before, the latch it set cleared), seed_cancel (a recovery) or switch_cancel is logged with the reason
 --     after the undo, and c.undo is set until a flash save succeeds (daemon.step retries it every tick). No enable is sent
 --     while c.undo is set. An enable whose prepared save failed is undone the same way (dispatch.restore, its held logs
 --     dropped) and logged as a cancel with reason "save"; flash never held it, so no undo save is owed. A dry run

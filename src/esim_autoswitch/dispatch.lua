@@ -1,14 +1,13 @@
 -- The dispatch protocol's pure steps, for every enable (daemon_act.lua runs them; switching.lua takes the snapshot).
 -- A switch start records s.switch = {..., state = "prepared", undo = {outage_since, cooldown_until, save_hold_until,
--- save_switch, attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold,
--- the way back of the switch before it: way_back.lua), the Seed Profile attempt it latched and its fuse slot (the
--- switch_times entry it added; started_at when slot is missing, as in a state saved before it). The prepared record
--- goes to flash in the switch's own save, so a restart can undo it.
+-- attempt, slot}}: undo is what the start changed (the outage timer, the source's cooldown and save hold), the Seed
+-- Profile attempt it latched and its fuse slot (the switch_times entry it added; started_at when slot is missing, as
+-- in a state saved before it). The prepared record goes to flash in the switch's own save, so a restart can undo it.
 -- Nothing here does I/O or changes its arguments.
 -- undo_of(s, from) -> undo        the snapshot, taken before the start changes anything.
 -- restore(state) -> state'        as before the attempt: no pending switch (bytes pending in it go to from), its
---                                 fuse slot given back, the outage timer, the source's cooldown and save hold
---                                 and the way back as in undo, and the latch the attempt set cleared while it is
+--                                 fuse slot given back, the outage timer and the source's cooldown and save hold
+--                                 as in undo, and the latch the attempt set cleared while it is
 --                                 still prepared. A record without undo gives back only the slot.
 -- dispatching(state) -> state'    what a Seed Profile recovery saves to flash before its enable: the latch
 --                                 "dispatching" (intent to send), the switch record sent.
@@ -45,7 +44,7 @@ M.PREPARED = latch.PREPARED
 function M.undo_of(s, from)
   local e = s.profiles[from]
   return { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil,
-    save_hold_until = e and e.save_hold_until or nil, save_switch = s.save_switch }
+    save_hold_until = e and e.save_hold_until or nil }
 end
 
 local function prepared_switch(s)
@@ -75,7 +74,7 @@ function M.restore(state)
   if undo == nil then
     return s
   end
-  s.outage_since, s.save_switch = undo.outage_since, undo.save_switch
+  s.outage_since = undo.outage_since
   local source = type(s.profiles) == "table" and s.profiles[sw.from] or nil
   if type(source) == "table" then
     source.cooldown_until, source.save_hold_until = undo.cooldown_until, undo.save_hold_until

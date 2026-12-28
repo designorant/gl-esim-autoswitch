@@ -1,6 +1,8 @@
 -- The working context of one engine tick: ctx = {cfg, obs, s, actions, saved, card, outage_fired}.
 -- ctx.s is the tick's own deep copy of the state; these helpers change ctx only, never the engine's inputs.
 
+local policy = require("esim_autoswitch.policy")
+
 local M = {}
 
 function M.new(cfg, s, obs, card)
@@ -54,14 +56,13 @@ function M.cooldown(ctx, iccid)
   M.profile(ctx, iccid).cooldown_until = ctx.obs.now + (ctx.cfg.cooldown_minutes or 60) * 60
 end
 
-M.SAVE_HOLD_S = 6 * 3600
-
--- Bars a profile as a save_roaming target for SAVE_HOLD_S from now (policy.save_target; no other pick reads it): it had
--- no service, roamed over its cap or could not be enabled. A reset, a removal or a cooldown's end leaves it; only the
--- owner making the profile active clears it (engine.lua). Nothing is recorded while save_roaming is off.
+-- Marks a profile as rejected for policy.save_hold_s from now: it had no service, roamed over its cap or could not be
+-- enabled. While save_roaming is on, a held profile is no save_roaming target (policy.save_target) and any other switch
+-- takes it last (policy.pick_fresh). A reset, a removal or a cooldown's end leaves the hold; only the owner making the
+-- profile active clears it (engine.lua). Nothing is recorded, or read, while save_roaming is off.
 function M.hold(ctx, iccid)
   if ctx.cfg.save_roaming then
-    M.profile(ctx, iccid).save_hold_until = ctx.obs.now + M.SAVE_HOLD_S
+    M.profile(ctx, iccid).save_hold_until = ctx.obs.now + policy.save_hold_s(ctx.cfg)
   end
 end
 

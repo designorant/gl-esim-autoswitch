@@ -183,9 +183,10 @@ The daemon runs one tick every `tick_s` seconds.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
   `outage_minutes`. It then picks the first eligible profile from the top of the
-  list. `save_roaming` adds one more reason and a way back (below). Nothing else
-  moves it, a cooldown included. The card's Seed Profile, when it is not in the
-  config, follows its own rule (see [The Seed Profile](#the-seed-profile)).
+  list. `save_roaming` adds one more reason and tries profiles that just failed
+  last (below). Nothing else moves it, a cooldown included. The card's Seed
+  Profile, when it is not in the config, follows its own rule (see
+  [The Seed Profile](#the-seed-profile)).
 - **Limits.** A profile runs out when its total use reaches `total_gb` less the
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
@@ -196,14 +197,14 @@ The daemon runs one tick every `tick_s` seconds.
   the 5% margin. It moves to the first eligible profile that still has home data.
   This is a preference: when no profile has home data left, the daemon stays
   where it is, keeps the router online and raises `roaming_spent`. It also stays
-  while the `stock_cap` or `no_interface` alert is on. If the new profile loses
-  service at home, or turns out to roam there and reaches its cap, the daemon
-  goes back to the profile it left, if that one is still eligible. Nothing
-  changes while you roam, while the daemon cannot tell, or for a profile without
-  both limits. When a profile loses service or reaches its roaming cap, or a
-  switch to it fails, the daemon does not go back to it for this reason for six
-  hours, unless you switch to it by hand first. Set it at home before a trip: it
-  cannot bring back roaming data you have already used.
+  while the `stock_cap` or `no_interface` alert is on. It never leaves a profile
+  for this reason while you roam, while the daemon cannot tell, or when the
+  profile lacks one of the two limits. When a profile loses service or reaches
+  its roaming cap, or a switch to it fails, the daemon does not move to it to
+  save data for six hours (longer with a long `outage_minutes`), unless you
+  switch to it by hand first. In that time every other switch, also abroad,
+  takes it only when no other profile is eligible. Set it at home before a trip:
+  it cannot bring back roaming data you have already used.
 - **Roaming.** `location home` or `roaming` forces the answer. Otherwise a
   profile roams when its home country code (MCC) differs from the serving
   network's; when either is unknown, the modem's registration decides. The

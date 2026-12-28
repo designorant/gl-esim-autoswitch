@@ -3,7 +3,6 @@
 -- 5% the 20 GB for home use is spent at 19 GB.
 local F = require("engine_fixtures")
 local W = require("save_roaming_fixtures")
-local tick = require("esim_autoswitch.tick")
 local A, B, C, D, S, GB, T0 = F.A, F.B, F.C, F.D, F.S, F.GB, F.T0
 
 local OUT, HOUR, join, plan, used = W.OUT, W.HOUR, W.join, W.plan, W.used
@@ -138,7 +137,7 @@ return {
     t.eq(F.enables(step(w)), { B })
     w.card = A
     t.eq(F.enables(step(w, { obs = { enable_result = "fail" } })), {})
-    t.eq(w.state.profiles[B].save_hold_until, w.now + tick.SAVE_HOLD_S)
+    t.eq(w.state.profiles[B].save_hold_until, w.now + 6 * HOUR)
     t.eq(F.enables(step(w)), { C })
     w = world({ [A] = used(19) }, { profiles = { plan(A), plan(B) } })
     step(w)

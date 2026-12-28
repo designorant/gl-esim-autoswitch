@@ -172,6 +172,28 @@ return {
     t.eq(policy.pick_target(three(), state, at(ESIM, NOW + 60), false), A, "expired")
   end,
 
+  ["pick_fresh: the first eligible with no hold running; all held, the one whose hold ends first"] = function(t)
+    local function pick(a, b, c, exclude)
+      local state = { profiles = { [A] = a, [B] = b, [C] = c } }
+      return policy.pick_fresh(three(), state, at(ESIM), false, exclude)
+    end
+    local function held(s)
+      return { save_hold_until = type(s) == "number" and NOW + s or s }
+    end
+    t.eq({ pick(), pick(held(60)), pick(held(0)), pick(held("x")) }, { A, B, A, A }, "a hold that ended or is odd is none")
+    t.eq({ pick(held(90), held(60), held(70)), pick(held(90), held(60), held(70), B) }, { B, C })
+    t.eq(pick(held(60), held(60), held(60)), A, "a tie: list order")
+    t.eq(pick(held(90), { save_hold_until = NOW + 60, cooldown_until = NOW + 1 }, { total = 10 * GB }), A, "eligible only")
+    t.eq(pick({ total = 10 * GB }, { total = 10 * GB }, { cooldown_until = NOW + 1 }), nil)
+  end,
+
+  ["save_hold_s: six hours, or a full turn of the list when that is longer"] = function(t)
+    local function hold(minutes, timeout)
+      return policy.save_hold_s(three({ outage_minutes = minutes, switch_timeout_s = timeout }))
+    end
+    t.eq({ hold(10, 180), hold(57, 180), hold(60, 180), hold(240, 900) }, { 21600, 21600, 22140, 56700 })
+  end,
+
   ["outage: no registration or no IPv4 starts the timer"] = function(t)
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "none", has_ip = true })), NOW)
     t.eq((policy.outage({}, cfg(), { now = NOW, reg = "home", has_ip = false })), NOW)

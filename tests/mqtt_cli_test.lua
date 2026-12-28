@@ -1,5 +1,6 @@
 -- cli: `mqtt`, `mqtt --print` and `mqtt --remove`, from the real status to the bytes mosquitto_pub is given.
 local cli = require("esim_autoswitch.cli")
+local discovery = require("esim_autoswitch.mqtt_discovery")
 local mqtt = require("esim_autoswitch.io.mqtt")
 local Q = require("mqtt_fixtures")
 local F, C = Q.F, Q.C
@@ -206,6 +207,17 @@ return {
       t.eq({ cmps.p_0011_used.p, cmps.d_0a1b2c3d_data }, { "sensor" }, "no removal is shown")
       t.eq(F.json.decode(h.out[2]:match("^%S+ (.*)$")).p_0011_used, 1.235)
     end
+  end,
+
+  ["--print: when the device sensors cannot be told apart either, one line says so and the state still prints"] = function(t)
+    local p, h = Q.router({ [C.LIVE] = Q.live(), [Q.DEVICES] = "{}" },
+      { mqtt = { device_usage = "1" }, unreadable = { [Q.DEVICES] = true } })
+    local real = discovery.without_devices
+    discovery.without_devices = function() error("s3cret") end
+    local ok, rc = pcall(cli.main, { "mqtt", "--print" }, p)
+    discovery.without_devices = real
+    t.eq({ ok, rc, #h.out, #h.err }, { true, 0, 1, 1 })
+    t.ok(h.out[1]:find("^" .. Q.STATE_TOPIC .. " ") and not h.err[1]:find("s3cret", 1, true), h.err[1])
   end,
 
   ["--remove takes the device sensors along and keeps their file"] = function(t)

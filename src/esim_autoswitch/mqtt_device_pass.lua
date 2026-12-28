@@ -61,7 +61,7 @@ function M.new(p)
     local keyed, all = devices.keyed(state, p.random_id)
     d.state, d.left_out = keyed, left_out > 0
     for mac in pairs(rows) do
-      d.mobile[mac] = mobile or nil
+      d.mobile[mac] = mobile and keyed[mac] ~= nil or nil -- not the ones that did not fit
     end
     return not all and "no random number for a new device's key" or nil
   end

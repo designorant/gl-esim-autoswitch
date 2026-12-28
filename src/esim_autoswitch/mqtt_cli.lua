@@ -86,15 +86,17 @@ local function show(p)
   local components = remembered.components
   local part = cfg.device_usage and saved_devices(p, cfg) or nil
   if cfg.device_usage and part == nil then
-    warn(p, "the devices are not shown: cannot read " .. mqtt_devices.PATH)
-    components = discovery.without_devices(components) -- the publisher would not remove them either
+    local ok, rest = pcall(discovery.without_devices, components) -- the publisher would not remove them either
+    components = ok and rest or nil
+    warn(p, "the devices " .. (ok and "" or "and the discovery message ") .. "are not shown: cannot read "
+      .. mqtt_devices.PATH)
   end
   local status, last_switch = loop.snapshot(p)
   local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"), part)
   local messages = { { discovery.state_topic(cfg), plan.state } }
-  if plan.discovery then
+  if plan.discovery and components then
     table.insert(messages, 1, { discovery.topic(cfg), discovery.with_removed(plan.discovery, components) })
-  else
+  elseif not plan.discovery then
     warn(p, "no discovery message while the switcher's settings cannot be read")
   end
   for _, m in ipairs(messages) do

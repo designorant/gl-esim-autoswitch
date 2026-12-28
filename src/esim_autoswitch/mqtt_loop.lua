@@ -143,24 +143,35 @@ function M.new(deps)
     return trouble
   end
 
-  -- The device part of this pass, after the count so far (nil: from the file); its trouble is logged. nil: not known.
-  -- Whatever it raises ends here, and only as "an unexpected error": the text could hold a name or an address.
+  -- The device part of this pass, after the count so far (nil: from the file), or nil when it is not known; then also
+  -- whether the last discovery must stay. The new count is in c before anything is made of it to send. Its trouble is
+  -- logged. Whatever raises ends here, and only as "an unexpected error": the text could hold a name or an address.
   local function device_part(c, cfg, counted)
-    local ok, part, d, trouble = pcall(function()
-      local d, trouble = deps.devices.step(counted, deps.uptime())
-      return d and M.device_part(cfg, d.saved), d, trouble
-    end)
-    if not ok then
-      part, d, trouble = nil, nil, "an unexpected error"
+    local troubles = {}
+    local function guarded(fn)
+      local ok, v, trouble = pcall(fn)
+      if not ok then
+        v, trouble = nil, "an unexpected error"
+      end
+      if trouble ~= troubles[#troubles] then
+        troubles[#troubles + 1] = trouble
+      end
+      return v
     end
+    local d = guarded(function() return deps.devices.step(counted, deps.uptime()) end)
     c.devices = d
-    c.device_trouble = report(c.device_trouble, trouble, "devices: ", "counting again")
+    local part = d and guarded(function() return M.device_part(cfg, d.saved) end)
+    local keep = not part and not guarded(function()
+      return discovery.same(discovery.without_devices(c.memory.components), c.memory.components)
+    end)
+    c.device_trouble = report(c.device_trouble, #troubles > 0 and table.concat(troubles, "; ") or nil, "devices: ",
+      "counting again")
     if d and d.left_out and not c.left_out then
       c.left_out = true
       deps.warn(string.format("esim-autoswitchd: mqtt: devices: only the first %d get a sensor, the others are left out",
         mqtt_devices.MAX_DEVICES))
     end
-    return part or nil
+    return part, keep
   end
 
   -- One pass over c, which it changes. Returns what is wrong, or nil.
@@ -174,16 +185,14 @@ function M.new(deps)
     elseif not cfg.enabled then
       return M.OFF
     end
-    local part
+    local part, keep
     if cfg.device_usage then
-      part = device_part(c, cfg, counted)
+      part, keep = device_part(c, cfg, counted)
     else
       c.device_trouble, c.left_out = nil, nil
     end
     local status, last_switch = deps.snapshot()
     local plan = M.plan(cfg, c.memory, status, last_switch, deps.version, part)
-    local keep = cfg.device_usage and part == nil
-      and not discovery.same(discovery.without_devices(c.memory.components), c.memory.components)
     local troubles = {}
     if plan.discovery then
       local before = c.memory

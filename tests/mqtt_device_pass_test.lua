@@ -1,5 +1,7 @@
 -- The device sensors through the real loop: what is counted, saved and sent, and what a failure leaves as it was.
+local device_pass = require("esim_autoswitch.mqtt_device_pass")
 local discovery = require("esim_autoswitch.mqtt_discovery")
+local mqtt_devices = require("esim_autoswitch.mqtt_devices")
 local Q = require("mqtt_fixtures")
 local F, C = Q.F, Q.C
 
@@ -38,6 +40,15 @@ local function device_ids(message)
   end
   table.sort(out)
   return out
+end
+
+-- Runs fn while module[name] raises a text that holds a MAC.
+local function while_broken(module, name, fn)
+  local real = module[name]
+  module[name] = function() error("s3cret " .. A) end
+  local ok, err = pcall(fn)
+  module[name] = real
+  assert(ok, err)
 end
 
 return {
@@ -225,6 +236,41 @@ return {
       h.passes(1)
       t.eq(device_ids(last(h, Q.CONFIG_TOPIC)), { "d_00000001_data" }, name)
     end
+  end,
+
+  ["looking for remembered sensors throws: no discovery on that pass, the eSIM values go, a fixed text is logged"] = function(t)
+    local h = on()
+    h.passes(1)
+    h.restart()
+    h.o.unreadable = { [Q.DEVICES] = true }
+    while_broken(discovery, "without_devices", function() t.eq({ h.passes(3) }, { 0, 3 }) end)
+    t.eq(last(h, Q.STATE_TOPIC).p_0011_used, 1.235)
+    t.eq(#h.err, 1, table.concat(h.err, "\n"))
+    t.ok(not h.err[1]:find("s3cret", 1, true) and not h.err[1]:find(A, 1, true), h.err[1])
+  end,
+
+  ["names that cannot be made do not lose the count: it goes on and is saved in time"] = function(t)
+    local h = on()
+    h.passes(1)
+    h.o.clients[A] = client(7e9)
+    h.passes(8)
+    while_broken(mqtt_devices, "published", function() t.eq({ h.passes(11) }, { 0, 11 }) end)
+    t.eq(saved(h)[A].bytes, 2e9)
+    t.eq(value(h, 1), 2)
+  end,
+
+  ["devices that did not fit leave nothing behind"] = function(t)
+    local o = { mqtt = ON }
+    local pass, d = device_pass.new((Q.router(nil, o))), nil
+    for i = 1, 201 do
+      o.clients = { [string.format("02:00:00:00:01:%02X", i)] = client(1) }
+      d = pass.step(d, i * 60)
+    end
+    local kept = 0
+    for _ in pairs(d.mobile) do
+      kept = kept + 1
+    end
+    t.eq(kept, 24)
   end,
 
   ["a save that throws is logged without the error's text"] = function(t)

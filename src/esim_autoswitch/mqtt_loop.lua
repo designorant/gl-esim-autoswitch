@@ -1,10 +1,12 @@
 -- The MQTT publisher's loop: read-only status to Home Assistant, a discovery message when it is due, then the state.
 -- M.new(deps) -> {start, step, run}
 --   deps: load_config() -> cfg, errors (mqtt_config); snapshot() -> status, last_switch (M.snapshot);
---   send(cfg, topic, payload, opts) -> ok, err (io/mqtt); memory {load, save} (mqtt_memory); json; version;
+--   send(cfg, topic, payload, opts) -> ok, err (io/mqtt); memory {load, save} (mqtt_memory); devices {step}
+--   (mqtt_device_pass), used only while device_usage is on; json; version;
 --   uptime() -> seconds since boot | nil; sleep(seconds); warn(line).
 --   start() -> ctx           ctx is plain data: {memory, saved (the memory as the file holds it), sent (the last
---                            discovery that got through: {cfg, message, at}), trouble, interval_s}.
+--                            discovery that got through: {cfg, message, at}), trouble, interval_s, devices (the
+--                            device count, nil while it is off)}.
 --   step(ctx) -> ctx'        one pass; never raises and never changes the ctx it is given.
 --   run()                    step, then sleep the rest of the interval, until the process is stopped.
 -- A pass sends the discovery message at start, when it changed, when the broker or topic changed, and every
@@ -14,8 +16,11 @@
 -- and the next one tries again. After a restart an unsaved key could go to another profile, with its history.
 -- Off, or with settings that are not valid, it sends nothing and looks again after interval_s.
 -- What is wrong (trouble) is logged when it starts, when it changes and when it ends, not on every pass.
--- M.plan(cfg, memory, status, last_switch, version) -> {memory (with the keys it assigned), discovery (nil when the
---   settings are unreadable), state}. Pure; `mqtt --print` shows it.
+-- The device count goes first and cannot hold up the rest: what is sent is its last saved state, whatever this
+-- reading gave. A pass that sends nothing drops it, and the next one starts from the file: nobody watched the
+-- connection in between. Turned off, its sensors leave the discovery message, and with_removed deletes them once.
+-- M.plan(cfg, memory, status, last_switch, version, devices) -> {memory (with the keys it assigned), discovery (nil when the
+--   settings are unreadable), state}. devices: a saved device count, or nil. Pure; `mqtt --print` shows it.
 -- M.snapshot(p) -> status, last_switch   panel.get_status, and the newest switch_done of the whole event log in words.
 
 local app = require("esim_autoswitch.app")
@@ -23,6 +28,7 @@ local card = require("esim_autoswitch.card")
 local daemon = require("esim_autoswitch.daemon")
 local discovery = require("esim_autoswitch.mqtt_discovery")
 local event_text = require("esim_autoswitch.event_text")
+local mqtt_devices = require("esim_autoswitch.mqtt_devices")
 local mqtt_memory = require("esim_autoswitch.mqtt_memory")
 local panel = require("esim_autoswitch.panel")
 local payload = require("esim_autoswitch.mqtt_payload")
@@ -47,12 +53,13 @@ function M.snapshot(p)
   return panel.get_status(p), nil
 end
 
-function M.plan(cfg, memory, status, last_switch, version)
+function M.plan(cfg, memory, status, last_switch, version, devices)
+  local list = mqtt_devices.published(devices or {})
   local keys = mqtt_memory.assign(memory.keys, status.profiles)
   return {
     memory = { keys = keys, components = memory.components },
-    discovery = not status.config_unreadable and discovery.build(cfg, version, status.profiles, keys) or nil,
-    state = payload.build(status, keys, last_switch),
+    discovery = not status.config_unreadable and discovery.build(cfg, version, status.profiles, keys, list) or nil,
+    state = payload.build(status, keys, last_switch, list),
   }
 end
 
@@ -114,8 +121,30 @@ function M.new(deps)
     persist(c, troubles)
   end
 
+  -- Logs what is wrong when it starts, when it changes and when it ends. Returns what was logged last.
+  local function report(before, trouble, prefix, ended)
+    trouble = trouble and util.mask(trouble) or nil
+    if trouble ~= before then
+      deps.warn("esim-autoswitchd: mqtt: " .. prefix .. (trouble or ended))
+    end
+    return trouble
+  end
+
+  -- The next device count after d (nil: from the file), its trouble logged.
+  local function count(d)
+    local out = deps.devices.step(d, deps.uptime())
+    out.trouble = report(d and d.trouble, out.trouble, "devices: ", "counting again")
+    if out.left_out and not (d and d.left_out) then
+      deps.warn(string.format("esim-autoswitchd: mqtt: devices: only the first %d get a sensor, the others are left out",
+        mqtt_devices.MAX_DEVICES))
+    end
+    return out
+  end
+
   -- One pass over c, which it changes. Returns what is wrong, or nil.
   local function pass(c)
+    local counted = c.devices
+    c.devices = nil
     local cfg, errors = deps.load_config()
     c.interval_s = cfg.interval_s
     if #errors > 0 then
@@ -123,8 +152,9 @@ function M.new(deps)
     elseif not cfg.enabled then
       return M.OFF
     end
+    c.devices = cfg.device_usage and count(counted) or nil
     local status, last_switch = deps.snapshot()
-    local plan = M.plan(cfg, c.memory, status, last_switch, deps.version)
+    local plan = M.plan(cfg, c.memory, status, last_switch, deps.version, c.devices and c.devices.saved)
     local troubles = {}
     if plan.discovery then
       local before = c.memory
@@ -142,14 +172,6 @@ function M.new(deps)
     return #troubles > 0 and table.concat(troubles, "; ") or nil
   end
 
-  local function report(c, trouble)
-    trouble = trouble and util.mask(trouble) or nil
-    if trouble ~= c.trouble then
-      deps.warn("esim-autoswitchd: mqtt: " .. (trouble or "publishing again"))
-    end
-    c.trouble = trouble
-  end
-
   function obj.start()
     local memory = deps.memory.load()
     return { memory = memory, saved = memory, interval_s = 60 }
@@ -158,7 +180,8 @@ function M.new(deps)
   function obj.step(ctx)
     local c = shallow(ctx)
     local ok, trouble = pcall(pass, c)
-    report(c, ok and trouble or not ok and ("error: " .. tostring(trouble)) or nil)
+    c.trouble = report(c.trouble, ok and trouble or not ok and ("error: " .. tostring(trouble)) or nil, "",
+      "publishing again")
     return c
   end
 

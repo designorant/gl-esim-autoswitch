@@ -11,14 +11,15 @@ return {
     local cfg, errors = config.validate({ host = "10.1.2.3" })
     t.eq(errors, {})
     t.eq(cfg, { enabled = false, host = "10.1.2.3", port = 1883, interval_s = 60, discovery_prefix = "homeassistant",
-      device_id = "esim_autoswitch" })
+      device_id = "esim_autoswitch", device_usage = false })
+    t.eq(check({ device_usage = "1" }).device_usage, true)
     t.eq(select(2, config.validate({})), { "host: is not set" })
   end,
 
   ["values that would reach a command line or a topic are refused"] = function(t)
     local bad = {
       host = { "-h", "a b", "x;reboot", "$(id)", ("a"):rep(254), "a\nb", "890000000000.lan" },
-      port = { "0", "65536", "x", "1.5", "-1" }, enabled = { "yes" }, interval_s = { "soon", "-5" },
+      port = { "0", "65536", "x", "1.5", "-1" }, enabled = { "yes" }, device_usage = { "yes" }, interval_s = { "soon", "-5" },
       discovery_prefix = { "a b", "a+", "#", "890000000000" },
       device_id = { "a/b", "a.b", ("a"):rep(65), Q.F.A, "van_890000000000" },
     }

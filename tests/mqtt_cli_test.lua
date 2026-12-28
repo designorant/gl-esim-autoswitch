@@ -183,6 +183,29 @@ return {
     t.eq(F.json.decode(h.fs.files[C.LIVE]).active_iccid, F.A)
   end,
 
+  ["--print shows the saved devices, asks the router for none and writes nothing"] = function(t)
+    local file = F.json.encode({ ["02:00:00:00:00:0A"] = { key = "d_0a1b2c3d", name = "Phone", last = 9, bytes = 2e9 } })
+    local p, h = Q.router({ [C.LIVE] = Q.live(), [Q.DEVICES] = file }, { mqtt = { device_usage = "1" }, no_dir = true })
+    local before = copy(h.fs.files)
+    t.eq(cli.main({ "mqtt", "--print" }, p), 0)
+    t.eq({ h.asked, h.fs.files }, { 0, before })
+    t.eq(F.json.decode(h.out[1]:match("^%S+ (.*)$")).cmps.d_0a1b2c3d_data.name, "Phone data")
+    t.eq(F.json.decode(h.out[2]:match("^%S+ (.*)$")).d_0a1b2c3d_data, 2)
+    t.ok(not table.concat(h.out):find("02:00:00", 1, true), "the MAC")
+  end,
+
+  ["--remove takes the device sensors along and keeps their file"] = function(t)
+    local p, h = Q.router(nil, { mqtt = { device_usage = "1" },
+      clients = { ["02:00:00:00:00:0A"] = { name = "Phone", total_rx = 1, total_tx = 1 } } })
+    publish(p, 1)
+    local file = h.fs.files[Q.DEVICES]
+    t.eq(F.json.decode(h.fs.files[Q.MEMORY]).components.d_00000001_data, "sensor")
+    h.sent = {}
+    t.eq(cli.main({ "mqtt", "--remove" }, p), 0)
+    t.eq({ #h.sent, h.sent[1].payload }, { 1, "" })
+    t.eq({ next(F.json.decode(h.fs.files[Q.MEMORY]).components), h.fs.files[Q.DEVICES] }, { nil, file })
+  end,
+
   ["unknown arguments print the usage and exit 2"] = function(t)
     local p, h = Q.router()
     for _, argv in ipairs({ { "mqtt", "--now" }, { "mqtt", "--print", "x" }, { "mqtt", "" } }) do

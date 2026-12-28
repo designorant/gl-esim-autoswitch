@@ -68,7 +68,7 @@ return {
     t.eq(cfg.enabled, false)
     t.eq(cfg, (mqtt_config.validate({})))
     for _, key in ipairs({ "enabled", "host", "port", "username", "password", "interval_s", "discovery_prefix",
-      "device_id" }) do
+      "device_id", "device_usage" }) do
       t.ok(s[1].options[key], key)
     end
   end,

@@ -1,53 +1,8 @@
 -- mqtt_loop: when the discovery message goes out, what a failure does, and what is written.
 local loop = require("esim_autoswitch.mqtt_loop")
-local mqtt = require("esim_autoswitch.io.mqtt")
-local mqtt_config = require("esim_autoswitch.mqtt_config")
-local mqtt_memory = require("esim_autoswitch.mqtt_memory")
 local Q = require("mqtt_fixtures")
 local F, C = Q.F, Q.C
-
--- The real loop over the fixture router. h.passes(n) runs n passes, 60 s apart. h.up: seconds since boot.
-local function harness(o, files)
-  local p, h = Q.router(files, o)
-  h.up, h.saves, h.sleeps = 1000, 0, {}
-  local file = mqtt_memory.new({ read_file = p.read_file, write_file = p.write_private, rename = p.rename,
-    remove = p.remove, sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
-  local deps = {
-    load_config = function() return mqtt_config.load(p.new_cursor) end,
-    snapshot = function()
-      if h.o.boom then
-        error("boom")
-      end
-      return loop.snapshot(p)
-    end,
-    send = mqtt.new(p).send, json = p.json, version = "1.2.3", uptime = function() return h.up end, warn = p.warn,
-    memory = { load = file.load, save = function(m)
-      h.saves = h.saves + 1
-      return file.save(m)
-    end },
-    sleep = function(s)
-      h.sleeps[#h.sleeps + 1] = s
-      h.up = h.up + s
-      if #h.sleeps == h.stop_after then
-        error("stop")
-      end
-    end,
-  }
-  h.loop = loop.new(deps)
-  function h.restart()
-    h.ctx = h.loop.start()
-  end
-  function h.passes(n)
-    h.sent = {}
-    for _ = 1, n do
-      h.ctx = h.loop.step(h.ctx)
-      h.up = h.up + 60
-    end
-    return #Q.to(h, Q.CONFIG_TOPIC), #Q.to(h, Q.STATE_TOPIC)
-  end
-  h.restart()
-  return h
-end
+local harness = Q.harness
 
 local function cmps(m)
   return F.json.decode(m.payload).cmps

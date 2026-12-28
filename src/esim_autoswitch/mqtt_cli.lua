@@ -3,13 +3,14 @@
 -- read_strict and lstat (io/nixfile.lua).
 --   mqtt            publishes until it is stopped (mqtt_loop.lua).
 --   mqtt --print    prints each message as "<topic> <JSON>"; sends nothing, writes nothing, takes no lock.
---                   Works while `enabled` is 0, to look before turning it on.
+--                   Works while `enabled` is 0, to look before turning it on. Devices: the saved ones only.
 --   mqtt --remove   clears the retained discovery message, so Home Assistant deletes the device, and forgets the
---                   components; the entity keys are kept. Works while `enabled` is 0. A publisher that was stopped can
+--                   components; the entity keys and the device count are kept. Works while `enabled` is 0. A publisher that was stopped can
 --                   leave a mosquitto_pub behind, and its late message would bring the device back: so this waits
 --                   up to WAIT_S until none is left, and fails when one still is.
 -- Exit codes: 0 done, 1 failed (settings not valid, a send or a write failed), 3 the lock is held elsewhere.
 
+local device_pass = require("esim_autoswitch.mqtt_device_pass")
 local discovery = require("esim_autoswitch.mqtt_discovery")
 local loop = require("esim_autoswitch.mqtt_loop")
 local mqtt = require("esim_autoswitch.io.mqtt")
@@ -59,7 +60,7 @@ local function run(p)
   loop.new({
     load_config = function() return mqtt_config.load(p.new_cursor) end,
     snapshot = function() return loop.snapshot(p) end,
-    send = mqtt.new(p).send, memory = memory(p), json = p.json, version = require("esim_autoswitch.version"),
+    send = mqtt.new(p).send, memory = memory(p), devices = device_pass.new(p), json = p.json, version = require("esim_autoswitch.version"),
     uptime = function() return observe.parse_uptime(p.read_file("/proc/uptime")) end,
     sleep = p.sleep, warn = p.warn,
   }).run()
@@ -72,7 +73,8 @@ local function show(p)
   end
   local remembered = memory(p).load()
   local status, last_switch = loop.snapshot(p)
-  local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"))
+  local plan = loop.plan(cfg, remembered, status, last_switch, require("esim_autoswitch.version"),
+    cfg.device_usage and device_pass.file(p).load() or nil)
   local messages = { { discovery.state_topic(cfg), plan.state } }
   if plan.discovery then
     table.insert(messages, 1, { discovery.topic(cfg), discovery.with_removed(plan.discovery, remembered.components) })

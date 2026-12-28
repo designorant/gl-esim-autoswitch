@@ -1,8 +1,9 @@
 -- Home Assistant's MQTT device discovery message (home-assistant.io/integrations/mqtt, "Device discovery payload"):
 -- one retained message that describes every entity. Pure: reads only its arguments.
 -- topic(cfg), state_topic(cfg) -> the two topics.
--- build(cfg, version, profiles, keys) -> message. cfg: mqtt_config's; profiles: panel.get_status's rows; keys: ICCID
---   -> entity key. Limits, percents and the next reset only for a profile that has them.
+-- build(cfg, version, profiles, keys, devices) -> message. cfg: mqtt_config's; profiles: panel.get_status's rows; keys: ICCID
+--   -> entity key. Limits, percents and the next reset only for a profile that has them. devices:
+--   mqtt_devices.published's list, or nil: one sensor for each.
 -- platforms(message) -> {<component id> = <platform>}: what mqtt_memory.lua remembers.
 -- with_removed(message, remembered) -> message   a copy that also holds {p = <platform>} for each remembered component
 --   the message no longer has: Home Assistant then deletes that entity. Send it once, then leave the stub out.
@@ -35,6 +36,7 @@ local DEVICE = {
 }
 
 local USED = { device_class = "data_size", unit_of_measurement = "GB", state_class = "measurement" }
+local COUNTED = { device_class = "data_size", unit_of_measurement = "GB", state_class = "total_increasing" }
 local LIMIT = { device_class = "data_size", unit_of_measurement = "GB" }
 local PERCENT = { unit_of_measurement = "%" }
 
@@ -69,7 +71,13 @@ local function component(cfg, id, name, icon, extra)
   return c
 end
 
-function M.build(cfg, version, profiles, keys)
+-- A component's attribute `name`: the state field that holds the plain name of what it belongs to.
+local function attribute(cfg, c, name, field)
+  c.json_attributes_topic = M.state_topic(cfg)
+  c.json_attributes_template = "{{ {'" .. name .. "': value_json." .. field .. " | default(none)} | tojson }}"
+end
+
+function M.build(cfg, version, profiles, keys, devices)
   local cmps = {}
   for _, d in ipairs(DEVICE) do
     cmps[d[1]] = component(cfg, d[1], d[2], d[3], d[4])
@@ -83,10 +91,13 @@ function M.build(cfg, version, profiles, keys)
       end
     end
     if key then
-      local c = cmps[key .. "_state"]
-      c.json_attributes_topic = M.state_topic(cfg)
-      c.json_attributes_template = "{{ {'profile': value_json." .. key .. "_profile | default(none)} | tojson }}"
+      attribute(cfg, cmps[key .. "_state"], "profile", key .. "_profile")
     end
+  end
+  for _, d in ipairs(devices or {}) do
+    local id = d.key .. "_data"
+    cmps[id] = component(cfg, id, text(d.name .. " data"), nil, COUNTED)
+    attribute(cfg, cmps[id], "device", d.key .. "_device")
   end
   return {
     dev = { identifiers = { cfg.device_id }, name = "eSIM Auto Switch", sw_version = version },

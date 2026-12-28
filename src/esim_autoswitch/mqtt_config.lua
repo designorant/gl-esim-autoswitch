@@ -4,8 +4,8 @@
 --   this one with another name or type, is an error: the init script reads the section by its name, so both always
 --   mean the same one.
 -- validate(raw) -> cfg, errors         pure. raw: the section's options, strings or missing; "" counts as missing.
---   cfg = {enabled, host, port, username?, password?, interval_s, discovery_prefix, device_id}. With any error
---   nothing may be sent; interval_s is always usable, so a running loop knows when to look again.
+--   cfg = {enabled, host, port, username?, password?, interval_s, discovery_prefix, device_id, device_usage}. With any
+--   error nothing may be sent; interval_s is always usable, so a running loop knows when to look again.
 -- An error names the option and never its value: a password typed into the wrong option stays out of the log too.
 
 local parse = require("esim_autoswitch.config_parse")
@@ -53,8 +53,14 @@ function M.validate(raw)
     return nil
   end
 
+  -- An option that is 0 or 1; missing is 0.
+  local function flag(key)
+    return parse.bool(read(key, "0", function(v) return parse.bool(v) ~= nil end, "is not 0 or 1")) == true
+  end
+
   local cfg = {}
-  cfg.enabled = parse.bool(read("enabled", "0", function(v) return parse.bool(v) ~= nil end, "is not 0 or 1")) == true
+  cfg.enabled = flag("enabled")
+  cfg.device_usage = flag("device_usage")
   cfg.host = read("host", nil, host_ok, "is not a host name or address")
   if parse.get(raw, "host") == nil then
     err("host", "is not set")

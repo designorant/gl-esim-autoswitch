@@ -1,12 +1,17 @@
 -- Fixtures for the MQTT publisher: the panel's router plus the publisher's UCI package, its /tmp directory, its lock
 -- and a mosquitto_pub that records what it was given.
 local P = require("panel_fixtures")
+local device_pass = require("esim_autoswitch.mqtt_device_pass")
+local loop = require("esim_autoswitch.mqtt_loop")
 local mqtt = require("esim_autoswitch.io.mqtt")
+local mqtt_config = require("esim_autoswitch.mqtt_config")
+local mqtt_memory = require("esim_autoswitch.mqtt_memory")
 local F, C = P.F, P.C
 
 local Q = { P = P, F = F, C = C }
 
 Q.MEMORY = "/etc/esim_autoswitch/mqtt.json"
+Q.DEVICES = "/etc/esim_autoswitch/devices.json"
 Q.CONFIG_TOPIC = "homeassistant/device/esim_autoswitch/config"
 Q.STATE_TOPIC = "esim_autoswitch/esim_autoswitch/state"
 
@@ -39,12 +44,14 @@ end
 -- rc (mosquitto_pub's exit code, or fn(message) -> code), busy (the publisher's lock is held), no_dir, dir (the lstat
 -- of the publisher's directory; default Q.DIR), mqtt_package (its whole UCI package instead of the one section),
 -- procs (pid -> its command line; false: it runs, but the command line cannot be read), gone (pids that exit between
--- the listing of /proc and the look at them).
+-- the listing of /proc and the look at them), clients (gl-clients' answer: MAC -> {name, total_rx, total_tx}, or a
+-- function that gives the whole reply of run), dev (the interface of the route to the internet; default the
+-- switcher's own), aliases (MAC -> the owner's name for it). h.asked counts the reads of the client list.
 -- Returns prims, {sent (messages: {topic, payload, retain, qos, login, cmd}), out, err, fs, o}. o may be changed
 -- between passes; o.uci_missing makes the switcher's own package unreadable.
 function Q.router(files, o)
   o = o or {}
-  local h = { sent = {}, out = {}, err = {}, o = o }
+  local h = { sent = {}, out = {}, err = {}, asked = 0, o = o }
   local fs
   local function publish(cmd)
     local m = { cmd = cmd, topic = cmd:match(" %-t '([^']*)'"), retain = cmd:find(" -r ", 1, true) ~= nil,
@@ -54,9 +61,25 @@ function Q.router(files, o)
     h.sent[#h.sent + 1] = m
     return { rc = m.rc, out = "" }
   end
+  local function clients(cmd)
+    h.asked, h.ubus = h.asked + 1, cmd
+    if type(o.clients) == "function" then
+      return o.clients()
+    end
+    return { rc = 0, out = F.json.encode({ clients = o.clients or {} }) }
+  end
+  local function route()
+    return { rc = 0, out = "8.8.8.8 via 192.0.2.1 dev " .. (o.dev or "rmnet_mhi0") .. " src 192.0.2.2 uid 0\n" }
+  end
   local p, cur
-  p, cur, fs = P.router(files or { [C.LIVE] = Q.live() }, { { "mosquitto_pub", publish } }, o)
+  p, cur, fs = P.router(files or { [C.LIVE] = Q.live() }, { { "mosquitto_pub", publish },
+    { "gl%-clients", clients }, { "^ip route get ", route } }, o)
   h.fs = fs
+  local ids = 0
+  p.random_id = function()
+    ids = ids + 1
+    return string.format("%08x", (o.first_id or 0) + ids) .. ("0"):rep(16)
+  end
   p.write_private = fs.write_private
   p.lstat = function(path)
     local pid = path:match("^/proc/(%d+)$")
@@ -86,7 +109,13 @@ function Q.router(files, o)
   end
   p.new_cursor = function()
     return { get = function() end, get_all = function(_, name)
-      if name ~= "esim_autoswitch_mqtt" then
+      if name == "gl-client" then
+        local all = {}
+        for mac, alias in pairs(o.aliases or {}) do
+          all["c" .. mac:gsub(":", "")] = { [".type"] = "client", mac = mac, alias = alias }
+        end
+        return next(all) and all or nil
+      elseif name ~= "esim_autoswitch_mqtt" then
         return not o.uci_missing and cur:get_all(name) or nil
       elseif o.mqtt == false then
         return nil
@@ -115,6 +144,49 @@ function Q.live(over)
     s[k] = v
   end
   return C.state(s)
+end
+
+-- The real loop over the fixture router. h.passes(n) runs n passes, 60 s apart. h.up: seconds since boot.
+function Q.harness(o, files)
+  local p, h = Q.router(files, o)
+  h.up, h.saves, h.sleeps = 1000, 0, {}
+  local file = mqtt_memory.new({ read_file = p.read_file, write_file = p.write_private, rename = p.rename,
+    remove = p.remove, sync_dir = p.sync_dir, json = p.json, path = mqtt_memory.PATH })
+  local deps = {
+    load_config = function() return mqtt_config.load(p.new_cursor) end,
+    snapshot = function()
+      if h.o.boom then
+        error("boom")
+      end
+      return loop.snapshot(p)
+    end,
+    devices = device_pass.new(p), send = mqtt.new(p).send, json = p.json, version = "1.2.3", uptime = function() return h.up end, warn = p.warn,
+    memory = { load = file.load, save = function(m)
+      h.saves = h.saves + 1
+      return file.save(m)
+    end },
+    sleep = function(s)
+      h.sleeps[#h.sleeps + 1] = s
+      h.up = h.up + s
+      if #h.sleeps == h.stop_after then
+        error("stop")
+      end
+    end,
+  }
+  h.loop = loop.new(deps)
+  function h.restart()
+    h.ctx = h.loop.start()
+  end
+  function h.passes(n)
+    h.sent = {}
+    for _ = 1, n do
+      h.ctx = h.loop.step(h.ctx)
+      h.up = h.up + 60
+    end
+    return #Q.to(h, Q.CONFIG_TOPIC), #Q.to(h, Q.STATE_TOPIC)
+  end
+  h.restart()
+  return h
 end
 
 -- The messages sent to one topic.

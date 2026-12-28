@@ -98,6 +98,20 @@ return {
       { "ON", "cannot read /etc/config/esim_autoswitch: no such package" })
   end,
 
+  ["saving roaming data: the kept profile's state and the roaming_spent alert reach the message"] = function(t)
+    local function plan(i, iccid)
+      return { [".type"] = "profile", [".index"] = i, iccid = iccid, total_gb = "50", roaming_gb = "30" }
+    end
+    local p = Q.router({ [C.LIVE] = Q.live({ network_reg = "home", alerts = { roaming_spent = true },
+      profiles = { [F.A] = { total = 19e9, roaming = 0 }, [F.B] = { total = 19e9, roaming = 0 } } }) },
+      { sections = { main = { [".type"] = "main", [".index"] = 0, save_roaming = "1" }, a = plan(1, F.A),
+        b = plan(2, F.B) } })
+    local out = payload.build(panel.get_status(p), KEYS)
+    t.eq({ out.p_0011_state, out.p_0022_state, out.problem }, { "active", "roaming_saved", "ON" })
+    t.eq(out.problem_text, "This profile has used its home data and no other can take over now: use at home comes "
+      .. "out of its roaming data.")
+  end,
+
   ["the last event: its words and its time in UTC"] = function(t)
     local out = build(nil, { [C.LIVE] = Q.live(), [C.EVENTS] = F.json.encode({ at = C.T0 + 3723, kind = "reset",
       iccid = F.A }) .. "\n" })

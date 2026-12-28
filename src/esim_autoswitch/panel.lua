@@ -89,9 +89,9 @@ function M.get_status(p)
   local list = card.known(live, now, cfg.tick_s)
   local running = card.running(live, now, cfg.tick_s)
   local network = running and s.network_mcc or nil -- a stopped daemon's last network is stale
-  local enabled = nil -- unknown when the file cannot be read: the running daemon keeps its last good config
+  local enabled, save_roaming = nil, nil -- unknown when the file cannot be read: the daemon keeps its last good config
   if not unreadable then
-    enabled = cfg.enabled
+    enabled, save_roaming = cfg.enabled, cfg.save_roaming
   end
   -- What the active profile is (card.kind), from the fresh card list only: unknown without one.
   local kind, active_row = card.kind(cfg, list and { profiles = list } or nil)
@@ -103,7 +103,7 @@ function M.get_status(p)
     profiles[i].is_seed = r ~= nil and tonumber(r.class) == 1 -- the card's setup profile, used as a plan
   end
   return {
-    enabled = enabled, config_unreadable = unreadable,
+    enabled = enabled, save_roaming = save_roaming, config_unreadable = unreadable,
     service_running = running, network_mcc = network, network_country = countries.by_mcc(network),
     has_state = loaded ~= nil,
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,

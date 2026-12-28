@@ -1,5 +1,6 @@
 -- set_config for the admin page: saves what the request sent and nothing else: a global option (enabled,
--- leave_seed) or a profile option the request left out is never written. Pure apart from the injected cursor.
+-- leave_seed, save_roaming) or a profile option the request left out is never written. Pure apart from the injected
+-- cursor.
 -- set_config(p, params) -> {ok = true} | {ok = false, errors}. p.new_cursor() -> a uci cursor.
 -- One cursor and one get_all snapshot serve the checks, the merge, config.validate and the write. Each profile
 -- section is edited in place: only the options the request sent are set ("" deletes one), an ICCID new to the
@@ -28,6 +29,12 @@ local M = {}
 local PKG = uciconf.PACKAGE
 local KEYS = { "name", "enabled", "total_gb", "roaming_gb", "home_mcc", "next_reset", "repeat" }
 
+-- The main options a request can set, in write order.
+local GLOBALS = { "enabled" }
+for _, k in ipairs(input.SWITCHES) do
+  GLOBALS[#GLOBALS + 1] = k
+end
+
 M.STALE = order.STALE
 
 local function fail(errors)
@@ -35,7 +42,8 @@ local function fail(errors)
 end
 
 -- The write plan from a get_all snapshot and a checked request, or nil and the refusals.
--- plan: {main = <section name>, enabled, leave_seed (each "1" | "0", or nil: not sent, and not written),
+-- plan: {main = <section name>, globals (GLOBALS -> "1" | "0"; one not sent is absent, and not written), stored (the
+-- main section as read),
 -- raw = {main, profiles} (the result, for config.validate), first (the position of the first profile section),
 -- reorder (false for a partial request without order), rows = {{section | nil, stored = options, sent}},
 -- removed = {section...}}.
@@ -80,9 +88,16 @@ function M.plan(all, req)
     return nil, { "at most " .. input.MAX_PROFILES .. " profiles" }
   end
   local main = uciconf.options(mains[1].section)
-  local enabled = req.enabled ~= nil and (req.enabled and "1" or "0") or nil
-  main.enabled = enabled or main.enabled
-  main.leave_seed = req.leave_seed or main.leave_seed
+  local globals = {}
+  for _, k in ipairs(input.SWITCHES) do
+    globals[k] = req[k]
+  end
+  if req.enabled ~= nil then
+    globals.enabled = req.enabled and "1" or "0"
+  end
+  for k, v in pairs(globals) do
+    main[k] = v
+  end
   local rows, merged = {}, {}
   for i, e in ipairs(seq) do
     local rp, old = e.sent, by[e.iccid]
@@ -101,8 +116,7 @@ function M.plan(all, req)
   for _ in pairs(all) do
     count = count + 1
   end
-  return { main = mains[1].name, stored_enabled = mains[1].section.enabled, enabled = enabled,
-    stored_leave_seed = mains[1].section.leave_seed, leave_seed = req.leave_seed,
+  return { main = mains[1].name, globals = globals, stored = mains[1].section,
     raw = { main = main, profiles = merged }, rows = rows, removed = removed,
     reorder = not (req.partial and req.order == nil),
     first = secs[1] and secs[1].index or count }
@@ -110,13 +124,11 @@ end
 
 -- Applies a plan through the cursor and commits. -> true | false (the caller reverts).
 local function write(cursor, plan)
-  if plan.enabled and plan.enabled ~= plan.stored_enabled
-    and not cursor:set(PKG, plan.main, "enabled", plan.enabled) then
-    return false
-  end
-  if plan.leave_seed and plan.leave_seed ~= plan.stored_leave_seed
-    and not cursor:set(PKG, plan.main, "leave_seed", plan.leave_seed) then
-    return false
+  for _, k in ipairs(GLOBALS) do
+    local v = plan.globals[k]
+    if v and v ~= plan.stored[k] and not cursor:set(PKG, plan.main, k, v) then
+      return false
+    end
   end
   for _, sec in ipairs(plan.removed) do
     if not cursor:delete(PKG, sec) then

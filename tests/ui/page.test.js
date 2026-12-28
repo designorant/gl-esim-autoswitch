@@ -2576,6 +2576,21 @@ test("home data mark: it follows the switch at once and goes back when the route
   }
 });
 
+test("home data mark: limits edited to the same value leave no home data, before and after the router answers", async () => {
+  const g = deferred();
+  const v = readyWith(limits(true, 50e9, 16001000000), { replies: { set_config: () => g.p, get_status: () => Promise.resolve(limits(true, 16001000000, 16001000000)) } });
+  assert.notStrictEqual(barsOf(v, 0)[0].mark, null);
+  v.openEdit(A);
+  v.form.total_gb = "16.001";
+  v.saveEdit();
+  await settle();
+  const none = { said: "12.3 of 16.0 GB used", mark: null };
+  assert.deepStrictEqual(barsOf(v, 0)[0], none, "while it is saved");
+  g.resolve({ ok: true });
+  await settle();
+  assert.deepStrictEqual(barsOf(v, 0)[0], none, "saved");
+});
+
 test("home data mark: it moves at once with limits the owner saves", async () => {
   const g = deferred();
   const v = readyWith(saving(true), { replies: { set_config: () => g.p } });

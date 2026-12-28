@@ -428,8 +428,9 @@ module.exports = (function () {
       { iccid: iccid, name: "", total_bytes: 0, roaming_bytes: 0, signal_level: 0 };
     var e = v.edits[iccid] || {};
     var f = H.formFor(p, e);
-    // A limit in bytes: the one being saved, else the router's exact one (the form's value is rounded).
-    var limit = function (k) { return !own(e, k) ? p[BYTES[k]] : e[k] === "" ? null : Number(e[k]) * 1e9; };
+    // A limit in whole bytes: the one being saved, as the router will read it, else the router's exact one (the form's
+    // value is rounded).
+    var limit = function (k) { return !own(e, k) ? p[BYTES[k]] : e[k] === "" ? null : Math.round(Number(e[k]) * 1e9); };
     var total = limit("total_gb"), cap = limit("roaming_gb");
     var resetDate = own(e, "next_reset") ? e.next_reset : (p.next_reset || "");
     var sig = p.signal || null;

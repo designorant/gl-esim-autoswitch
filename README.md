@@ -45,6 +45,8 @@ Other supported models may differ in modem and interface names.
   Resets repeat monthly or every 30 days.
 - Automatic switch to another profile, in list order, when a limit is reached or
   after a set time without service.
+- Optional: roaming data saved for a trip. At home, the daemon moves on before
+  home use eats into it.
 - Roaming detected from the modem's registration state and serving network,
   with a manual override.
 - A native admin page, Applications > eSIM Auto Switch, next to eSIM Management
@@ -135,6 +137,7 @@ option, so an option set to `''` reads as its default.
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
 | `leave_seed` | `0` | `1` lets the daemon leave the card's Seed Profile, when it is not in the config, after a time with no mobile connection: once, until you rearm it. Off by default, because the daemon cannot tell whether you are installing a profile. See [The Seed Profile](#the-seed-profile). |
+| `save_roaming` | `0` | `1` saves roaming data: at home, the daemon moves to the next profile before home use eats into it. Needs `outage_minutes` above `0` and `max_switches_per_hour` of `2` or more; otherwise it stays off and the daemon logs why. See [How it decides](#how-it-decides). |
 | `probe` | `1` | `1` pings out of the cellular interface to check that data passes. `0` turns the probe off. |
 | `probe_hosts` | `8.8.8.8 9.9.9.9` | The hosts the probe pings in turn: 1 to 3 IPv4 addresses, separated by spaces. |
 | `cooldown_minutes` | `60` | Minutes a profile is skipped after an outage or a failed switch to it, 1-1440. |
@@ -179,14 +182,25 @@ The daemon runs one tick every `tick_s` seconds.
   separately.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
-  `outage_minutes`. Nothing else moves it, a cooldown included. It then picks
-  the first eligible profile from the top of the list. The card's Seed Profile,
-  when it is not in the config, follows its own rule (see
-  [The Seed Profile](#the-seed-profile)).
+  `outage_minutes`. It then picks the first eligible profile from the top of the
+  list. `save_roaming` adds one more reason (below). Nothing else moves it, a
+  cooldown included. The card's Seed Profile, when it is not in the config,
+  follows its own rule (see [The Seed Profile](#the-seed-profile)).
 - **Limits.** A profile runs out when its total use reaches `total_gb` less the
   margin (`margin_pct`, default 5%). While roaming it also runs out when its
   roaming use reaches `roaming_gb` less the margin. A profile that has used its
   roaming cap is still usable at home.
+- **Saving roaming data.** At home, with `save_roaming 1`, the daemon leaves a
+  profile once its home use reaches `total_gb` less `roaming_gb`, less the margin.
+  With 50 GB in total and 30 GB of it for roaming, that is 20 GB, or 19 GB with
+  the 5% margin. It moves to the first eligible profile that still has home data.
+  This is a preference: when no profile has home data left, the daemon stays
+  where it is, keeps the router online and raises `roaming_spent`. Nothing
+  changes while you roam, while the daemon cannot tell, or for a profile without
+  both limits. When a profile loses service or reaches its roaming cap, or a
+  switch to it fails, the daemon does not go back to it for this reason for six
+  hours, unless you switch to it by hand first. Set it at home before a trip: it
+  cannot bring back roaming data you have already used.
 - **Roaming.** `location home` or `roaming` forces the answer. Otherwise a
   profile roams when its home country code (MCC) differs from the serving
   network's; when either is unknown, the modem's registration decides. The
@@ -220,7 +234,8 @@ The daemon runs one tick every `tick_s` seconds.
   switch the restart interrupted is settled on the first good reading of the
   card.
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
-  Past that the daemon raises the `fuse` alert and stays where it is.
+  Past that the daemon raises the `fuse` alert and stays where it is. A switch
+  that saves roaming data always leaves one of them free for a failover.
 - **All profiles used up.** The daemon stays on the active profile, keeps
   counting and raises the `exhausted` alert. It switches again when a profile
   becomes eligible: after a reset, a config change or the end of a cooldown.
@@ -267,14 +282,18 @@ browser tab once to see the menu entry. The page shows:
 - An **Automatic switching** switch (`main.enabled`) and, beside it, what the router uses now ("Using EE ·
   roaming in Spain" or "· at home") and how fresh the router's state is ("Updated 12 s ago", with a warning
   once the state is older than three ticks).
+- Under it, a **Save roaming data** switch (`main.save_roaming`). It takes no input while Automatic switching is
+  off.
 - While the card is on its Seed Profile and the list does not hold it, the header says so and shows a
   **Leave the Seed Profile automatically** switch (`main.leave_seed`), which applies at once.
   The switch appears only while the card is on its Seed Profile; otherwise set `leave_seed` in the config
   file. The header also shows the recovery state: off, a countdown to the switch, or, after the one attempt, a
   warning with a **Rearm** button.
-- Warnings while an alert is on, and any config error.
+- Warnings while an alert is on, and any config error. One says that the profile in use has used its home data and
+  no other can take over, so use at home now comes out of its roaming data.
 - A table of the profiles in switching order, under the name the card has now (rename it in eSIM Management):
-  its state ("Skipped until 07:58" when the profile lost service or a switch to it failed), usage bars for the
+  its state ("Skipped until 07:58" when the profile lost service or a switch to it failed, "Kept for roaming" when
+  its home data is used and the rest is saved for a trip), usage bars for the
   total and for roaming, the next reset, the last signal, a **Use** switch, and a "⋯" menu with **Edit**
   (limits, reset date, repeat), **Set usage** and **Remove from list**.
   Use off means the profile stays in the list and keeps counting, but the daemon never switches to it.

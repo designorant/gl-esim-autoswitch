@@ -295,18 +295,33 @@ function M.service(cfg, obs)
   return nil
 end
 
+-- One reply does not mean that a link works: a nearly dead one still answers now and then. So a tick with service takes
+-- back OK_WEIGHT times its own length instead of clearing the timer, which then only grows while more than four checks in
+-- five fail. A patchy link never gets there, a dead one takes as long as ever.
+local OK_WEIGHT = 4
+
+-- recovered(since, last, now, limit_s) -> outage_since|nil after a tick with service. The timer counts for limit_s at
+-- most, so steady service clears an outage of any length within a quarter of that.
+local function recovered(since, last, now, limit_s)
+  if since == nil or last == nil then
+    return nil
+  end
+  local out_s = math.min(last - since, limit_s) - OK_WEIGHT * math.max(now - last, 0)
+  return out_s > 0 and now - out_s or nil
+end
+
 -- outage(state, cfg, obs) -> outage_since|nil, fired.
--- An out reading (service) starts the timer, an ok one clears it, an unknown one leaves it. fired: this reading is
--- out and the outage has lasted outage_minutes (0 disables); an unknown reading never fires.
+-- An out reading (service) starts the timer, an ok one turns it back (recovered), an unknown one leaves it. fired: this
+-- reading is out and the timer has reached outage_minutes (0 disables); an unknown reading never fires.
 function M.outage(state, cfg, obs)
   local since = state.outage_since
   local status = M.service(cfg, obs)
+  local minutes = cfg.outage_minutes or 0
   if status == "out" then
     since = since or obs.now
   elseif status == "ok" then
-    since = nil
+    since = recovered(since, state.last_tick_at, obs.now, minutes * 60)
   end
-  local minutes = cfg.outage_minutes or 0
   local fired = status == "out" and since ~= nil and minutes > 0 and obs.now - since >= minutes * 60
   return since, fired
 end

@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new feature raises the middle number and a fix the last one.
 
+## Unreleased
+
+- **A nearly dead link no longer keeps the daemon on it.** One answered check used to start `outage_minutes` again. A
+  check with service now takes back four times its own length, so the daemon also leaves a link on which more than four
+  checks in five fail. A complete outage takes as long as before, and a patchy link stays.
+
 ## 0.3.0 - 2026-12-28
 
 - **Mobile data per device** in Home Assistant (`device_usage`, off by default): one sensor for each device on your

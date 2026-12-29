@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new feature raises the middle number and a fix the last one.
 
-## Unreleased
+## 0.4.0 - unreleased
 
 - **A plan that ran out is left after 3 minutes instead of 10** (`no_data_minutes`, on by default). This time counts while
   the profile is connected and has an address but passes no data. `outage_minutes` still covers lost coverage. On a link
@@ -10,6 +10,9 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new fea
 - **A nearly dead link no longer keeps the daemon on it.** One answered check used to start `outage_minutes` again. A
   check with service now takes back four times its own length, so the daemon also leaves a link on which about nine checks
   in ten fail. A complete outage takes as long as before, and a patchy link seldom reaches `outage_minutes`.
+
+Upgrading keeps your settings and usage. Run `scripts/install.sh root@<router>` again. The new timer is then on; to turn
+it off, add `option no_data_minutes '0'` to the `main` section of `/etc/config/esim_autoswitch`.
 
 ## 0.3.0 - 2026-12-28
 

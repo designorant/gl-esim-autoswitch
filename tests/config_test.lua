@@ -52,7 +52,7 @@ return {
   ["valid main options are used"] = function(t)
     local cfg, errors = run({ main = {
       enabled = "0", ifname = "wwan0", slot = "2", tick_s = "60", margin_pct = "7.5", location = "roaming",
-      outage_minutes = "0", cooldown_minutes = "30", switch_timeout_s = "240", max_switches_per_hour = "3",
+      outage_minutes = "0", no_data_minutes = "4.5", cooldown_minutes = "30", switch_timeout_s = "240", max_switches_per_hour = "3",
       flush_minutes = "5", flush_mb = "100", bus = "0002:01:00.0", stock_section = "modem_0002_traffic_limit",
       clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim", run_dir = "/var/run/esim", probe = "0", leave_seed = "1",
       probe_hosts = "1.1.1.1 10.0.0.1 192.168.255.254",
@@ -60,7 +60,7 @@ return {
     t.eq(errors, {})
     t.eq(cfg, {
       enabled = false, ifname = "wwan0", slot = 2, tick_s = 60, margin_pct = 7.5, location = "roaming",
-      outage_minutes = 0, cooldown_minutes = 30, switch_timeout_s = 240, max_switches_per_hour = 3,
+      outage_minutes = 0, no_data_minutes = 4.5, cooldown_minutes = 30, switch_timeout_s = 240, max_switches_per_hour = 3,
       flush_minutes = 5, flush_mb = 100, profiles = {}, bus = "0002:01:00.0",
       stock_section = "modem_0002_traffic_limit", clock_flag = "/var/run/ntp-ok", state_dir = "/overlay/esim",
       run_dir = "/var/run/esim", probe = false, leave_seed = true, save_roaming = false,
@@ -76,6 +76,14 @@ return {
     t.eq(#errors, 1)
     t.ok(joined:find("main.tick_s", 1, true), "error names the option")
     t.eq((main_with("tick_s", "301")).tick_s, 30, "above: default")
+  end,
+
+  ["no_data_minutes is 0 or at least 2: a switch itself takes about a minute"] = function(t)
+    local off, none = main_with("no_data_minutes", "0")
+    t.eq({ off.no_data_minutes, none }, { 0, {} })
+    local cfg, errors, joined = main_with("no_data_minutes", "1")
+    t.eq({ cfg.no_data_minutes, #errors }, { 2, 1 })
+    t.ok(joined:find("main.no_data_minutes", 1, true))
   end,
 
   ["margin_pct must be 0-50"] = function(t)
@@ -97,7 +105,7 @@ return {
   end,
 
   ["every main number option rejects garbage"] = function(t)
-    for _, key in ipairs({ "outage_minutes", "switch_timeout_s", "max_switches_per_hour", "flush_minutes",
+    for _, key in ipairs({ "outage_minutes", "no_data_minutes", "switch_timeout_s", "max_switches_per_hour", "flush_minutes",
       "flush_mb", "slot" }) do
       local cfg, _, joined = main_with(key, "-3")
       t.eq(cfg[key], DEFAULTS[key], key)

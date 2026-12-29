@@ -7,6 +7,7 @@ local util = require("esim_autoswitch.util")
 local tick = require("esim_autoswitch.tick")
 local seed = require("esim_autoswitch.seed")
 local dispatch = require("esim_autoswitch.dispatch")
+local state_mod = require("esim_autoswitch.state")
 
 local M = {}
 
@@ -31,7 +32,7 @@ function M.progress(ctx)
   local seconds = obs.now - sw.started_at
   if ctx.card == sw.to then
     tick.log(ctx, "switch_done", { from = sw.from, to = sw.to, seconds = seconds })
-    s.outage_since = nil
+    state_mod.copy_timers(s, nil)
     finish(ctx, sw.unsampled and sw.from or sw.to)
     return
   end
@@ -66,7 +67,7 @@ local function start(ctx, from, to, reason, undo, attempt)
   s.switch = { from = from, to = to, started_at = now, bytes = 0, roaming_bytes = 0,
     unsampled = ctx.obs.bytes == nil or nil, state = dispatch.PREPARED, undo = undo }
   s.switch_times[#s.switch_times + 1] = now
-  s.outage_since = nil
+  state_mod.copy_timers(s, nil)
   tick.log(ctx, "switch_start", { from = from, to = to, reason = reason,
     cause = reason == "outage" and ctx.outage_cause or nil,
     minutes = reason == "seed" and seed.minutes(ctx.cfg) or nil }).with_enable = true -- logged with the enable

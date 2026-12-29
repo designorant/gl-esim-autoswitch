@@ -136,6 +136,7 @@ option, so an option set to `''` reads as its default.
 | `tick_s` | `30` | Seconds between ticks, 10-300. |
 | `margin_pct` | `5` | Switch this many percent before a limit or cap, 0-50. |
 | `outage_minutes` | `10` | Minutes without service before failing over. `0` turns failover off. |
+| `no_data_minutes` | `3` | Minutes before failing over when the profile is connected and has an address but passes no data. At least `2`. `0`: `outage_minutes` counts for this too. |
 | `leave_seed` | `0` | `1` lets the daemon leave the card's Seed Profile, when it is not in the config, after a time with no mobile connection: once, until you rearm it. Off by default, because the daemon cannot tell whether you are installing a profile. See [The Seed Profile](#the-seed-profile). |
 | `save_roaming` | `0` | `1` saves roaming data: at home, the daemon moves to the next profile before home use eats into it. Needs `outage_minutes` above `0` and `max_switches_per_hour` of `2` or more; otherwise it stays off and the daemon logs why. See [How it decides](#how-it-decides). |
 | `probe` | `1` | `1` pings out of the cellular interface to check that data passes. `0` turns the probe off. |
@@ -182,7 +183,8 @@ The daemon runs one tick every `tick_s` seconds.
   separately.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
-  `outage_minutes`. It then picks the first eligible profile from the top of the
+  `outage_minutes`, or connected without data for `no_data_minutes`. It then
+  picks the first eligible profile from the top of the
   list. `save_roaming` adds one more reason and tries profiles that just failed
   last (below). Nothing else moves it, a cooldown included. The card's Seed
   Profile, when it is not in the config, follows its own rule (see
@@ -226,12 +228,21 @@ The daemon runs one tick every `tick_s` seconds.
   puts the one it leaves in cooldown. With none eligible it stays
   and raises `exhausted`. While the `stock_cap` or `no_interface` alert is on,
   it does not fail over.
+- **Connected, but no data.** When only the data probe fails, the plan may have
+  run out, and waiting does not help. The daemon then fails over after
+  `no_data_minutes` instead. Losing the mobile network or the address, as in a
+  tunnel, starts that time again and counts for `outage_minutes` only. A network
+  too busy to pass data looks the same as an empty plan. If that moves the daemon
+  too often, raise `no_data_minutes`. It needs `probe` on.
 - **A link that barely works.** A nearly dead link still answers a check now and
   then. So a check with service does not end the outage: it takes back four times
   its own length. The daemon therefore also leaves a link on which about nine
   checks in ten fail. On a merely patchy one, where a switch costs more than it
   gives, it seldom switches. Steady service ends any outage within a
-  quarter of `outage_minutes`.
+  quarter of `outage_minutes`. `no_data_minutes` works the same way,
+  but is reached sooner: at 3 minutes, a link that fails three checks in ten for
+  days can cause a switch every few days, and one that fails half of them several
+  a day.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
   connected, but no data passes. So each tick, while the interface has an IPv4
   address, the daemon pings the first of `probe_hosts` out of the cellular

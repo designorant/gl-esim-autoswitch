@@ -329,7 +329,8 @@ end
 
 -- no_data(state, cfg, obs) -> no_data_since|nil, fired. The shorter timer for a profile that is connected and has an
 -- address but passes no data (service's cause no_data): there a switch helps, also where the next profile uses the same
--- network. It turns back like the outage timer. Lost coverage (any other cause) ends it: outage counts that. Off with
+-- network. It turns back like the outage timer. Lost coverage (any other cause) ends it: outage counts that. An unread registration
+-- leaves it. Off with
 -- no_data_minutes 0, and with outage_minutes 0, which turns all failover off.
 function M.no_data(state, cfg, obs)
   local limit_s = (cfg.outage_minutes or 0) > 0 and (cfg.no_data_minutes or 0) * 60 or 0
@@ -338,12 +339,15 @@ function M.no_data(state, cfg, obs)
   end
   local since = state.no_data_since
   local status, cause = M.service(cfg, obs)
+  local dead = cause == "no_data" and (obs.reg == "home" or obs.reg == "roaming")
   if status == "ok" then
     since = recovered(since, state.last_tick_at, obs.now, limit_s)
-  elseif status == "out" then
-    since = cause == "no_data" and (since or obs.now) or nil
+  elseif dead then
+    since = since or obs.now
+  elseif status == "out" and cause ~= "no_data" then
+    since = nil
   end
-  return since, status == "out" and since ~= nil and obs.now - since >= limit_s
+  return since, dead and since ~= nil and obs.now - since >= limit_s
 end
 
 return M

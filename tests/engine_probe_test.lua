@@ -103,6 +103,17 @@ return {
     end
   end,
 
+  ["no_data_minutes: an unread registration neither counts, clears nor fires"] = function(t)
+    local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    local unread = { obs = { reg = F.NONE, data_ok = false } }
+    t.eq(F.enables(F.steps(sim, 20, unread)), {}, "nobody knows whether it is connected")
+    t.eq(sim.state.no_data_since, nil)
+    sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    F.steps(sim, 6, NO_DATA)
+    t.eq(F.enables(F.steps(sim, 2, unread)), {})
+    t.eq(F.enables(F.step(sim, NO_DATA)), { B })
+  end,
+
   ["no_data_minutes: a clock step does not fire it"] = function(t)
     local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
     F.steps(sim, 3, NO_DATA)

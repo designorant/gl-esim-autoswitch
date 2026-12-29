@@ -5,11 +5,11 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new fea
 ## Unreleased
 
 - **A plan that ran out is left after 3 minutes instead of 10** (`no_data_minutes`, on by default). This time counts while
-  the profile is connected and has an address but passes no data. `outage_minutes` still covers lost coverage. `0` brings
-  the old behavior back.
+  the profile is connected and has an address but passes no data. `outage_minutes` still covers lost coverage. On a link
+  that fails half its checks it can cause several switches a day; raise it then. `0` brings the old behavior back.
 - **A nearly dead link no longer keeps the daemon on it.** One answered check used to start `outage_minutes` again. A
   check with service now takes back four times its own length, so the daemon also leaves a link on which about nine checks
-  in ten fail. A complete outage takes as long as before, and a patchy link seldom causes a switch.
+  in ten fail. A complete outage takes as long as before, and a patchy link seldom reaches `outage_minutes`.
 
 ## 0.3.0 - 2026-12-28
 

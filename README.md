@@ -183,7 +183,8 @@ The daemon runs one tick every `tick_s` seconds.
   separately.
 - **When it leaves.** The daemon leaves the active profile only when it has run
   out, is disabled in the config, or has been out of service for
-  `outage_minutes`. It then picks the first eligible profile from the top of the
+  `outage_minutes`, or connected without data for `no_data_minutes`. It then
+  picks the first eligible profile from the top of the
   list. `save_roaming` adds one more reason and tries profiles that just failed
   last (below). Nothing else moves it, a cooldown included. The card's Seed
   Profile, when it is not in the config, follows its own rule (see
@@ -238,8 +239,10 @@ The daemon runs one tick every `tick_s` seconds.
   its own length. The daemon therefore also leaves a link on which about nine
   checks in ten fail. On a merely patchy one, where a switch costs more than it
   gives, it seldom switches. Steady service ends any outage within a
-  quarter of `outage_minutes`. `no_data_minutes` works the same way;
-  as it is shorter, a patchy link reaches it more often.
+  quarter of `outage_minutes`. `no_data_minutes` works the same way,
+  but is reached sooner: at 3 minutes, a link that fails three checks in ten for
+  days can cause a switch every few days, and one that fails half of them several
+  a day.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
   connected, but no data passes. So each tick, while the interface has an IPv4
   address, the daemon pings the first of `probe_hosts` out of the cellular

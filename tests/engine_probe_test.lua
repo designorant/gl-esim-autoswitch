@@ -45,6 +45,15 @@ return {
     t.eq(sim.state.outage_since, nil, "service held: a new outage starts from zero")
   end,
 
+  ["a clock set back during service does not count as an outage"] = function(t)
+    local sim = F.sim()
+    F.step(sim, NO_DATA)
+    sim.now = sim.now - 7200
+    F.step(sim)
+    t.eq(sim.state.outage_since, nil)
+    t.eq(F.enables(F.step(sim, NO_DATA)), {})
+  end,
+
   ["service ends an outage of any length within a quarter of outage_minutes"] = function(t)
     local sim = F.sim(F.cfg({ enabled = false })) -- nothing switches, so the outage runs on
     F.steps(sim, 400, NO_DATA)

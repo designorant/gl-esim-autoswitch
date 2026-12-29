@@ -5,8 +5,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new fea
 ## Unreleased
 
 - **A nearly dead link no longer keeps the daemon on it.** One answered check used to start `outage_minutes` again. A
-  check with service now takes back four times its own length, so the daemon also leaves a link on which more than four
-  checks in five fail. A complete outage takes as long as before, and a patchy link stays.
+  check with service now takes back four times its own length, so the daemon also leaves a link on which about nine checks
+  in ten fail. A complete outage takes as long as before, and a patchy link seldom causes a switch.
 
 ## 0.3.0 - 2026-12-28
 

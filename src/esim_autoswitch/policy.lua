@@ -296,8 +296,8 @@ function M.service(cfg, obs)
 end
 
 -- One reply does not mean that a link works: a nearly dead one still answers now and then. So a tick with service takes
--- back OK_WEIGHT times its own length instead of clearing the timer, which then only grows while more than four checks in
--- five fail. A patchy link never gets there, a dead one takes as long as ever.
+-- back OK_WEIGHT times its own length instead of clearing the timer. It then grows on a link that fails about nine checks in
+-- ten, rarely gets far on a patchy one, and takes as long as ever on a dead one.
 local OK_WEIGHT = 4
 
 -- recovered(since, last, now, limit_s) -> outage_since|nil after a tick with service. The timer counts for limit_s at
@@ -306,7 +306,8 @@ local function recovered(since, last, now, limit_s)
   if since == nil or last == nil then
     return nil
   end
-  local out_s = math.min(last - since, limit_s) - OK_WEIGHT * math.max(now - last, 0)
+  local tick_s = math.max(now - last, 0) -- a clock set back is no time at all
+  local out_s = math.min(now - tick_s - since, limit_s) - OK_WEIGHT * tick_s
   return out_s > 0 and now - out_s or nil
 end
 

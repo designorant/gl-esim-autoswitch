@@ -228,9 +228,9 @@ The daemon runs one tick every `tick_s` seconds.
   it does not fail over.
 - **A link that barely works.** A nearly dead link still answers a check now and
   then. So a check with service does not end the outage: it takes back four times
-  its own length. The daemon therefore also leaves a link on which, over time,
-  more than four checks in five fail. It stays on a merely patchy one, where a
-  switch costs more than it gives. Steady service ends any outage within a
+  its own length. The daemon therefore also leaves a link on which about nine
+  checks in ten fail. On a merely patchy one, where a switch costs more than it
+  gives, it seldom switches. Steady service ends any outage within a
   quarter of `outage_minutes`.
 - **Data probe.** A profile whose allowance the carrier has cut still looks
   connected, but no data passes. So each tick, while the interface has an IPv4

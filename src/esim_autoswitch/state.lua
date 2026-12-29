@@ -66,18 +66,27 @@ function M.copy_hold(to, from)
   to.save_hold_seq = to.save_hold_until and type(seq) == "number" and seq or nil
 end
 
+-- The outage timers (policy.outage, policy.no_data) are two times, always written together. copy_timers(to, from) gives
+-- `to` those of `from`; from nil, or an odd time: none.
+function M.copy_timers(to, from)
+  for _, name in ipairs({ "outage_since", "no_data_since" }) do
+    local at = from and from[name]
+    to[name] = type(at) == "number" and at or nil
+  end
+end
+
 -- A pending switch's dispatch fields (dispatch.lua): state "prepared" or absent (sent); undo {outage_since,
--- cooldown_until, cooldown_from, save_hold_until, save_hold_seq, attempt, slot} with odd fields dropped. A prepared
+-- no_data_since, cooldown_until, cooldown_from, save_hold_until, save_hold_seq, attempt, slot} with odd fields dropped. A prepared
 -- record keeps an undo table, even an empty one.
 local function undo_state(sw)
   local u = sw.state == "prepared" and (type(sw.undo) == "table" and sw.undo or {}) or nil
   sw.state = u and "prepared" or nil
-  sw.undo = u and { outage_since = type(u.outage_since) == "number" and u.outage_since or nil,
-    cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
+  sw.undo = u and { cooldown_until = type(u.cooldown_until) == "number" and u.cooldown_until or nil,
     cooldown_from = type(u.cooldown_from) == "number" and u.cooldown_from or nil,
     attempt = util.valid_token(u.attempt) and u.attempt or nil,
     slot = type(u.slot) == "number" and u.slot or nil } or nil
   if u then
+    M.copy_timers(sw.undo, u)
     M.copy_hold(sw.undo, u)
   end
 end
@@ -114,11 +123,10 @@ function M.normalize(state)
   if not M.REGS[s.network_reg] then
     s.network_reg = nil
   end
-  for _, name in ipairs({ "last_tick_at", "outage_since" }) do
-    if type(s[name]) ~= "number" then
-      s[name] = nil
-    end
+  if type(s.last_tick_at) ~= "number" then
+    s.last_tick_at = nil
   end
+  M.copy_timers(s, s)
   local sw = s.switch
   if type(sw) ~= "table" or type(sw.from) ~= "string" or type(sw.to) ~= "string"
     or type(sw.started_at) ~= "number" then

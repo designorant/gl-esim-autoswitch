@@ -20,6 +20,7 @@ local MAIN_NUMBERS = {
   { "tick_s", 30, 10, 300 },
   { "margin_pct", 5, 0, 50 },
   { "outage_minutes", 10, 0 }, -- 0 turns outage failover off
+  { "no_data_minutes", 3, 0 }, -- 0 turns this timer off; less than 2 becomes 2 (below)
   { "cooldown_minutes", 60, 1, 1440, true }, -- 0 would end a cooldown in the tick that sets it
   { "switch_timeout_s", 180, 30, 900, true }, -- 0 would fail every switch at once
   { "max_switches_per_hour", 6, 1, 60, true }, -- 0 would block all switching
@@ -122,6 +123,12 @@ local function validate_main(main, errors)
         err(key, raw, "is not a number " .. range .. "; using " .. default)
       end
     end
+  end
+
+  -- A switch takes the router offline for 30 to 80 s, so a shorter wait costs more than it saves.
+  if cfg.no_data_minutes > 0 and cfg.no_data_minutes < 2 then
+    err("no_data_minutes", get(main, "no_data_minutes"), "is less than 2 minutes; using 2 (0 turns it off)")
+    cfg.no_data_minutes = 2
   end
 
   -- Without outage failover, or with no fuse slot left for it, a saving switch to a profile without service could not

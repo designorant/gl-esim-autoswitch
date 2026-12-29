@@ -45,8 +45,8 @@ M.PREPARED = latch.PREPARED
 
 function M.undo_of(s, from)
   local e = s.profiles[from]
-  local undo = { outage_since = s.outage_since, cooldown_until = e and e.cooldown_until or nil,
-    cooldown_from = e and e.cooldown_from or nil }
+  local undo = { cooldown_until = e and e.cooldown_until or nil, cooldown_from = e and e.cooldown_from or nil }
+  state_mod.copy_timers(undo, s)
   state_mod.copy_hold(undo, e)
   return undo
 end
@@ -78,7 +78,7 @@ function M.restore(state)
   if undo == nil then
     return s
   end
-  s.outage_since = undo.outage_since
+  state_mod.copy_timers(s, undo)
   local source = type(s.profiles) == "table" and s.profiles[sw.from] or nil
   if type(source) == "table" then
     source.cooldown_until, source.cooldown_from = undo.cooldown_until, undo.cooldown_from

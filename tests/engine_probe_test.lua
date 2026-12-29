@@ -61,6 +61,56 @@ return {
     t.eq(sim.state.outage_since, nil)
   end,
 
+  ["no_data_minutes: connected without data leaves after its own, shorter time"] = function(t)
+    local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    t.eq(F.enables(F.steps(sim, 6, NO_DATA)), {}, "150 s")
+    local actions = F.step(sim, NO_DATA)
+    t.eq(F.enables(actions), { B }, "180 s")
+    t.eq(F.events(actions, "outage")[1].cause, "no_data")
+    t.eq({ sim.state.outage_since, sim.state.no_data_since }, {}, "the next profile starts from zero")
+  end,
+
+  ["no_data_minutes: lost coverage waits outage_minutes and starts the short time again"] = function(t)
+    local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    t.eq(F.enables(F.steps(sim, 20, { obs = { reg = "none" } })), {}, "570 s without a network")
+    sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    F.steps(sim, 5, NO_DATA)
+    F.step(sim, { obs = { reg = "none" } })
+    t.eq(F.enables(F.steps(sim, 6, NO_DATA)), {}, "a tunnel in between")
+    t.eq(F.enables(F.step(sim, NO_DATA)), { B })
+  end,
+
+  ["no_data_minutes: one reply does not start the wait again, a patchy link stays"] = function(t)
+    local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    F.steps(sim, 6, NO_DATA)
+    F.step(sim)
+    t.eq(F.enables(F.steps(sim, 4, NO_DATA)), {})
+    t.eq(F.enables(F.steps(sim, 2, NO_DATA)), { B })
+    sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    for _ = 1, 100 do
+      F.steps(sim, 2, NO_DATA)
+      F.step(sim)
+    end
+    t.eq(F.enables(sim.all), {})
+  end,
+
+  ["no_data_minutes: off with 0, with outage_minutes 0 and with the probe off"] = function(t)
+    for _, over in ipairs({ { no_data_minutes = 0 }, { no_data_minutes = 3, outage_minutes = 0 },
+      { no_data_minutes = 3, probe = false } }) do
+      local sim = F.sim(F.cfg(over))
+      t.eq(F.enables(F.steps(sim, 20, NO_DATA)), {})
+      t.eq(sim.state.no_data_since, nil)
+    end
+  end,
+
+  ["no_data_minutes: a clock step does not fire it"] = function(t)
+    local sim = F.sim(F.cfg({ no_data_minutes = 3 }))
+    F.steps(sim, 3, NO_DATA)
+    sim.now = sim.now + 7200
+    t.eq(F.enables(F.step(sim, NO_DATA)), {})
+    t.eq(sim.state.no_data_since, sim.now)
+  end,
+
   ["probe off: no data never starts an outage"] = function(t)
     local sim = F.sim(F.cfg({ probe = false }))
     t.eq(F.enables(F.steps(sim, 60, NO_DATA)), {})

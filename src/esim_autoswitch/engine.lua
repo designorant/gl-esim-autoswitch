@@ -81,7 +81,7 @@ local function book(ctx)
     end
     if s.active_iccid and ctx.card ~= s.active_iccid and not s.switch then
       tick.log(ctx, "adopted", { from = s.active_iccid, to = ctx.card })
-      s.outage_since = nil
+      state.copy_timers(s, nil)
       clear_cooldown(s, ctx.card) -- the owner chose it
       clear_hold(s, ctx.card)
     end
@@ -158,7 +158,7 @@ local function finite(n)
 end
 
 -- A jump in obs.now since the last tick beyond max(300 s, 10 ticks), either way (a clock step or a long pause),
--- restarts a running outage timer and a pending switch's timer, so neither fires on that tick. The first tick ever
+-- restarts the running outage timers and a pending switch's timer, so neither fires on that tick. The first tick ever
 -- (no last_tick_at) is not a step. Saved times are never
 -- rewritten: the clock may be right again on the next tick (policy.lua, CLOCK_SLACK_S).
 local function clock_step(ctx)
@@ -166,20 +166,21 @@ local function clock_step(ctx)
   if s.last_tick_at == nil or math.abs(now - s.last_tick_at) <= math.max(300, 10 * (ctx.cfg.tick_s or 30)) then
     return
   end
-  if s.outage_since then
-    s.outage_since = now
-  end
+  state.copy_timers(s, { outage_since = s.outage_since and now, no_data_since = s.no_data_since and now })
   if s.switch then
     s.switch.started_at = now
   end
 end
 
--- Rule 5's timer runs on every tick, whatever cfg.enabled or the eSIM reading: no service starts it, service clears
--- it. Failing over (switching.decide) needs a decision tick. Service on a valid card reading with no switch pending
+-- Rule 5's timers run on every tick, whatever cfg.enabled or the eSIM reading: no service starts them, service turns
+-- them back. Failing over (switching.decide) needs a decision tick. Service on a valid card reading with no switch pending
 -- also ends the active profile's cooldown: it works.
 local function track_outage(ctx)
   local s = ctx.s
-  s.outage_since, ctx.outage_fired = policy.outage(s, ctx.cfg, ctx.obs)
+  local outage_fired, no_data_fired
+  s.outage_since, outage_fired = policy.outage(s, ctx.cfg, ctx.obs)
+  s.no_data_since, no_data_fired = policy.no_data(s, ctx.cfg, ctx.obs)
+  ctx.outage_fired = outage_fired or no_data_fired
   local status, cause = policy.service(ctx.cfg, ctx.obs)
   ctx.outage_cause = cause
   if status == "ok" and ctx.card and not s.switch then
@@ -188,7 +189,7 @@ local function track_outage(ctx)
 end
 
 -- A profile not in the config (never added, or removed by set_config) keeps its usage in state, so adding it again
--- shows that usage; what is tied to its config goes: its cooldown, and the outage timer while it is active. No save
+-- shows that usage; what is tied to its config goes: its cooldown, and the outage timers while it is active. No save
 -- of its own. Skipped while the config is unreadable (config.unreadable: its empty profile list says nothing).
 local function forget(ctx)
   if ctx.cfg.unreadable then
@@ -201,7 +202,8 @@ local function forget(ctx)
     end
   end
   if s.active_iccid ~= nil and not util.find_profile(ctx.cfg, s.active_iccid) then
-    s.outage_since, ctx.outage_fired = nil, false
+    state.copy_timers(s, nil)
+    ctx.outage_fired = false
   end
 end
 

@@ -114,8 +114,10 @@ function M.normalize(state)
   if not M.REGS[s.network_reg] then
     s.network_reg = nil
   end
-  if type(s.last_tick_at) ~= "number" then
-    s.last_tick_at = nil
+  for _, name in ipairs({ "last_tick_at", "outage_since" }) do
+    if type(s[name]) ~= "number" then
+      s[name] = nil
+    end
   end
   local sw = s.switch
   if type(sw) ~= "table" or type(sw.from) ~= "string" or type(sw.to) ~= "string"

@@ -16,13 +16,49 @@ return {
     t.eq(F.events(actions, "outage")[1].cause, "no_data")
   end,
 
-  ["a reply in between resets the timer"] = function(t)
+  ["a link that answers one check in ten still fails over"] = function(t)
     local sim = F.sim()
-    F.steps(sim, 15, NO_DATA)
-    F.step(sim, { obs = { data_ok = true } })
+    for _ = 1, 5 do
+      F.steps(sim, 9, NO_DATA)
+      F.step(sim)
+    end
+    t.eq(F.enables(sim.all), { B })
+  end,
+
+  ["a link that answers every third check stays"] = function(t)
+    local sim = F.sim()
+    for _ = 1, 100 do
+      F.steps(sim, 2, NO_DATA)
+      F.step(sim)
+    end
+    t.eq(F.enables(sim.all), {})
+  end,
+
+  ["a reply takes back four times its own time"] = function(t)
+    local sim = F.sim()
+    F.steps(sim, 15, NO_DATA) -- 420 s out
+    F.step(sim)
+    t.eq(sim.now - sim.state.outage_since, 300)
+    F.steps(sim, 2)
+    t.eq(sim.state.outage_since ~= nil, true)
+    F.step(sim)
+    t.eq(sim.state.outage_since, nil, "service held: a new outage starts from zero")
+  end,
+
+  ["a clock set back during service does not count as an outage"] = function(t)
+    local sim = F.sim()
+    F.step(sim, NO_DATA)
+    sim.now = sim.now - 7200
+    F.step(sim)
     t.eq(sim.state.outage_since, nil)
-    t.eq(F.enables(F.steps(sim, 20, NO_DATA)), {}, "570 s since the new start")
-    t.eq(F.enables(F.step(sim, NO_DATA)), { B })
+    t.eq(F.enables(F.step(sim, NO_DATA)), {})
+  end,
+
+  ["service ends an outage of any length within a quarter of outage_minutes"] = function(t)
+    local sim = F.sim(F.cfg({ enabled = false })) -- nothing switches, so the outage runs on
+    F.steps(sim, 400, NO_DATA)
+    F.steps(sim, 5)
+    t.eq(sim.state.outage_since, nil)
   end,
 
   ["probe off: no data never starts an outage"] = function(t)

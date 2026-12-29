@@ -34,7 +34,7 @@ return {
   ["outage timer is cleared by service"] = function(t)
     local sim = F.sim()
     F.steps(sim, 15, { obs = { reg = "none" } })
-    F.step(sim)
+    F.steps(sim, 4)
     F.steps(sim, 15, { obs = { reg = "none" } })
     t.eq(F.enables(sim.all), {})
   end,

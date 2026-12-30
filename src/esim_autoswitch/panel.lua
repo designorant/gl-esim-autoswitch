@@ -46,6 +46,15 @@ local function events(list, name_of)
   return out
 end
 
+-- The words of every alert that is on, by name.
+local function alert_text(s)
+  local out = {}
+  for name, on in pairs(s.alerts) do
+    out[name] = on and event_text.alert(name, s.exhausted_by) or nil
+  end
+  return out
+end
+
 local function switch_of(s)
   local sw = s.switch
   if type(sw) ~= "table" then
@@ -107,7 +116,8 @@ function M.get_status(p)
     service_running = running, network_mcc = network, network_country = countries.by_mcc(network),
     has_state = loaded ~= nil,
     state_saved_at = saved_at, state_age_s = saved_at and math.max(0, now - saved_at), card_known = list ~= nil,
-    config_errors = errors, alerts = s.alerts, active_iccid = s.active_iccid, switch = switch_of(s),
+    config_errors = errors, alerts = s.alerts, alert_text = alert_text(s), active_iccid = s.active_iccid,
+    switch = switch_of(s),
     roaming = s.roaming == true, roaming_known = type(s.roaming) == "boolean", profiles = profiles, tick_s = cfg.tick_s,
     active_name = s.active_iccid and card.namer(cfg, list)(s.active_iccid) or nil,
     active_kind = kind, active_label = active_row and util.display_name(active_row.name) or nil,

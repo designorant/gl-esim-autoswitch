@@ -261,6 +261,8 @@ function M.tick(cfg, prev, obs)
   seed.track(ctx)
   if ctx.card and (not switching_at_start or ctx.abandoned) then
     switching.decide(ctx)
+  else
+    switching.keep_cause(ctx)
   end
   roaming_spent(ctx)
   flush(ctx)

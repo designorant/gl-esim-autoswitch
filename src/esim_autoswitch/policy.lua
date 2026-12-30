@@ -5,6 +5,7 @@
 -- Profile recovery picks its target with pick_fresh, which takes a recently rejected profile last.
 
 local util = require("esim_autoswitch.util")
+local state_mod = require("esim_autoswitch.state")
 
 local M = {}
 
@@ -156,7 +157,7 @@ end
 -- order. obs supplies esim, now and mcc; each candidate is judged with its own roaming flag (candidate_roaming).
 local function candidate_ok(cfg, p, profiles, obs, active_roaming)
   local roaming = candidate_roaming(cfg, p, profiles[p.iccid], obs, active_roaming)
-  return (M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now))
+  return M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now)
 end
 
 function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
@@ -167,6 +168,71 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
     end
   end
   return nil
+end
+
+-- A state entry for the explanation below, which also reads profiles that the switching decision rejects before it looks at
+-- their counters: a copy without the counters that are no byte count (a damaged state file), and whether it had none.
+local function readable(e)
+  local out, sound = util.deep_copy(e or {}), true
+  for _, k in ipairs({ "total", "roaming" }) do
+    if out[k] ~= nil and not state_mod.is_bytes(out[k]) then
+      out[k], sound = nil, false
+    end
+  end
+  return out, sound
+end
+
+local function limit_reached(cfg, p, e)
+  return over(e.total, p.total_bytes, cfg.margin_pct) or over(e.roaming, p.roaming_bytes, cfg.margin_pct)
+end
+
+-- blocked(cfg, state, obs, active_roaming, active, reason) -> by: with no target, why no configured profile can be used.
+-- by.active: the reason to leave the active one (switching.decide: usable's, or outage); by[reason]: how many others
+-- eligibility bars for that reason; by.unlisted = 1: no profile is configured; by.no_limit: some are, and none has
+-- reached its limit or roaming cap (left out when a counter cannot be read), also where that is not the reason.
+function M.blocked(cfg, state, obs, active_roaming, active, reason)
+  local profiles = (state and state.profiles) or {}
+  local list = cfg.profiles or {}
+  if #list == 0 then
+    return { unlisted = 1 }
+  end
+  local out = { no_limit = true }
+  for _, p in ipairs(list) do
+    if p.iccid == active then
+      out.active = reason
+    else
+      local _, why = candidate_ok(cfg, p, profiles, obs, active_roaming)
+      if why then
+        out[why] = (out[why] or 0) + 1
+      end
+    end
+    local e, sound = readable(profiles[p.iccid])
+    if not sound or limit_reached(cfg, p, e) then
+      out.no_limit = nil
+    end
+  end
+  return out
+end
+
+-- blocked_basis(cfg, state, obs, active_roaming, active) -> string: what blocked's answer rests on apart from the card, for
+-- each configured profile. While it stays the same, a missed card reading leaves that answer true (switching.keep_cause).
+-- The active profile's service counts only once it is back: an unread one changes nothing.
+function M.blocked_basis(cfg, state, obs, active_roaming, active)
+  local profiles = (state and state.profiles) or {}
+  local on_card = { class = 2 }
+  local out = {}
+  for i, p in ipairs(cfg.profiles or {}) do
+    local e, sound = readable(profiles[p.iccid])
+    local ok, why
+    if p.iccid == active then
+      ok, why = M.usable(cfg, p, e, on_card, active_roaming)
+      why = ok and M.service(cfg, obs) == "ok" and "service" or why
+    else
+      ok, why = M.eligibility(cfg, p, e, on_card, candidate_roaming(cfg, p, e, obs, active_roaming), obs.now)
+    end
+    out[i] = p.iccid .. ":" .. (why or "-") .. ":" .. ((not sound or limit_reached(cfg, p, e)) and "limit" or "-")
+  end
+  return table.concat(out, " ")
 end
 
 -- save_hold_s(cfg) -> seconds: how long a rejected profile (no service, over its roaming cap, a failed switch) is held

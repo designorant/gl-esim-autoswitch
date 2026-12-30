@@ -114,6 +114,9 @@ function M.normalize(state)
   for _, name in ipairs(ALERTS) do
     s.alerts[name] = alerts[name] == true
   end
+  -- Why no profile can be used (policy.blocked), only while exhausted is on; event_text.lua ignores odd fields in it.
+  s.exhausted_by = s.alerts.exhausted and type(s.exhausted_by) == "table" and s.exhausted_by or nil
+  s.exhausted_basis = s.exhausted_by and type(s.exhausted_basis) == "string" and s.exhausted_basis or nil
   if type(s.unsaved_bytes) ~= "number" then
     s.unsaved_bytes = 0
   end

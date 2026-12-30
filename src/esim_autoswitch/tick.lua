@@ -34,11 +34,12 @@ function M.save(ctx)
 end
 
 -- Sets an alert; logs only on the transition to true.
-function M.alert(ctx, name, on)
+-- by (exhausted only): why no profile can be used (policy.blocked), for the event's words.
+function M.alert(ctx, name, on, by)
   local was = ctx.s.alerts[name]
   ctx.s.alerts[name] = on and true or false
   if on and not was then
-    M.log(ctx, "alert", { alert = name })
+    M.log(ctx, "alert", { alert = name, by = by })
   end
 end
 

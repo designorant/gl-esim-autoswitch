@@ -1243,7 +1243,7 @@ module.exports = (function () {
 
   // The project footer links: plain URLs, never with router data or a query string.
   H.FOOT_LINKS = [
-    { key: "foot_report", href: "https://github.com/designorant/gl-esim-autoswitch/issues/new" },
+    { key: "foot_report", href: "https://github.com/designorant/gl-esim-autoswitch/issues/new/choose" },
     { key: "foot_source", href: "https://github.com/designorant/gl-esim-autoswitch" },
     { key: "foot_sponsor", href: "https://github.com/sponsors/designorant" }
   ];

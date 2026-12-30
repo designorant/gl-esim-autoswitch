@@ -992,7 +992,7 @@ test("P5 footer: name, licence and three links, exact plain URLs, new tab with r
   assert.ok(foot, "footer");
   const links = find(foot, (n) => n.tag === "a");
   assert.deepStrictEqual(links.map((a) => [text(a.children[0]), a.data.attrs.href]), [
-    ["Report a problem", "https://github.com/designorant/gl-esim-autoswitch/issues/new"],
+    ["Report a problem", "https://github.com/designorant/gl-esim-autoswitch/issues/new/choose"],
     ["Source code", "https://github.com/designorant/gl-esim-autoswitch"],
     ["Sponsor", "https://github.com/sponsors/designorant"]]);
   for (const a of links) {

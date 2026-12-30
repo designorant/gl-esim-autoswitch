@@ -258,8 +258,10 @@ The daemon runs one tick every `tick_s` seconds.
 - **Fuse.** At most `max_switches_per_hour` switches (default 6) in any hour.
   Past that the daemon raises the `fuse` alert and stays where it is. A switch
   that saves roaming data always leaves one of them free for a failover.
-- **All profiles used up.** The daemon stays on the active profile, keeps
-  counting and raises the `exhausted` alert. It switches again when a profile
+- **No profile can be used.** The daemon stays on the active profile, keeps
+  counting and raises the `exhausted` alert. The alert says why: every profile
+  has reached its limit, or none has service and all wait out a cooldown, or how
+  many are held back by what. It switches again when a profile
   becomes eligible: after a reset, a config change or the end of a cooldown.
 - **Resets.** On a profile's `next_reset` date the daemon sets its usage to zero,
   ends its cooldown and moves the date on: by 30 days, or to the same day next
@@ -495,7 +497,7 @@ again. Then edit the config and run `/etc/init.d/esim_autoswitch_mqtt restart`.
 
 | Command | What it does |
 | --- | --- |
-| `esim-autoswitchd status` | Per profile its home country, use, limit, roaming use, cap and next reset; the serving network's country; alerts; a pending switch; config errors. ICCIDs show as their last 4 digits. |
+| `esim-autoswitchd status` | Per profile its home country, use, limit, roaming use, cap and next reset; the serving network's country; alerts, and why no profile can be used while `exhausted` is on; a pending switch; config errors. ICCIDs show as their last 4 digits. |
 | `esim-autoswitchd log [n]` | The last `n` events (default 20), oldest first, in plain words. ICCIDs show as their last 4 digits. |
 | `esim-autoswitchd discover` | A config section for each usable profile on the card, with full ICCIDs. The card's Seed Profile is listed commented out: uncomment it to use it as a plan. |
 | `esim-autoswitchd rearm` | Allows one more Seed Profile recovery attempt after `seed_stuck`. The running service applies it on its next tick. Refused (exit 1) when the service is not running, a switch is pending, no attempt has been used, or a request already waits. |

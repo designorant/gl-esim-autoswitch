@@ -50,7 +50,7 @@
         "usage_saved": "Done. The counter changes within a minute.",
         "row_gone": "That profile is no longer in the list, so the dialog was closed.",
         "alert_stock_cap": "The router's own data limit is on. It counts all profiles together; turn it off in the cellular settings.",
-        "alert_exhausted": "Every profile has used up its data. The router stays on the current one.",
+        "alert_exhausted": "{why} The router stays on the current one.",
         "alert_roaming_spent": "This profile has used its home data and no other can take over now. Use at home comes out of its roaming data.",
         "alert_fuse": "Too many switches in the last hour. Switching is paused for now.",
         "alert_no_interface": "The cellular connection was not found, so usage is not being counted.",

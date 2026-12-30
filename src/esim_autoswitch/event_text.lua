@@ -27,7 +27,7 @@ M.CAUSES = {
 }
 
 M.ALERTS = {
-  exhausted = "Every profile has reached its limit.",
+  exhausted = "No profile can be used now.", -- when the cause is not known; else see M.alert
   fuse = "Too many switches in the last hour: switching waits.",
   stock_cap = "The firmware's own data limit is on for this SIM: it may cut data before this service switches.",
   unmanaged = "The active profile is not in the settings: it is counted but never switched away from.",
@@ -36,6 +36,17 @@ M.ALERTS = {
     .. "until you rearm it.",
   roaming_spent = "This profile has used its home data and no other can take over now: use at home comes out of its "
     .. "roaming data.",
+}
+
+-- Why a profile cannot be used (policy.blocked's reasons), in the order they are named: for one profile, for several.
+M.BLOCKED = {
+  { "total", "has reached its limit", "have reached their limit" },
+  { "roaming", "has reached its roaming cap", "have reached their roaming cap" },
+  { "outage", "has no service", "have no service" },
+  { "cooldown", "waits out a cooldown", "wait out a cooldown" },
+  { "disabled", "is disabled in the settings", "are disabled in the settings" },
+  { "absent", "is not on the card", "are not on the card" },
+  { "class", "has no usable class on the card", "have no usable class on the card" },
 }
 
 -- Why a rearm request was not applied (seed.rearm).
@@ -72,6 +83,36 @@ end
 
 local function str(v, default)
   return v ~= nil and tostring(v) or default
+end
+
+-- by: policy.blocked's counts, or nil or anything a damaged file holds.
+local function exhausted(by)
+  local parts, count, one = {}, {}, nil
+  for _, b in ipairs(M.BLOCKED) do
+    local reason, single, several = b[1], b[2], b[3]
+    local n = type(by) == "table" and by[reason]
+    if type(n) == "number" and n >= 1 then
+      count[reason], one = n, single
+      parts[#parts + 1] = string.format("%.0f ", n) .. (n == 1 and single or several)
+    end
+  end
+  local lost = (count.outage and 1 or 0) + (count.cooldown and 1 or 0)
+  if #parts == 0 then
+    return M.ALERTS.exhausted
+  elseif #parts == lost then
+    return "No profile has service: " .. (count.cooldown and "every one is waiting out a cooldown. No data limit is reached."
+      or "there is no other to switch to.")
+  elseif #parts == 1 then
+    return "Every profile " .. one .. "."
+  end
+  local last = table.remove(parts)
+  return "No profile can be used: " .. table.concat(parts, ", ") .. " and " .. last .. "."
+end
+
+-- alert(name, by) -> one alert in words, or nil for an unknown one. by: why no profile can be used (policy.blocked), for
+-- exhausted.
+function M.alert(name, by)
+  return name == "exhausted" and exhausted(by) or M.ALERTS[name]
 end
 
 local function texts(e, n)
@@ -124,7 +165,7 @@ local function texts(e, n)
   elseif k == "adjust" then
     return n(e.iccid) .. ": usage set to " .. gb(e.total) .. ", " .. gb(e.roaming) .. " of it while roaming."
   elseif k == "alert" then
-    return M.ALERTS[e.alert] or ("Alert: " .. str(e.alert, "unknown") .. ".")
+    return M.alert(e.alert, e.by) or ("Alert: " .. str(e.alert, "unknown") .. ".")
   elseif k == "outage" then
     return n(e.iccid) .. " lost service: " .. (M.CAUSES[e.cause] or str(e.cause, "unknown cause")) .. "."
   elseif k == "error" then

@@ -16,7 +16,6 @@
 
 local card = require("esim_autoswitch.card")
 local dates = require("esim_autoswitch.dates")
-local event_text = require("esim_autoswitch.event_text")
 local observe = require("esim_autoswitch.io.observe")
 local state_mod = require("esim_autoswitch.state")
 local util = require("esim_autoswitch.util")
@@ -98,7 +97,7 @@ local function problem_text(st)
   local words = {}
   for _, name in ipairs(state_mod.ALERTS) do
     if st.alerts[name] then
-      words[#words + 1] = event_text.ALERTS[name]
+      words[#words + 1] = st.alert_text[name]
     end
   end
   if #words > 0 then

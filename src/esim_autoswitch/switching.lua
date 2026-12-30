@@ -93,6 +93,13 @@ local function target_for(ctx, active, reason)
   return pick(ctx.cfg, ctx.s, ctx.obs, ctx.s.roaming, active)
 end
 
+-- The exhausted alert with its present cause (policy.blocked; nil: the alert is off). The cause may change while the
+-- alert is on, with no new event.
+local function exhausted(ctx, by)
+  ctx.s.exhausted_by = by
+  tick.alert(ctx, "exhausted", by ~= nil, by)
+end
+
 -- No switch in progress: raise unmanaged, fail over a fired outage (the engine runs its timer), and switch away
 -- from an active profile that may not stay (policy.usable). A cooldown never moves the daemon off the active
 -- profile: it only bars targets. An outage that fails over logs `outage` and puts the profile it leaves in
@@ -125,7 +132,7 @@ function M.decide(ctx)
     end
   end
   if not reason then
-    tick.alert(ctx, "exhausted", false)
+    exhausted(ctx, nil)
     tick.alert(ctx, "fuse", false)
     if managed then
       save_roaming(ctx, active)
@@ -134,11 +141,11 @@ function M.decide(ctx)
   end
   local target = target_for(ctx, active, reason)
   if not target then
-    tick.alert(ctx, "exhausted", true)
+    exhausted(ctx, policy.blocked(cfg, s, obs, s.roaming, active, reason))
     tick.alert(ctx, "fuse", false)
     return
   end
-  tick.alert(ctx, "exhausted", false)
+  exhausted(ctx, nil)
   if not policy.fuse_allows(cfg, s, 1, obs.now) then
     tick.alert(ctx, "fuse", true)
     return

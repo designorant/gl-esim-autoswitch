@@ -156,7 +156,7 @@ end
 -- order. obs supplies esim, now and mcc; each candidate is judged with its own roaming flag (candidate_roaming).
 local function candidate_ok(cfg, p, profiles, obs, active_roaming)
   local roaming = candidate_roaming(cfg, p, profiles[p.iccid], obs, active_roaming)
-  return (M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now))
+  return M.eligibility(cfg, p, profiles[p.iccid], util.find_row(obs.esim, p.iccid), roaming, obs.now)
 end
 
 function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
@@ -167,6 +167,24 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
     end
   end
   return nil
+end
+
+-- blocked(cfg, state, obs, active_roaming, active, reason) -> {reason = count}: with no target, why no configured profile
+-- can be used. The active one counts under the reason to leave it (switching.decide: usable's, or outage), every other
+-- under eligibility's.
+function M.blocked(cfg, state, obs, active_roaming, active, reason)
+  local profiles = (state and state.profiles) or {}
+  local out = {}
+  for _, p in ipairs(cfg.profiles or {}) do
+    local why = reason
+    if p.iccid ~= active then
+      why = select(2, candidate_ok(cfg, p, profiles, obs, active_roaming))
+    end
+    if why then
+      out[why] = (out[why] or 0) + 1
+    end
+  end
+  return out
 end
 
 -- save_hold_s(cfg) -> seconds: how long a rejected profile (no service, over its roaming cap, a failed switch) is held

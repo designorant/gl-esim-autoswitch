@@ -584,7 +584,8 @@ module.exports = (function () {
     var inHeader = line === "now_using_unmanaged" || line === "now_seed";
     ["stock_cap", "exhausted", "roaming_spent", "fuse", "no_interface", "unmanaged"].forEach(function (k) {
       if (k === "unmanaged" && inHeader) return;
-      if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k });
+      if (a[k] === true) out.push({ state: k === "unmanaged" ? "info" : "warning", key: "alert_" + k,
+        values: { why: (s.alert_text || {})[k] } }); // why: the service's words; only alert_exhausted shows them
     });
     (s.config_errors || []).forEach(function (e) { out.push({ state: "error", key: "config_error", values: { error: e } }); });
     if (s.card_known === false) out.push({ state: "info", key: "card_unknown" });

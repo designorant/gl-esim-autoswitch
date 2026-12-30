@@ -169,22 +169,56 @@ function M.pick_target(cfg, state, obs, active_roaming, exclude_iccid)
   return nil
 end
 
--- blocked(cfg, state, obs, active_roaming, active, reason) -> {reason = count}: with no target, why no configured profile
--- can be used. The active one counts under the reason to leave it (switching.decide: usable's, or outage), every other
--- under eligibility's.
+local function limit_reached(cfg, p, e)
+  return over(e.total, p.total_bytes, cfg.margin_pct) or over(e.roaming, p.roaming_bytes, cfg.margin_pct)
+end
+
+-- blocked(cfg, state, obs, active_roaming, active, reason) -> by: with no target, why no configured profile can be used.
+-- by.active: the reason to leave the active one (switching.decide: usable's, or outage); by[reason]: how many others
+-- eligibility bars for that reason; by.unlisted = 1: no profile is configured; by.no_limit: some are, and none has
+-- reached its limit or roaming cap, also where that is not the reason.
 function M.blocked(cfg, state, obs, active_roaming, active, reason)
   local profiles = (state and state.profiles) or {}
-  local out = {}
-  for _, p in ipairs(cfg.profiles or {}) do
-    local why = reason
-    if p.iccid ~= active then
-      why = select(2, candidate_ok(cfg, p, profiles, obs, active_roaming))
+  local list = cfg.profiles or {}
+  if #list == 0 then
+    return { unlisted = 1 }
+  end
+  local out = { no_limit = true }
+  for _, p in ipairs(list) do
+    if p.iccid == active then
+      out.active = reason
+    else
+      local _, why = candidate_ok(cfg, p, profiles, obs, active_roaming)
+      if why then
+        out[why] = (out[why] or 0) + 1
+      end
     end
-    if why then
-      out[why] = (out[why] or 0) + 1
+    if limit_reached(cfg, p, profiles[p.iccid] or {}) then
+      out.no_limit = nil
     end
   end
   return out
+end
+
+-- blocked_basis(cfg, state, obs, active_roaming, active) -> string: what blocked's answer rests on apart from the card, for
+-- each configured profile. While it stays the same, a missed card reading leaves that answer true (switching.keep_cause).
+-- The active profile's service counts only once it is back: an unread one changes nothing.
+function M.blocked_basis(cfg, state, obs, active_roaming, active)
+  local profiles = (state and state.profiles) or {}
+  local on_card = { class = 2 }
+  local out = {}
+  for i, p in ipairs(cfg.profiles or {}) do
+    local e = profiles[p.iccid] or {}
+    local ok, why
+    if p.iccid == active then
+      ok, why = M.usable(cfg, p, e, on_card, active_roaming)
+      why = ok and M.service(cfg, obs) == "ok" and "service" or why
+    else
+      ok, why = M.eligibility(cfg, p, e, on_card, candidate_roaming(cfg, p, e, obs, active_roaming), obs.now)
+    end
+    out[i] = p.iccid .. ":" .. (why or "-") .. ":" .. (limit_reached(cfg, p, e) and "limit" or "-")
+  end
+  return table.concat(out, " ")
 end
 
 -- save_hold_s(cfg) -> seconds: how long a rejected profile (no service, over its roaming cap, a failed switch) is held

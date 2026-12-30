@@ -323,7 +323,7 @@ test("every translation key the page uses exists, and every key in the file is u
 });
 
 test("the exhausted alert shows the service's reason, not a fixed one", () => {
-  const why = "No profile has service: every one is waiting out a cooldown. No data limit is reached.";
+  const why = "No profile can be used now: the active one has no service and 3 wait out a cooldown. No limit set here is reached.";
   const list = H.alertList(status({ alerts: { exhausted: true }, alert_text: { exhausted: why } }));
   assert.deepStrictEqual(list.map((a) => lookup("esim_autoswitch." + a.key, a.values)),
     [why + " The router stays on the current one."]);

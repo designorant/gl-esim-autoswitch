@@ -85,28 +85,35 @@ local function str(v, default)
   return v ~= nil and tostring(v) or default
 end
 
--- by: policy.blocked's counts, or nil or anything a damaged file holds.
+-- by: policy.blocked's answer, or nil or anything a damaged file holds.
 local function exhausted(by)
-  local parts, count, one = {}, {}, nil
+  by = type(by) == "table" and by or {}
+  if by.unlisted then
+    return "No profile can be used now: none is in the settings."
+  end
+  local parts, reasons, every = {}, 0, nil
   for _, b in ipairs(M.BLOCKED) do
     local reason, single, several = b[1], b[2], b[3]
-    local n = type(by) == "table" and by[reason]
-    if type(n) == "number" and n >= 1 then
-      count[reason], one = n, single
+    local n = type(by[reason]) == "number" and by[reason] >= 1 and by[reason]
+    if by.active == reason then
+      table.insert(parts, 1, "the active one " .. single)
+    end
+    if n then
       parts[#parts + 1] = string.format("%.0f ", n) .. (n == 1 and single or several)
     end
+    if n or by.active == reason then
+      reasons, every = reasons + 1, "Every profile " .. single .. "."
+    end
   end
-  local lost = (count.outage and 1 or 0) + (count.cooldown and 1 or 0)
   if #parts == 0 then
     return M.ALERTS.exhausted
-  elseif #parts == lost then
-    return "No profile has service: " .. (count.cooldown and "every one is waiting out a cooldown. No data limit is reached."
-      or "there is no other to switch to.")
-  elseif #parts == 1 then
-    return "Every profile " .. one .. "."
   end
-  local last = table.remove(parts)
-  return "No profile can be used: " .. table.concat(parts, ", ") .. " and " .. last .. "."
+  local text = every
+  if reasons > 1 or by.active == "outage" then
+    local last = table.remove(parts)
+    text = "No profile can be used now: " .. (#parts > 0 and table.concat(parts, ", ") .. " and " or "") .. last .. "."
+  end
+  return text .. (by.no_limit == true and " No limit set here is reached." or "")
 end
 
 -- alert(name, by) -> one alert in words, or nil for an unknown one. by: why no profile can be used (policy.blocked), for

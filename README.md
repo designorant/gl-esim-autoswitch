@@ -259,9 +259,11 @@ The daemon runs one tick every `tick_s` seconds.
   Past that the daemon raises the `fuse` alert and stays where it is. A switch
   that saves roaming data always leaves one of them free for a failover.
 - **No profile can be used.** The daemon stays on the active profile, keeps
-  counting and raises the `exhausted` alert. The alert says why: every profile
-  has reached its limit, or none has service and all wait out a cooldown, or how
-  many are held back by what. It switches again when a profile
+  counting and raises the `exhausted` alert. The alert says why: what
+  holds back the active profile, and how many others are held back by what. "No
+  limit set here is reached" speaks of the limits in the settings, not of the
+  carrier's. When the card cannot be read and the reason may have changed, the
+  alert gives none. It switches again when a profile
   becomes eligible: after a reset, a config change or the end of a cooldown.
 - **Resets.** On a profile's `next_reset` date the daemon sets its usage to zero,
   ends its cooldown and moves the date on: by 30 days, or to the same day next

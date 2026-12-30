@@ -322,6 +322,13 @@ test("every translation key the page uses exists, and every key in the file is u
   assert.deepStrictEqual(unused, []);
 });
 
+test("the exhausted alert shows the service's reason, not a fixed one", () => {
+  const why = "No profile can be used now: the active one has no service and 3 wait out a cooldown. No limit set here is reached.";
+  const list = H.alertList(status({ alerts: { exhausted: true }, alert_text: { exhausted: why } }));
+  assert.deepStrictEqual(list.map((a) => lookup("esim_autoswitch." + a.key, a.values)),
+    [why + " The router stays on the current one."]);
+});
+
 test("freshness: counts up between polls, warns past 3 ticks or when stopped, says Switching during a switch", () => {
   const s = status();
   assert.deepStrictEqual(H.freshness(s, 12.7), { key: "fresh_s", values: { n: 12 }, tone: "plain" });

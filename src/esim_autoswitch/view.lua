@@ -150,6 +150,9 @@ function M.status(cfg, state, now, date, unreadable, name_of)
     end
   end
   add("Alerts: " .. (#on > 0 and table.concat(on, ", ") or "none"))
+  if type(state.alerts) == "table" and state.alerts.exhausted == true then
+    add(event_text.alert("exhausted", state.exhausted_by))
+  end
   local sw = state.switch
   if type(sw) == "table" then
     add("Pending switch: " .. tostring(sw.from) .. " -> " .. tostring(sw.to) .. ", started " .. when(date, sw.started_at))

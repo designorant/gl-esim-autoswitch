@@ -150,6 +150,35 @@ return {
     t.eq(missed(function(sim) sim.now = F.T0 + 9999 end, cooling, OUT), UNKNOWN, "the cooldowns ended")
   end,
 
+  ["a damaged counter of a profile that is no candidate never stops the tick, and leaves the limits unsaid"] = function(t)
+    local ACTIVE = "No profile can be used now: the active one has no service, 1 waits out a cooldown and 1 "
+    local LIMITS = " No limit set here is reached."
+    local OFF, GONE = "is disabled in the settings.", "is not on the card."
+    local gone_rows = { F.row(A), F.row(CC) }
+    local function case(entry, off, want)
+      local sim = F.sim(F.cfg({ profiles = { F.prof(A), F.prof(B, { enabled = not off }), F.prof(CC) } }),
+        F.state({ outage_since = F.T0 - 600, profiles = { [B] = entry, [CC] = COOLING } }))
+      local obs = F.merge(OUT, { esim = F.esim(A, not off and gone_rows or nil) })
+      local actions = F.step(sim, { obs = obs })
+      t.eq({ F.enables(actions), #F.events(actions, "alert"), sim.state.last_tick_at }, { {}, 1, sim.now })
+      t.eq((readers(sim.state)), ACTIVE .. want)
+      obs.esim = F.NONE
+      F.step(sim, { obs = obs })
+      t.eq({ sim.state.last_tick_at, (readers(sim.state)) }, { sim.now, ACTIVE .. want }, "a missed card reading")
+      sim.state.profiles[CC] = nil
+      obs.esim = F.esim(A, not off and gone_rows or nil)
+      t.eq(F.enables(F.step(sim, { obs = obs })), { CC }, "a free profile is still switched to")
+    end
+    for _, off in ipairs({ true, false }) do
+      local why = off and OFF or GONE
+      case({ total = "damaged", roaming = 0 }, off, why)
+      case({ total = 0, roaming = "damaged" }, off, why)
+      case({ total = {}, roaming = 0 / 0 }, off, why)
+      case({}, off, why .. LIMITS)
+      case(nil, off, why .. LIMITS)
+    end
+  end,
+
   ["Seed Profile recovery with no profile in the settings names that"] = function(t)
     local sim = F.sim(F.cfg({ leave_seed = true, profiles = {} }), F.state({ active_iccid = F.S, last_tick_at = F.T0 }))
     local dead = { reg = "none", has_ip = false, has_ip4 = false, has_ip6 = false }
